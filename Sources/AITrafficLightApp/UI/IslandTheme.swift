@@ -130,13 +130,13 @@ public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
             return "AI 灵动岛 · 一切安静就绪"
 
         case (.deepseekWhale, .attention):
-            return red > 0 ? "大肥鱼喷水提醒：\(red) 条等你拍板" : "大肥鱼喷水提醒：等你拍板啦"
+            return red > 0 ? "呀！大肥鱼提醒：\(red) 条等你拍板" : "呀！大肥鱼急着找你确认啦"
         case (.deepseekWhale, .working):
-            return yellow > 0 ? "大肥鱼正全速游动推 \(yellow) 个任务" : "大肥鱼正全速游动干活中"
+            return yellow > 0 ? "大肥鱼正认真盯着 \(yellow) 个任务" : "大肥鱼正认真干活中"
         case (.deepseekWhale, .done):
-            return green > 0 ? "大肥鱼满载而归，\(green) 个已完工" : "大肥鱼满载而归，快来看看"
+            return green > 0 ? "大肥鱼满载而归，\(green) 个已完工！" : "大肥鱼满载而归，快来看看！"
         case (.deepseekWhale, .idle):
-            return "大肥鱼在深海里摸鱼吐泡泡"
+            return "大肥鱼甩着长尾巴小憩中 zZz"
         }
     }
 
@@ -153,7 +153,7 @@ public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
         case .pixelPet: return "点我丢飞盘 · 支持 Gemini / Codex / Claude"
         case .mochiGhost: return "点我戳一戳 · 支持 Gemini / Codex / Claude"
         case .appleAura: return "实时监听 Gemini / Codex / Claude 会话"
-        case .deepseekWhale: return "点我吐泡泡 · 支持 Gemini / Codex / Claude"
+        case .deepseekWhale: return "点我戳呆毛 · 支持 Gemini / Codex / Claude"
         }
     }
 
@@ -169,7 +169,7 @@ public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
         case .appleAura:
             pool = ["状态波段已同步 · 一切正常", "正在静默守候你的 AI 会话", "流畅运行中"]
         case .deepseekWhale:
-            pool = ["咕噜咕噜～吐了个大泡泡！", "大肥鱼拍拍尾巴，全速前进！", "噗呲～喷出一朵小水花！"]
+            pool = ["呀！别戳呆毛啦～尾巴要甩起来了！", "蓝尾巴摇摇～正帮你盯着进度呢！", "蓝发女仆大肥鱼随时待命！"]
         }
         return pool[abs(count) % pool.count]
     }

@@ -16,7 +16,7 @@ Switch instantly from the expanded island strip or menu bar. Every companion ani
 2. **Retro Pixel Shiba (`复古像素柴犬`)** — Razor-sharp pixel-art Shiba Inu with cream eyebrow dots, red bandana, trotting animation, and wagging tail.
 3. **Chibi Mochi Ghost (`软萌小团子`)** — Floating marshmallow ghost with animated scalloped hem, orbiting work sparkles, and raised-arm alerts.
 4. **Apple Aura (`苹果极简光效`)** — Pure Apple Intelligence iridescent aurora ring + Live Activity equalizer bars (no pet).
-5. **DeepSeek Chubby Whale (`DeepSeek 大肥鱼`)** — Plump royal-blue whale blowing lazy bubbles, swimming with bubble trails, and shooting twin-arc water spouts when waiting for approval.
+5. **DeepSeek Whale Maid (`DeepSeek 大肥鱼`)** — Blue-haired chibi whale-maid girl with frilly apron, whale-fin ears, and long tail across sleepy idle, focused working, flustered sweatdrop alerts, and cheerful celebration.
 
 ---
 

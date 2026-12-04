@@ -1,14 +1,17 @@
 import AppKit
 import SwiftUI
 
-private enum RagdollSpriteStore {
-    static let sprites: [IslandMood: NSImage] = {
+private enum CompanionSpriteStore {
+    static let ragdollSprites: [IslandMood: NSImage] = loadSet(prefix: "ragdoll")
+    static let whaleSprites: [IslandMood: NSImage] = loadSet(prefix: "whale")
+
+    private static func loadSet(prefix: String) -> [IslandMood: NSImage] {
         var map: [IslandMood: NSImage] = [:]
         let names: [(IslandMood, String)] = [
-            (.idle, "ragdoll_idle"),
-            (.working, "ragdoll_working"),
-            (.attention, "ragdoll_attention"),
-            (.done, "ragdoll_done")
+            (.idle, "\(prefix)_idle"),
+            (.working, "\(prefix)_working"),
+            (.attention, "\(prefix)_attention"),
+            (.done, "\(prefix)_done")
         ]
         for (mood, name) in names {
             if let img = loadImage(named: name) {
@@ -16,7 +19,7 @@ private enum RagdollSpriteStore {
             }
         }
         return map
-    }()
+    }
 
     private static func loadImage(named name: String) -> NSImage? {
         // 1. Installed .app bundle Resources/
@@ -96,7 +99,7 @@ struct CompanionRendererView: View {
     // MARK: - 1. 海双布偶猫 (Custom Bicolor Ragdoll Cat)
 
     private func drawMinimalCat(ctx: inout GraphicsContext, s: CGFloat, t: Double, mood: IslandMood, poke: Double) {
-        if let sprite = RagdollSpriteStore.sprites[mood] {
+        if let sprite = CompanionSpriteStore.ragdollSprites[mood] {
             drawRagdollSprite(ctx: &ctx, sprite: sprite, s: s, t: t, mood: mood, poke: poke)
             return
         }
@@ -838,9 +841,116 @@ struct CompanionRendererView: View {
         }
     }
 
-    // MARK: - 5. DeepSeek 大肥鱼 (Chubby Royal-Blue Whale)
+    // MARK: - 5. DeepSeek 大肥鱼 (Blue Whale-Maid Chibi Character)
 
     private func drawDeepSeekWhale(ctx: inout GraphicsContext, s: CGFloat, t: Double, mood: IslandMood, poke: Double) {
+        if let sprite = CompanionSpriteStore.whaleSprites[mood] {
+            drawWhaleMaidSprite(ctx: &ctx, sprite: sprite, s: s, t: t, mood: mood, poke: poke)
+            return
+        }
+        drawFallbackVectorWhale(ctx: &ctx, s: s, t: t, mood: mood, poke: poke)
+    }
+
+    private func drawWhaleMaidSprite(
+        ctx: inout GraphicsContext,
+        sprite: NSImage,
+        s: CGFloat,
+        t: Double,
+        mood: IslandMood,
+        poke: Double
+    ) {
+        let bounceY: CGFloat
+        let scaleX: CGFloat
+        let scaleY: CGFloat
+        let tiltAngle: CGFloat
+
+        switch mood {
+        case .idle:
+            let breath = CGFloat(sin(t * 1.9))
+            bounceY = breath * s * 0.016
+            scaleX = 1.0 + breath * 0.016
+            scaleY = 1.0 - breath * 0.014
+            tiltAngle = CGFloat(sin(t * 1.3)) * 0.025
+        case .working:
+            let rhythm = CGFloat(sin(t * 4.2))
+            bounceY = -CGFloat(abs(rhythm)) * s * 0.028
+            scaleX = 1.0
+            scaleY = 1.0 + CGFloat(sin(t * 8.4)) * 0.015
+            tiltAngle = rhythm * 0.042
+        case .attention:
+            let hop = CGFloat(abs(sin(t * 5.4)))
+            bounceY = -hop * s * 0.078
+            scaleX = 1.0 - hop * 0.025
+            scaleY = 1.0 + hop * 0.032
+            tiltAngle = CGFloat(sin(t * 5.4)) * 0.06
+        case .done:
+            let joy = CGFloat(abs(sin(t * 4.2)))
+            bounceY = -joy * s * 0.062
+            scaleX = 1.0 + (1.0 - joy) * 0.028
+            scaleY = 1.0 + joy * 0.036
+            tiltAngle = CGFloat(sin(t * 4.2)) * 0.045
+        }
+
+        let pokeJump = -CGFloat(sin(poke * .pi)) * s * 0.11
+        let pokeScale = 1.0 + CGFloat(sin(poke * .pi)) * 0.08
+        let cx = s * 0.50
+        let cy = s * 0.52 + bounceY + pokeJump
+
+        // Soft oceanic blue glow behind the whale-maid character
+        let glowColor: Color = (mood == .idle)
+            ? Color(red: 0.34, green: 0.62, blue: 1.0).opacity(0.18)
+            : (mood == .attention ? mood.accentColor.opacity(0.30) : Color(red: 0.30, green: 0.58, blue: 1.0).opacity(0.32))
+        let glowR = s * 0.46
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.94, width: glowR * 2, height: glowR * 1.88)),
+            with: .radialGradient(
+                Gradient(colors: [glowColor, .clear]),
+                center: CGPoint(x: cx, y: cy),
+                startRadius: s * 0.04,
+                endRadius: glowR
+            )
+        )
+
+        let drawSide = s * (s < 32 ? 1.04 : 0.98)
+        ctx.drawLayer { layerCtx in
+            layerCtx.translateBy(x: cx, y: cy)
+            layerCtx.rotate(by: Angle(radians: Double(tiltAngle)))
+            layerCtx.scaleBy(x: scaleX * pokeScale, y: scaleY * pokeScale)
+            let resolved = layerCtx.resolve(Image(nsImage: sprite))
+            let rect = CGRect(x: -drawSide * 0.5, y: -drawSide * 0.5, width: drawSide, height: drawSide)
+            layerCtx.draw(resolved, in: rect)
+        }
+
+        // Subtle mood overlays complementing her expressions
+        let waterColor = Color(red: 0.48, green: 0.86, blue: 1.0)
+        switch mood {
+        case .idle:
+            drawSleepingZ(ctx: &ctx, origin: CGPoint(x: s * 0.82, y: s * 0.22), s: s, t: t)
+
+        case .working:
+            // Tiny shimmering aqua bubbles rising softly beside her
+            for i in 0..<2 {
+                let p = CGFloat((t * 1.15 + Double(i) * 0.5).truncatingRemainder(dividingBy: 1.0))
+                let bx = s * (i == 0 ? 0.84 : 0.16) + CGFloat(sin(t * 4.0 + Double(i))) * s * 0.02
+                let by = s * 0.36 - p * s * 0.24
+                let r = s * (0.032 + (1.0 - p) * 0.02)
+                ctx.stroke(
+                    Path(ellipseIn: CGRect(x: bx - r, y: by - r, width: r * 2, height: r * 2)),
+                    with: .color(waterColor.opacity(Double(sin(Double(p) * .pi)) * 0.85)),
+                    lineWidth: max(0.85, s * 0.024)
+                )
+            }
+
+        case .attention:
+            drawAlertBadge(ctx: &ctx, center: CGPoint(x: s * 0.84, y: s * 0.19), radius: s * 0.125, t: t)
+
+        case .done:
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: s * 0.15, y: s * 0.20), radius: s * 0.082, color: Color(red: 0.45, green: 0.88, blue: 1.0), t: t)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: s * 0.86, y: s * 0.18), radius: s * 0.078, color: Color(red: 1.0, green: 0.88, blue: 0.34), t: t + 0.9)
+        }
+    }
+
+    private func drawFallbackVectorWhale(ctx: inout GraphicsContext, s: CGFloat, t: Double, mood: IslandMood, poke: Double) {
         let bob: CGFloat
         switch mood {
         case .idle: bob = CGFloat(sin(t * 2.0)) * s * 0.035
