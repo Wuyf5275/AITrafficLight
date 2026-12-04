@@ -1,127 +1,128 @@
-# 🚦 AI 红绿灯（AITrafficLight）
+**English** | [简体中文](./README.zh-CN.md)
 
-> macOS 原生跨应用 AI 对话状态监控器 —— 把 **Gemini (Antigravity)**、**Codex** 和 **Claude Code** 的后台会话变成屏幕刘海旁的一组「红绿灯」。
+# 🚦 AITrafficLight
 
-> A lightweight native macOS SwiftUI + AppKit status widget that monitors local AI desktop conversations across **Gemini (Antigravity)**, **Codex**, and **Claude Code** via a notch-docked or floating traffic light.
-
----
-
-## ✨ 为什么做这个工具？
-
-同时在多个 AI 工具里开好几个长耗时对话窗口时，最常见的问题是：
-
-- 切去忙别的事情后，完全不知道后台哪个任务跑完了、哪个还在跑、哪个卡在权限审批或等你回答问题；
-- 来回切窗口翻找对话非常打断心流；
-- 有时候看了一眼又忙别的，结果还没处理就忘了。
-
-**AI 红绿灯** 用最直觉的三盏灯解决多任务并行焦虑：
-
-- 🔴 **红灯（待审批 / 待输入）**：AI 正在等你授权执行命令、审批计划或回答问题（闪烁提醒，圆灯内显示数量）。
-- 🟡 **黄灯（进行中）**：后台正在思考或执行工具调用（呼吸灯动效，圆灯内显示数量）。
-- 🟢 **绿灯（已完成 · 未读）**：任务已经完整结束、等待你查看（闪烁提醒，圆灯内显示数量）。
+> A native macOS cross-app AI conversation status monitor — turn your background **Gemini (Antigravity)**, **Codex**, and **Claude Code** sessions into an always-visible traffic light beside your MacBook notch.
 
 ---
 
-## 🚀 核心特性
+## ✨ Why AITrafficLight?
 
-- **MacBook 刘海屏无缝固定 + 自由悬浮双模式**
-  - **刘海屏模式（默认）**：以纯黑圆角翼片贴合在 MacBook 刘海右侧，与刘海等高（`32pt`），**零额外占用屏幕空间**。
-  - **自由悬浮模式**：毛玻璃胶囊，支持任意拖拽并记住屏幕坐标，可一键重置到左上角。
-- **数字直接嵌在圆灯内部**
-  - 红灯配白字、黄/绿灯配高对比深色数字，紧凑不截断，一眼看清待处理数量。
-- **严格手动「已读」消灯**
-  - 点击任务卡片会直达对应应用，但**不会自动消除绿灯**，避免误触后忘记看结果；只有点击 **「已读」** 或 **「全部已读」** 才会消灯，并持久化状态。
-  - 首次启动以当前时间为基线，不会把历史老对话全部刷成绿灯。
-- **防中间阶段误报绿灯**
-  - 自适应向后扫描 Codex 大体积 rollout 日志（`64 KB → 16 MB`），识别多轮工具调用、阶段性回复与 `3 秒` 收尾缓冲窗口，避免执行中途漏掉黄灯或刚发一句过程消息就闪绿灯。
-- **点击直达对话**
-  - 通过原生 URL Scheme 唤起对应桌面端（`codex://threads/...`、`claude://code/...`、`antigravity://conversation/...`）。
-- **极轻量纯原生**
-  - 纯 SwiftUI + AppKit + 系统 `SQLite3`，零第三方依赖，内存占用约 75–85 MB，支持菜单栏常驻与开机自启。
+When you run several long-running AI conversations across different desktop apps at once, it is easy to lose track:
+
+- You switch to another task and forget which background session finished, which is still running, and which is blocked waiting for approval or user input;
+- Switching windows one by one to check progress breaks focus;
+- Clicking into a finished chat once and getting pulled away often makes you forget to review the result.
+
+**AITrafficLight** gives you an instant, zero-clutter traffic-light overview:
+
+- 🔴 **Red (Needs Approval / Input)**: An agent is waiting for command permission, plan approval, or an answer to a question (blinking alert with embedded count).
+- 🟡 **Yellow (In Progress)**: Conversations actively thinking or running tools in the background (breathing glow with embedded count).
+- 🟢 **Green (Completed · Unread)**: Tasks that finished cleanly and await your review (blinking alert with embedded count).
 
 ---
 
-## 🧩 支持的桌面端与监控原理
+## 🚀 Key Features
 
-| AI 应用 | 本地只读数据源 | 状态识别信号 | 直达方式 |
+- **MacBook Notch Dock + Free Floating Dual Modes**
+  - **Notch Mode (Default)**: Seamlessly fuses onto the right side of the MacBook Pro physical notch (`32pt` tall) in matte black — **zero extra screen space consumed**.
+  - **Floating Mode**: Frosted glass HUD capsule that can be dragged anywhere and remembers its position, with one-click reset to top-left.
+- **High-Contrast Counts Inside Each Light**
+  - Counts render directly centered inside each circular light (white on red, crisp dark text on yellow/green), never truncating.
+- **Explicit Manual Read Clearing**
+  - Clicking a task row jumps straight into the app **without** clearing its Green status, so you never lose track before reading the output. Only clicking **Mark Read** (or **Mark All Read**) clears the Green light, persisted across restarts.
+  - Starts with a clean current-time baseline so historical conversations never flood Green on first launch.
+- **Zero Premature Green Flashes**
+  - Adaptive backward tail scanning (`64 KB → 16 MB`) for large Codex rollout logs, plus active-tool / commentary detection and a `3s` completion settle window so multi-step runs never flash Green mid-turn.
+- **One-Click Deep Link Jump**
+  - Opens the target desktop app directly via native URL schemes (`codex://threads/...`, `claude://code/...`, `antigravity://conversation/...`).
+- **Lightweight & 100% Native**
+  - Built with SwiftUI, AppKit, and system `SQLite3` — zero third-party dependencies, ~75–85 MB RAM, menu bar controls, and LaunchAgent auto-start support.
+
+---
+
+## 🧩 Supported Desktop Apps & Detection
+
+| AI App | Local Read-Only Sources | State Signals | Jump Target |
 | :--- | :--- | :--- | :--- |
-| **Gemini (Antigravity)** | `~/.gemini/antigravity/conversation_summaries.db`<br>`~/.gemini/antigravity/brain/*/transcript.jsonl` | 运行中 / 未完成工具调用 → 🟡<br>`ask_question` / `WAITING` / `APPROVAL` → 🔴<br>已结束且过缓冲期 → 🟢 | `antigravity://conversation/<id>` + 置顶应用 |
-| **Codex Desktop** | `~/.codex/state_*.sqlite`<br>`~/.codex/sessions/**/rollout-*.jsonl` | `task_started` / 工具执行 / `commentary` → 🟡<br>`request_user_input*` / 审批请求 → 🔴<br>`task_complete` 且过缓冲期 → 🟢 | `codex://threads/<id>` |
-| **Claude Code Desktop** | `~/.claude/projects/*/*.jsonl`<br>可选实时 Hook 事件流 | `UserPromptSubmit` / `tool_use` → 🟡<br>`PermissionRequest` / `AskUserQuestion` / `ExitPlanMode` → 🔴<br>`Stop` / `end_turn` → 🟢 | `claude://code/continue?session=<id>`<br>`claude://code/needs-input?session=<id>` |
+| **Gemini (Antigravity)** | `~/.gemini/antigravity/conversation_summaries.db`<br>`~/.gemini/antigravity/brain/*/transcript.jsonl` | Running / pending tool calls → 🟡<br>`ask_question` / `WAITING` / `APPROVAL` → 🔴<br>Settled idle after turn → 🟢 | `antigravity://conversation/<id>` + activate app |
+| **Codex Desktop** | `~/.codex/state_*.sqlite`<br>`~/.codex/sessions/**/rollout-*.jsonl` | `task_started` / tool calls / `commentary` → 🟡<br>`request_user_input*` / approval events → 🔴<br>Settled `task_complete` → 🟢 | `codex://threads/<id>` |
+| **Claude Code Desktop** | `~/.claude/projects/*/*.jsonl`<br>Optional real-time hook stream | `UserPromptSubmit` / `tool_use` → 🟡<br>`PermissionRequest` / `AskUserQuestion` / `ExitPlanMode` → 🔴<br>`Stop` / `end_turn` → 🟢 | `claude://code/continue?session=<id>`<br>`claude://code/needs-input?session=<id>` |
 
-> 💡 **Claude Code 实时审批 Hook（可选）**：在弹窗左下角或菜单栏点击 **「开启 Claude 实时审批 Hook」**，程序会安全无损地向 `~/.claude/settings.json` 追加通知 Hook（保留原有配置），从而在 Claude 请求权限审批时秒级亮红灯。
+> 💡 **Claude Code Real-Time Approval Hook (Optional)**: Click **"Enable Claude Real-Time Hook"** in the drawer footer or menu bar to safely append a non-destructive notification hook to `~/.claude/settings.json` (preserving all existing settings) for instant Red alerts on `PermissionRequest`.
 
 ---
 
-## 🏗️ 架构概览
+## 🏗️ Architecture
 
 ```mermaid
 flowchart LR
-    A["AntigravityMonitor<br/>(SQLite + Transcript)"] --> S["StateStore<br/>(基线 / 已读持久化)"]
-    B["CodexMonitor<br/>(SQLite + 自适应Tail)"] --> S
-    C["ClaudeMonitor<br/>(JSONL + 可选Hook)"] --> S
-    S --> M["MonitorCoordinator<br/>(1.5s 后台轮询)"]
-    M --> UI["TrafficLightCapsuleView<br/>(刘海屏 / 悬浮窗)"]
-    M --> D["TaskDrawerView<br/>(分组列表 + 手动已读)"]
-    D -->|点击任务| J["AppJumper<br/>(Deep Link 直达)"]
+    A["AntigravityMonitor<br/>(SQLite + Transcript)"] --> S["StateStore<br/>(Baseline / Read State)"]
+    B["CodexMonitor<br/>(SQLite + Adaptive Tail)"] --> S
+    C["ClaudeMonitor<br/>(JSONL + Optional Hook)"] --> S
+    S --> M["MonitorCoordinator<br/>(1.5s Background Poll)"]
+    M --> UI["TrafficLightCapsuleView<br/>(Notch / Floating Pill)"]
+    M --> D["TaskDrawerView<br/>(Grouped List + Manual Read)"]
+    D -->|Click Task| J["AppJumper<br/>(Deep Link Jump)"]
 ```
 
 ---
 
-## 🛠️ 快速开始
+## 🛠️ Quick Start
 
-### 环境要求
+### Requirements
 - macOS 14.0+
-- Swift 5.9+（Xcode 或 Xcode Command Line Tools）
+- Swift 5.9+ (Xcode or Xcode Command Line Tools)
 
-### 1. 构建并打包 `.app`
+### 1. Build & Package `.app`
 ```bash
 git clone <your-repo-url>
 cd AITrafficLight
 ./scripts/build_app.sh
 ```
-构建完成后会生成 `build/AITrafficLight.app`（已自动 ad-hoc 签名）。
+This builds the release binary and produces `build/AITrafficLight.app` (ad-hoc signed).
 
-### 2. 安装到 `/Applications` 并启动
+### 2. Install to `/Applications` & Launch
 ```bash
 cp -R build/AITrafficLight.app /Applications/AITrafficLight.app
 open /Applications/AITrafficLight.app
 ```
-之后可以在顶部菜单栏图标中一键开启 **「开机自动启动」** 与切换 **「固定在刘海屏 / 自由拖动悬浮」**。
+From the menu bar icon, you can toggle **Launch at Login** and switch between **Pin to Notch** and **Free Floating**.
 
-### 3. 命令行调试与单元测试
+### 3. CLI Smoke Test & Unit Tests
 ```bash
-# 查看当前本机采集与合并后的任务状态（不启动 GUI）
+# Inspect live reconciled tasks without launching the GUI
 .build/release/AITrafficLight --dump-once
 
-# 运行单元测试（若使用 Xcode 直接执行 swift test；若仅装 CommandLineTools 需附带框架路径）
+# Run unit tests (use `swift test` with Xcode; pass CommandLineTools Testing.framework rpaths if without Xcode)
 swift test
 ```
 
 ---
 
-## 🔒 隐私与安全
+## 🔒 Privacy & Security
 
-- **100% 本地运行**：无任何后台服务端，不发起任何网络请求，不收集或上传任何对话数据。
-- **严格只读访问**：对 Antigravity 与 Codex 的 SQLite 数据库均采用 `SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX` 与 `PRAGMA query_only = ON` 打开，绝不修改原应用数据库。
-- **自动过滤子会话**：自动忽略 subagent / 子对话，仅追踪你的主对话窗口。
+- **100% Local**: No backend server, no outbound network requests, and zero telemetry.
+- **Strictly Read-Only DB Access**: Antigravity and Codex SQLite databases are opened with `SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX` and `PRAGMA query_only = ON`.
+- **Subagent Filtering**: Automatically excludes background subagents and child threads so only your top-level conversations appear.
 
 ---
 
-## 📁 目录结构
+## 📁 Project Structure
 
 ```text
 AITrafficLight/
 ├── Package.swift
 ├── LICENSE
 ├── README.md
+├── README.zh-CN.md
 ├── scripts/
 │   └── build_app.sh
 ├── Sources/
-│   ├── AITrafficLightCore/       # 核心模型、SQLite/Tail 读取器、三大监控器、StateStore、AppJumper
-│   └── AITrafficLightApp/        # SwiftUI + AppKit 悬浮窗、刘海屏适配、任务抽屉、菜单栏
+│   ├── AITrafficLightCore/       # Core models, SQLite/Tail readers, monitors, StateStore, AppJumper
+│   └── AITrafficLightApp/        # SwiftUI + AppKit panels, notch mode, task drawer, menu bar
 └── Tests/
-    └── AITrafficLightTests/      # Swift Testing 单元测试
+    └── AITrafficLightTests/      # Swift Testing unit tests
 ```
 
 ---
