@@ -10,8 +10,7 @@ if CommandLine.arguments.contains("--dump-once") {
     let claude = ClaudeMonitor().poll(now: now)
 
     let tempStoreURL = FileManager.default.temporaryDirectory
-        .appendingPathComponent("aitrafficlight-dump-\(UUID().uuidString).json")
-    // Use an epoch baseline in --dump-once? Actually use normal StateStore if already exists, or 1h baseline for preview
+        .appendingPathComponent("ainotchisland-dump-\(UUID().uuidString).json")
     let storeURL = StateStore.defaultStorageURL()
     let store = StateStore(storageURL: FileManager.default.fileExists(atPath: storeURL.path) ? storeURL : tempStoreURL,
                            initialNow: now.addingTimeInterval(-3600))
@@ -20,11 +19,29 @@ if CommandLine.arguments.contains("--dump-once") {
 
     print("=== Observed Raw Counts ===")
     print("Antigravity: \(agy.count), Codex: \(codex.count), Claude: \(claude.count)")
-    print("=== Reconciled Traffic Light Tasks (\(tasks.count)) ===")
+    print("=== Reconciled Island Tasks (\(tasks.count)) ===")
     for t in tasks.prefix(30) {
         print("[\(t.state.rawValue.uppercased())] [\(t.app.displayName)] \(t.title) | \(t.subtitle) | id=\(t.conversationId)")
     }
     exit(0)
+}
+
+if let idx = CommandLine.arguments.firstIndex(of: "--snapshot-preview") {
+    let outPath = (idx + 1 < CommandLine.arguments.count)
+        ? CommandLine.arguments[idx + 1]
+        : "/tmp/ainotchisland-previews"
+    MainActor.assumeIsolated {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        do {
+            try SnapshotPreviewRenderer.renderAll(to: URL(fileURLWithPath: outPath, isDirectory: true))
+            print("Rendered previews to \(outPath)")
+            exit(0)
+        } catch {
+            fputs("Preview render error: \(error)\n", stderr)
+            exit(1)
+        }
+    }
 }
 
 @MainActor

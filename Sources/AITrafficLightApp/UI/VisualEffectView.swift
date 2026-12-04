@@ -9,7 +9,7 @@ struct VisualEffectView: NSViewRepresentable {
     init(
         material: NSVisualEffectView.Material = .hudWindow,
         blendingMode: NSVisualEffectView.BlendingMode = .behindWindow,
-        emphasized: Bool = false
+        emphasized: Bool = true
     ) {
         self.material = material
         self.blendingMode = blendingMode
@@ -18,6 +18,7 @@ struct VisualEffectView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
+        view.wantsLayer = true
         view.material = material
         view.blendingMode = blendingMode
         view.state = .active

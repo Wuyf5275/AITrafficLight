@@ -1,159 +1,49 @@
-**English** | [简体中文](./README.zh-CN.md) | [Changelog](./CHANGELOG.md#english)
+**English** | [简体中文](./README.zh-CN.md) | [Changelog](./CHANGELOG.md)
 
-# 🚦 AITrafficLight
+# 🏝️ AINotchIsland
 
-> A native macOS **multi-agent conversation manager, progress monitor & notification widget** (MacBook Notch & Menu Bar) — orchestrate parallel **Claude Code**, **Codex** (local & Cloud), and **Gemini (Antigravity)** sessions through an always-visible traffic light.
->
-> 面向 macOS 的 **多 Agent 对话管理、并行状态监控与审批/完成通知提醒工具**（MacBook 刘海屏 / 菜单栏悬浮红绿灯）。
+> A native macOS cross-app AI conversation status monitor — turn your background **Gemini (Antigravity)**, **Codex**, and **Claude Code** sessions into an Apple-style **Dynamic Island** with 5 switchable animated companions.
+
+Forked and redesigned from [Wuyf5275/AITrafficLight](https://github.com/Wuyf5275/AITrafficLight) (MIT License), keeping 100% of its rock-solid local read-only monitoring core while completely reimagining the UI as a unified Dynamic Island with custom SwiftUI vector & pixel companions.
 
 ---
 
-## ✨ Why AITrafficLight?
+## ✨ 5 Switchable Animated Skins
 
-As **multi-agent workflows** and **parallel AI coding sessions** become part of daily engineering, running multiple long-running conversations across different desktop apps makes tracking progress hard:
+Switch instantly from the expanded island strip or menu bar. Every companion animates across **Idle**, **Working**, **Needs Attention**, and **Completed** states — and reacts playfully when clicked:
 
-- You switch to another task and lose track of which background agent finished, which is still running, and which is blocked waiting for approval or user input;
-- Flipping through windows to manage **multi-agent collaboration** breaks focus;
-- Clicking into a finished chat once and getting pulled away often makes you forget to review the result.
-
-**AITrafficLight** gives you an instant, zero-clutter **multi-agent status & notification overview** right beside your MacBook notch or floating above your menu bar:
-
-- 🔴 **Red (Needs Attention)**: An agent is waiting for command permission, plan confirmation, multi-choice selection, or user input (blinking alert with embedded count).
-- 🟡 **Yellow (In Progress)**: Conversations actively thinking or running tools in the background (breathing glow with embedded count).
-- 🟢 **Green (Completed · Unread)**: Tasks that finished cleanly and await your review (blinking alert with embedded count).
+1. **Duoduo (`多多`)** — Custom fluffy seal-bicolor Ragdoll cat with cozy loaf nap, signature serious `"盯"` stare, paw-tap attention alert, and smiling celebration.
+2. **Retro Pixel Shiba (`复古像素柴犬`)** — Razor-sharp pixel-art Shiba Inu with cream eyebrow dots, red bandana, trotting animation, and wagging tail.
+3. **Laoxiang Heart Chick (`老乡爱心小鸡`)** — Chibi figurine golden-haired chick girl with plush red heart headband, feathered yellow-red dress, 3 orange tail feathers, and plush red heart across 4 animated poses with red-gold heart sparkle trails, dual radar alerts, and rotating aurora halo.
+4. **Claude Cyber Girl (`Claude 暖光少女`)** — Silver-cream wavy hair, glowing terracotta headphones & floating starburst halo with 4 animated poses and warm amber cyber-neon FX.
+5. **DeepSeek Cyber Girl (`DeepSeek 大肥鱼`)** — Luminous headphone & floating whale-halo cyber chibi girl across three outfit & neon FX states: pleated skirt with cyber data-stream (working), black stockings with dual coral/blue radar alert (attention), and white stockings with rotating neon aurora fireworks (done).
 
 ---
 
 ## 🚀 Key Features
 
-- **MacBook Notch Dock + Free Floating Dual Modes**
-  - **Notch Mode (Default)**: Seamlessly fuses onto the right side of the MacBook Pro physical notch (`32pt` tall) in matte black — **zero extra screen space consumed**.
-  - **Floating Mode**: Frosted glass HUD capsule that can be dragged anywhere and remembers its position, with one-click reset to top-left.
-- **High-Contrast Counts Inside Each Light**
-  - Counts render directly centered inside each circular light (white on red, crisp dark text on yellow/green), never truncating.
-- **Explicit Manual Read Clearing**
-  - Clicking a task row jumps straight into the app **without** clearing its Green status, so you never lose track before reading the output. Only clicking **Mark Read** (or **Mark All Read**) clears the Green light, persisted across restarts.
-  - Starts with a clean current-time baseline so historical conversations never flood Green on first launch.
-- **Zero Premature Green Flashes**
-  - Adaptive backward tail scanning (`64 KB → 16 MB`) for large Codex rollout logs, plus active-tool / commentary detection and a `3s` completion settle window so multi-step runs never flash Green mid-turn.
-- **One-Click Conversation Jump**
-  - Jumps directly into the exact conversation via native deep links (`codex://threads/...`, `claude://resume?session=...` / `claude://code/...`) and Accessibility sidebar navigation for **Antigravity (Gemini)** and **Codex Cloud (`☁️`)**.
-- **Lightweight & 100% Native**
-  - Built with SwiftUI, AppKit, and system `SQLite3` — zero third-party dependencies, ~75–85 MB RAM, menu bar controls, and LaunchAgent auto-start support.
-
----
-
-## 🧩 Supported Desktop Apps & Detection
-
-| AI App | Local Read-Only Sources | State Signals | Jump Target |
-| :--- | :--- | :--- | :--- |
-| **Gemini (Antigravity)** | `~/.gemini/antigravity/conversation_summaries.db`<br>`~/.gemini/antigravity/brain/*/transcript.jsonl` | Running / pending tool calls → 🟡<br>`ask_question` / `WAITING` / `APPROVAL` → 🔴<br>Settled idle after turn → 🟢 | Direct Accessibility sidebar click (`AXURL` `/c/<id>`) |
-| **Codex Desktop** | `~/.codex/state_*.sqlite`<br>`~/.codex/sessions/**/rollout-*.jsonl`<br>Optional macOS Accessibility (`AXUIElement`) | `task_started` / tool calls / `commentary` → 🟡<br>`request_user_input*` / approval / Cloud sidebar `需要用户输入` → 🔴<br>Settled `task_complete` / Cloud completion → 🟢 | `codex://threads/<id>`<br>Direct sidebar AX click for Cloud (`☁️`) / fallback |
-| **Claude Code Desktop** | `~/.claude/projects/*/*.jsonl`<br>Optional real-time hook stream | `UserPromptSubmit` / `tool_use` → 🟡<br>`PermissionRequest` / `AskUserQuestion` / `ExitPlanMode` → 🔴<br>`Stop` / `end_turn` → 🟢 | `claude://resume?session=<uuid>`<br>`claude://code/continue?session=<local_id>`<br>`claude://code/needs-input?session=<local_id>` |
-
-> 💡 **Claude Code Real-Time Approval Hook (Optional — Why only Claude has this?)**:
-> - **Gemini (Antigravity)** and local **Codex** write approval/input-waiting states directly into their local SQLite/JSONL logs (and **Codex Cloud `☁️`** is read via macOS Accessibility), so no extra hook is needed.
-> - **Claude Code** logs normal turns, questions (`AskUserQuestion`), and plan reviews (`ExitPlanMode`), but **does not flush `PermissionRequest` confirmation prompts to `~/.claude/projects/*/*.jsonl` until you click Allow or Deny** — reading logs alone cannot tell "still running" apart from "blocked on a permission dialog".
-> - Fortunately, Claude Code provides an official local **Hooks API** (`PermissionRequest`, `Notification`, `Stop`). Clicking **"Enable Claude Real-Time Hook"** in the drawer footer or menu bar safely appends a purely local, non-intercepting, reversible hook to `~/.claude/settings.json` (preserving all existing settings) for instant Red alerts without silently modifying your config.
->
-> ☁️ **Accessibility Permission (for Codex Cloud `☁️` & Exact Sidebar Jump)**: Codex local threads are monitored automatically from SQLite and rollout logs. Granting macOS Accessibility permission (click **"开启云端检测 / Enable Cloud Detection"** in the drawer footer) enables both **Codex Cloud (`☁️`)** status monitoring & jumping and **Gemini (Antigravity)** exact conversation jumping (clicking directly selects the matching sidebar conversation instead of only bringing the app to the front).
-
----
-
-## 🆕 Recent Updates & Bug Fixes
-
-- **Added subtle inner capsule housing in Notch mode**: Wrapped the 3 lights inside a refined `0.75pt` recessed capsule frame inside the matte-black notch wing for crisp visibility even when all lights are off or over dark menu bars.
-- **Fixed lights going dark when AI apps idle or across Space switches**: Added read-only `?mode=ro&immutable=1` fallback when SQLite WAL checkpoints remove `-shm`/`-wal` (preventing `SQLITE_CANTOPEN`), retained the last good DB snapshot on transient read errors, and preserved Codex Cloud (`☁️`) snapshots when switching macOS Spaces.
-- **Fixed clicking tasks not jumping to the exact conversation**: Added `AntigravityAccessibilityJumper` to click matching sidebar `AXLink` (`/c/<id>`) items in Antigravity, fixed Claude Code CLI UUID routing (`claude://resume?session=<uuid>`), and hardened Codex multi-window & truncated-title sidebar clicking.
-- **Fixed background polling pauses (macOS App Nap)**: Disabled App Nap (`NSAppSleepDisabled` + `beginActivity`), added `250ms` AX IPC timeouts, and added instant refresh when switching apps or Spaces.
-- **Fixed washed-out drawer over white/light screens**: Forced `.darkAqua` smoked-glass styling and higher-contrast labels/badges.
-- **Added Codex Cloud (`☁️`) support & async prompt tracking**: Added Codex sidebar Accessibility detection for Cloud tasks, fixed `request_user_input_async` clearing Red too early, and renamed the Red filter to **待处理**.
-- **Clarified Accessibility refresh on updates**: After pulling updates (`git pull`) and rebuilding, users must remove (`-`) and re-add (`+`) the app in Accessibility settings rather than toggling the switch off and on.
-
-> Full version history: [CHANGELOG.md](./CHANGELOG.md#english)
-
----
-
-## 🏗️ Architecture
-
-```mermaid
-flowchart LR
-    A["AntigravityMonitor<br/>(SQLite + Transcript)"] --> S["StateStore<br/>(Baseline / Read State)"]
-    B["CodexMonitor<br/>(SQLite + Adaptive Tail)"] --> S
-    C["ClaudeMonitor<br/>(JSONL + Optional Hook)"] --> S
-    S --> M["MonitorCoordinator<br/>(1.5s Background Poll)"]
-    M --> UI["TrafficLightCapsuleView<br/>(Notch / Floating Pill)"]
-    M --> D["TaskDrawerView<br/>(Grouped List + Manual Read)"]
-    D -->|Click Task| J["AppJumper<br/>(Deep Link Jump)"]
-```
+- **Unified Dynamic Island (3 Adaptive Dock Modes)**:
+  - **Notch Fusion**: Wraps symmetrically around both sides of the MacBook physical notch with concave Apple corner fillets and expands smoothly downward while clearing the camera housing.
+  - **Top Island**: Centers cleanly at the top bezel of non-notch / external displays.
+  - **Free Floating Pill**: Draggable obsidian Dynamic Island capsule anywhere on screen.
+- **Hover-to-Expand & Click-to-Pin**: Smooth spring morphing with smart hover dwell delay (`0.26s`), toggleable anytime.
+- **100% Local & Read-Only**: Zero outbound network requests, zero telemetry, read-only SQLite access, native SwiftUI + AppKit with zero third-party dependencies.
 
 ---
 
 ## 🛠️ Quick Start
 
-### Requirements
-- macOS 14.0+
-- Swift 5.9+ (Xcode or Xcode Command Line Tools)
-
-### 1. Build & Package `.app`
 ```bash
-git clone https://github.com/Wuyf5275/AITrafficLight.git
-cd AITrafficLight
+git clone https://github.com/jianweiyang666-star/AINotchIsland.git
+cd AINotchIsland
 ./scripts/build_app.sh
-```
-This builds the release binary and produces `build/AITrafficLight.app` (ad-hoc signed).
 
-### 2. Install to `/Applications` & Launch
-```bash
-cp -R build/AITrafficLight.app /Applications/AITrafficLight.app
-open /Applications/AITrafficLight.app
-```
-From the menu bar icon, you can toggle **Launch at Login** and switch between **Pin to Notch** and **Free Floating**.
-
-### 3. Enable macOS Accessibility Permission (for Codex Cloud `☁️` & Antigravity Exact Jump)
-If you want to monitor **Codex Cloud (`☁️`)** conversations and jump directly to exact sidebar conversations in **Codex Cloud** and **Gemini (Antigravity)**:
-1. Open **System Settings → Privacy & Security → Accessibility** (or click **「● 开启云端检测 / Enable Cloud Detection」** in the drawer footer to jump straight to this settings pane).
-2. Enable the toggle for **`AITrafficLight`** (if it is not listed yet, click **`+`** at the bottom-left and select `/Applications/AITrafficLight.app`).
-3. **Updating (`git pull`) & rebuilding**: because ad-hoc code signatures change on every rebuild, macOS TCC stays bound to the old binary's signature hash. **Simply toggling the switch off and back on will NOT work** — you must select the old `AITrafficLight` entry, click **`-`** to remove it completely, and click **`+`** to re-add `/Applications/AITrafficLight.app`.
-
-### 4. CLI Smoke Test & Unit Tests
-```bash
-# Inspect live reconciled tasks without launching the GUI
-.build/release/AITrafficLight --dump-once
-
-# Run unit tests (use `swift test` with Xcode; pass CommandLineTools Testing.framework rpaths if without Xcode)
-swift test
+cp -R build/AINotchIsland.app /Applications/AINotchIsland.app
+open /Applications/AINotchIsland.app
 ```
 
 ---
 
-## 🔒 Privacy & Security
+## 📄 License & Attribution
 
-- **100% Local**: No backend server, no outbound network requests, and zero telemetry.
-- **Strictly Read-Only DB Access**: Antigravity and Codex SQLite databases are opened with `SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX` and `PRAGMA query_only = ON`.
-- **Subagent Filtering**: Automatically excludes background subagents and child threads so only your top-level conversations appear.
-
----
-
-## 📁 Project Structure
-
-```text
-AITrafficLight/
-├── Package.swift
-├── LICENSE
-├── README.md
-├── README.zh-CN.md
-├── scripts/
-│   └── build_app.sh
-├── Sources/
-│   ├── AITrafficLightCore/       # Core models, SQLite/Tail readers, monitors, StateStore, AppJumper
-│   └── AITrafficLightApp/        # SwiftUI + AppKit panels, notch mode, task drawer, menu bar
-└── Tests/
-    └── AITrafficLightTests/      # Swift Testing unit tests
-```
-
----
-
-## 📄 License
-
-[MIT License](./LICENSE)
+[MIT License](./LICENSE). Core monitoring engine based on [Wuyf5275/AITrafficLight](https://github.com/Wuyf5275/AITrafficLight).
