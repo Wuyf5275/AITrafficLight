@@ -9,8 +9,8 @@ enum IslandMetrics {
     static let expandedHorizontalPad: CGFloat = 18
     static let expandedBottomPad: CGFloat = 24
     static let floatingCompactPad: CGFloat = 10
-    /// Exact match with upstream AITrafficLight right-wing extension past hardware notch (92pt).
-    static let notchWingWidth: CGFloat = 92
+    /// Exact match with upstream AITrafficLight right-wing extension past hardware notch (98pt with recessed capsule).
+    static let notchWingWidth: CGFloat = 98
 
     @MainActor
     static func compactIslandSize(for coordinator: MonitorCoordinator) -> CGSize {
@@ -20,7 +20,7 @@ enum IslandMetrics {
             let height = max(28, coordinator.notchHeight)
             return CGSize(width: width, height: height)
         } else if coordinator.dockMode == .topIsland {
-            return CGSize(width: 172, height: 34)
+            return CGSize(width: 180, height: 34)
         } else {
             return CGSize(width: 166, height: 36)
         }
@@ -212,7 +212,7 @@ struct DynamicIslandView: View {
         let barHeight = max(28, coordinator.notchHeight)
 
         return HStack(spacing: 0) {
-            // Left wing (92pt): spacious animated pet playground symmetric with the right wing
+            // Left wing (98pt): spacious animated pet playground symmetric with the right wing
             Button {
                 onTapExpand(.all)
             } label: {
@@ -220,13 +220,13 @@ struct DynamicIslandView: View {
                     theme: coordinator.theme,
                     mood: mood,
                     size: 27,
-                    stageWidth: 80,
+                    stageWidth: 84,
                     isCompactStage: true,
                     pokeNonce: coordinator.pokeNonce,
                     staticTime: staticTime
                 )
                 .padding(.leading, 8)
-                .padding(.trailing, 4)
+                .padding(.trailing, 6)
                 .frame(width: wing, height: barHeight, alignment: .center)
                 .contentShape(Rectangle())
             }
@@ -240,16 +240,23 @@ struct DynamicIslandView: View {
                     onTapExpand(.all)
                 }
 
-            // Right wing (92pt): exact pixel match with upstream AITrafficLight
-            // (6pt leading from notch right edge + 71pt 3-light cluster + 15pt trailing = 92pt)
+            // Right wing (98pt): pixel-for-pixel match with upstream AITrafficLight b8acee0
+            // (4pt leading from notch right edge + 83pt recessed capsule housing + 11pt trailing = 98pt)
             UpstreamTrafficLightsRow(
                 coordinator: coordinator,
                 compact: true,
                 staticTime: staticTime,
                 onTapLight: onTapExpand
             )
-            .padding(.leading, 6)
-            .padding(.trailing, 15)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2.5)
+            .background(Color.white.opacity(0.075), in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75)
+            )
+            .padding(.leading, 4)
+            .padding(.trailing, 11)
             .frame(width: wing, height: barHeight, alignment: .leading)
         }
         .padding(.horizontal, IslandMetrics.topEarCompact)
@@ -279,12 +286,28 @@ struct DynamicIslandView: View {
 
             Spacer(minLength: 2)
 
-            UpstreamTrafficLightsRow(
-                coordinator: coordinator,
-                compact: isTopIsland,
-                staticTime: staticTime,
-                onTapLight: onTapExpand
-            )
+            if isTopIsland {
+                UpstreamTrafficLightsRow(
+                    coordinator: coordinator,
+                    compact: true,
+                    staticTime: staticTime,
+                    onTapLight: onTapExpand
+                )
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2.5)
+                .background(Color.white.opacity(0.075), in: Capsule())
+                .overlay(
+                    Capsule()
+                        .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75)
+                )
+            } else {
+                UpstreamTrafficLightsRow(
+                    coordinator: coordinator,
+                    compact: false,
+                    staticTime: staticTime,
+                    onTapLight: onTapExpand
+                )
+            }
         }
         .padding(.horizontal, coordinator.isFusedToTop ? (IslandMetrics.topEarCompact + 10) : 10)
         .frame(height: height)

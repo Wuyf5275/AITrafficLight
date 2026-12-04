@@ -10,6 +10,18 @@
 
 ### 2026-12-04
 
+#### Optimize GitHub Discoverability, Description, Topics & Bilingual README Keywords
+- **Problem**: The repository had no GitHub Topics set and its description/README lacked common search terms for multi-agent conversation management, collaboration, and notifications.
+- **Fix**: Updated the GitHub repository description (bilingual EN/ZH) and added 16 discoverability topics (`multi-agent`, `ai-agents`, `agent-monitor`, `claude-code`, `codex`, `gemini`, `antigravity`, `ai-workflow`, `notifications`, `macos`, `macos-notch`, `menubar-app`, `swiftui`, `developer-tools`, `productivity`, `vibe-coding`); refined `README.md` and `README.zh-CN.md` introductions to naturally surface key search terms.
+
+#### Document Why Only Claude Code Uses an Optional Real-Time Hook (`01e62a8`)
+- **Problem**: Users may wonder why only Claude Code offers an optional Real-Time Hook toggle while Gemini (Antigravity) and Codex do not.
+- **Fix**: Added a clear explanation in `README.md` and `README.zh-CN.md`: Gemini and local Codex persist approval/input states directly to local DB/JSONL logs (and Codex Cloud uses Accessibility), whereas Claude Code does not flush `PermissionRequest` confirmation dialogs to JSONL until clicked; AITrafficLight therefore leverages Claude's official Hooks API as a purely local, reversible, opt-in toggle without silently editing `~/.claude/settings.json`.
+
+#### Subtle Recessed Capsule Housing for Notch Traffic Lights (`b8acee0`)
+- **Problem**: When all three lights were off or over dark menu bars/wallpapers, the unframed dots in Notch mode had weak visual definition and faded into the dark background.
+- **Fix**: Wrapped the three circular lights inside a subtle recessed capsule housing (`0.075` white fill with a `0.75pt` translucent border) inside the matte-black notch wing (`notchOverlap + 98` width), keeping seamless notch fusion while giving clear traffic-light framing.
+
 #### Keep Lights Lit Across Idle WAL Checkpoints & Space Switches (`5c41e6f`)
 - **Problem**:
   - When Antigravity or Codex went idle and SQLite checkpointed/closed, the WAL companion files (`-shm` / `-wal`) were removed from disk. Plain `SQLITE_OPEN_READONLY` then failed `sqlite3_prepare_v2` with `SQLITE_CANTOPEN (14)`, returning empty results so unread green lights vanished until a new conversation write recreated `-shm`/`-wal`.
@@ -60,6 +72,18 @@
 ## 简体中文
 
 ### 2026-12-04
+
+#### 优化 GitHub 仓库简介、Topics 标签与中英文搜索关键词
+- **问题**：GitHub 仓库此前未配置 Topics 标签，简介和 README 首页也缺少用户常搜的「多 Agent 对话管理 / 协作 / 通知」等中英文关键词，不利于被自然搜索发现。
+- **修复**：更新了中英文双语仓库简介，添加 16 个精准 GitHub Topics 标签（`multi-agent`、`ai-agents`、`agent-monitor`、`claude-code`、`codex`、`gemini`、`antigravity`、`macos-notch` 等），并在中英文 README 开头自然融入多 Agent 对话管理、并行状态监控与通知提醒等高频检索词。
+
+#### 补充说明「为什么只有 Claude Code 需要开启实时审批 Hook」（`01e62a8`）
+- **问题**：用户容易疑惑为什么只有 Claude Code 提供「开启 Claude 实时 Hook」按钮，而 Gemini (Antigravity) 与 Codex 没有。
+- **修复**：在 `README.md` 与 `README.zh-CN.md` 补充说明原因：Gemini 与本地 Codex 会把审批/提问状态直接写入本地数据库或 JSONL 日志（Codex 云端通过辅助功能读取），而 Claude Code 的 `PermissionRequest` 权限弹窗在点击前不会落盘日志；因此通过 Claude 官方 Hooks 接口做成纯本地、可逆、按需开启的开关，避免静默修改 `~/.claude/settings.json`。
+
+#### 为刘海屏模式红绿灯新增内嵌胶囊灯槽边框（`b8acee0`）
+- **问题**：全灭灯或在深色菜单栏/壁纸下，刘海屏模式无框的三个暗色圆点容易融入背景、红绿灯边界不够清晰。
+- **修复**：在纯黑刘海延伸翼片内部为三颗圆灯增加一层克制的内嵌胶囊灯槽（微弱白透底 + `0.75pt` 细描边，宽度调整为 `notchOverlap + 98`），既保持与物理刘海无缝一体，又显著提升熄灯与亮灯状态的精致度与可点击辨识度。
 
 #### 修复数据库闲置或切换桌面空间后灯光突然熄灭（`5c41e6f`）
 - **问题**：
