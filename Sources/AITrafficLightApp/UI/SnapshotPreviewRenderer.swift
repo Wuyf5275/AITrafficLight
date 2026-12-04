@@ -35,6 +35,98 @@ enum SnapshotPreviewRenderer {
             view: motionFilmstripView,
             to: outputDir.appendingPathComponent("05_pet_motion_strip.png")
         )
+
+        // 6. Full-island perimeter DeepSeek Whale ("大肥鱼") swim sequence across compact notch bar
+        try savePNG(
+            view: whalePerimeterSwimShowcaseView,
+            to: outputDir.appendingPathComponent("06_whale_island_swim.png")
+        )
+    }
+
+    private static var whalePerimeterSwimShowcaseView: some View {
+        let frames: [(String, IslandMood, Double)] = [
+            ("进行中 · 左侧游出（t=0.8s）", .working, 0.8),
+            ("进行中 · 穿越刘海正下方（t=1.8s）", .working, 1.8),
+            ("进行中 · 贴近右侧红绿灯弯角转身（t=3.3s）", .working, 3.3),
+            ("待处理 · 珊瑚红蓝声呐雷达游弋（t=1.5s）", .attention, 1.5),
+            ("已完成 · 极光水波 + 欢呼喷水花（t=2.1s）", .done, 2.1)
+        ]
+
+        return VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("DeepSeek 大肥鱼 · 沿灵动岛全轮廓环游动效")
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                Text("左侧大肥鱼少女保留 + 发光蓝鲸沿整个灵动岛边缘来回畅游（完全点击穿透，不挡红绿灯和浏览器标签）")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.white.opacity(0.68))
+            }
+
+            ForEach(Array(frames.enumerated()), id: \.offset) { _, item in
+                whaleNotchSwimRow(label: item.0, mood: item.1, time: item.2)
+            }
+        }
+        .padding(24)
+        .background(
+            LinearGradient(
+                colors: [Color(red: 0.14, green: 0.17, blue: 0.28), Color(red: 0.09, green: 0.11, blue: 0.18)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        )
+        .preferredColorScheme(.dark)
+    }
+
+    private static func whaleNotchSwimRow(label: String, mood: IslandMood, time: Double) -> some View {
+        let coord = MonitorCoordinator()
+        coord.theme = .deepseekWhale
+        coord.hasNotchScreen = true
+        coord.dockMode = .notch
+        coord.notchPhysicalWidth = 176
+        coord.notchHeight = 32
+        coord.previewMoodOverride = mood
+        coord.isDrawerOpen = false
+
+        let size = IslandMetrics.compactIslandSize(for: coord)
+        let overlayW = size.width + IslandPerimeterMetrics.sideMargin * 2
+        let overlayH = size.height + IslandPerimeterMetrics.bottomMargin + 6
+
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(label)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.white.opacity(0.78))
+
+            ZStack(alignment: .top) {
+                // Simulated bright desktop + top browser bar strip to verify contrast on light backgrounds too
+                VStack(spacing: 0) {
+                    LinearGradient(
+                        colors: [Color(red: 0.56, green: 0.84, blue: 0.92), Color(red: 0.66, green: 0.88, blue: 0.95)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(height: 32)
+                    Color(red: 0.78, green: 0.92, blue: 0.96)
+                        .frame(height: 30)
+                }
+                .frame(width: 560, height: 62)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                DynamicIslandView(
+                    coordinator: coord,
+                    onTapExpand: { _ in },
+                    onHoverChanged: { _ in },
+                    onCycleDockMode: {},
+                    onResetPosition: {},
+                    onClose: {},
+                    staticTime: time
+                )
+                .frame(width: size.width, height: size.height + 6, alignment: .top)
+
+                WhalePerimeterOverlayView(coordinator: coord, staticTime: time)
+                    .frame(width: overlayW, height: overlayH, alignment: .top)
+            }
+            .frame(width: 560, height: 62, alignment: .top)
+        }
     }
 
     private static var motionFilmstripView: some View {
@@ -216,11 +308,20 @@ enum SnapshotPreviewRenderer {
                     onCycleDockMode: {},
                     onResetPosition: {},
                     onClose: {},
-                    staticTime: 1.15
+                    staticTime: 1.85
                 )
                 .frame(width: size.width + 20, height: size.height + 16, alignment: .top)
+
+                if theme == .deepseekWhale {
+                    WhalePerimeterOverlayView(coordinator: coord, staticTime: 1.85)
+                        .frame(
+                            width: size.width + IslandPerimeterMetrics.sideMargin * 2,
+                            height: size.height + IslandPerimeterMetrics.bottomMargin + 6,
+                            alignment: .top
+                        )
+                }
             }
-            .frame(width: 560, height: mode == .floating ? 56 : 44, alignment: .top)
+            .frame(width: 560, height: mode == .floating ? 62 : 56, alignment: .top)
         }
     }
 
@@ -271,11 +372,20 @@ enum SnapshotPreviewRenderer {
                 onCycleDockMode: {},
                 onResetPosition: {},
                 onClose: {},
-                staticTime: 1.15
+                staticTime: 1.85
             )
             .frame(width: size.width + 36, height: size.height + 32, alignment: .top)
+
+            if theme == .deepseekWhale {
+                WhalePerimeterOverlayView(coordinator: coord, staticTime: 1.85)
+                    .frame(
+                        width: size.width + 36 + IslandPerimeterMetrics.sideMargin * 2,
+                        height: size.height + 32 + IslandPerimeterMetrics.bottomMargin,
+                        alignment: .top
+                    )
+            }
         }
-        .frame(width: size.width + 64, height: size.height + 44, alignment: .top)
+        .frame(width: size.width + 76, height: size.height + 54, alignment: .top)
         .preferredColorScheme(.dark)
     }
 

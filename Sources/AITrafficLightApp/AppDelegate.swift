@@ -7,6 +7,7 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let coordinator = MonitorCoordinator()
     private var islandPanel: DynamicIslandPanel!
+    private var perimeterOverlayPanel: PerimeterOverlayPanel!
     private var statusItem: NSStatusItem!
     private var globalClickMonitor: Any?
     private var cancellables = Set<AnyCancellable>()
@@ -30,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refreshScreenNotchMetrics()
         loadDockModePreference()
         setupIslandPanel()
+        setupPerimeterOverlayPanel()
         setupStatusBar()
         bindCoordinator()
         observeScreenChanges()
@@ -38,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         applyPanelLayout(immediate: true)
         coordinator.start()
         islandPanel.orderFrontRegardless()
+        syncPerimeterOverlay(display: true)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -115,15 +118,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hosting.autoresizingMask = [.width, .height]
         islandPanel.contentView = hosting
 
+        islandPanel.onDragMoved = { [weak self] _ in
+            self?.syncPerimeterOverlay(display: true)
+        }
         islandPanel.onDragEnded = { [weak self] origin in
             guard let self else { return }
             let frame = self.islandPanel.frame
             let topCenter = NSPoint(x: frame.midX, y: frame.maxY)
             self.saveFloatingTopCenter(topCenter)
+            self.syncPerimeterOverlay(display: true)
             _ = origin
         }
         islandPanel.onEscapePressed = { [weak self] in
             self?.closeIsland()
+        }
+    }
+
+    private func setupPerimeterOverlayPanel() {
+        let overlayRect = perimeterOverlayFrame(for: islandPanel.frame)
+        perimeterOverlayPanel = PerimeterOverlayPanel(contentRect: overlayRect)
+
+        let overlayView = WhalePerimeterOverlayView(coordinator: coordinator)
+        let hosting = NSHostingView(rootView: overlayView)
+        hosting.frame = NSRect(origin: .zero, size: overlayRect.size)
+        hosting.autoresizingMask = [.width, .height]
+        perimeterOverlayPanel.contentView = hosting
+    }
+
+    private func perimeterOverlayFrame(for baseFrame: NSRect) -> NSRect {
+        let side = IslandPerimeterMetrics.sideMargin
+        let bottom = IslandPerimeterMetrics.bottomMargin
+        return NSRect(
+            x: baseFrame.minX - side,
+            y: baseFrame.minY - bottom,
+            width: baseFrame.width + side * 2,
+            height: baseFrame.height + bottom
+        )
+    }
+
+    private func syncPerimeterOverlay(display: Bool = true) {
+        guard perimeterOverlayPanel != nil, islandPanel != nil else { return }
+        let shouldShow = (coordinator.theme == .deepseekWhale) && islandPanel.isVisible
+        if shouldShow {
+            perimeterOverlayPanel.level = NSWindow.Level(rawValue: islandPanel.level.rawValue + 1)
+            let target = perimeterOverlayFrame(for: islandPanel.frame)
+            if abs(perimeterOverlayPanel.frame.width - target.width) > 0.5
+                || abs(perimeterOverlayPanel.frame.height - target.height) > 0.5
+                || abs(perimeterOverlayPanel.frame.minX - target.minX) > 0.5
+                || abs(perimeterOverlayPanel.frame.minY - target.minY) > 0.5 {
+                perimeterOverlayPanel.setFrame(target, display: display)
+            }
+            perimeterOverlayPanel.orderFrontRegardless()
+        } else {
+            perimeterOverlayPanel.orderOut(nil)
         }
     }
 
@@ -328,7 +375,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         coordinator.$theme
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
-                self?.updateStatusBarIcon()
+                guard let self else { return }
+                self.updateStatusBarIcon()
+                self.syncPerimeterOverlay(display: true)
             }
             .store(in: &cancellables)
     }
@@ -357,6 +406,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.coordinator.refreshNow()
                 if self.islandPanel.isVisible {
                     self.islandPanel.orderFrontRegardless()
+                    self.syncPerimeterOverlay(display: false)
                 }
             }
             .store(in: &cancellables)
@@ -450,6 +500,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if immediate || abs(islandPanel.frame.width - targetFrame.width) > 0.5 || abs(islandPanel.frame.height - targetFrame.height) > 0.5 || abs(islandPanel.frame.minX - targetFrame.minX) > 0.5 || abs(islandPanel.frame.minY - targetFrame.minY) > 0.5 {
             islandPanel.setFrame(targetFrame, display: true)
         }
+        syncPerimeterOverlay(display: true)
     }
 
     private func handleTapExpand(filter: DrawerFilter) {
@@ -506,6 +557,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             islandPanel.allowKeyWindow = true
             islandPanel.setFrame(targetFrame, display: false)
             islandPanel.orderFrontRegardless()
+            syncPerimeterOverlay(display: false)
 
             // 2. Trigger silky SwiftUI spring expansion on next tick
             DispatchQueue.main.async { [weak self] in
@@ -539,6 +591,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.islandPanel.allowKeyWindow = false
                 self.islandPanel.isDragEnabled = (self.coordinator.dockMode == .floating)
                 self.islandPanel.setFrame(self.compactPanelFrame(), display: true)
+                self.syncPerimeterOverlay(display: true)
             }
         }
         collapseShrinkWorkItem = shrink
@@ -618,6 +671,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             applyPanelLayout(immediate: true)
         } else {
             islandPanel.setFrame(frame, display: true)
+            syncPerimeterOverlay(display: true)
         }
     }
 
@@ -641,15 +695,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if islandPanel.isVisible {
             closeIsland()
             islandPanel.orderOut(nil)
+            syncPerimeterOverlay(display: false)
         } else {
             applyPanelLayout(immediate: true)
             islandPanel.orderFrontRegardless()
+            syncPerimeterOverlay(display: true)
         }
     }
 
     @objc private func toggleExpandAction() {
         if !islandPanel.isVisible {
             islandPanel.orderFrontRegardless()
+            syncPerimeterOverlay(display: true)
         }
         if coordinator.isDrawerOpen {
             closeIsland()
@@ -672,6 +729,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             coordinator.previewMoodOverride = mood
             if !islandPanel.isVisible {
                 islandPanel.orderFrontRegardless()
+                syncPerimeterOverlay(display: true)
             }
         }
     }
