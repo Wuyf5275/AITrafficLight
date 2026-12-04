@@ -1,0 +1,334 @@
+import Foundation
+import Testing
+@testable import AITrafficLightCore
+
+struct MonitorAndStateTests {
+    private func makeTempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("aitl-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    @Test
+    func stateStoreBaselineAndManualMarkReadLifecycle() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storeURL = tempDir.appendingPathComponent("state.json")
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let store = StateStore(storageURL: storeURL, initialNow: t0)
+
+        // 1. Historical completed chat (before baseline) should NOT flood green
+        let oldCompleted = ObservedConversation(
+            app: .codex,
+            conversationId: "old-1",
+            title: "Old chat",
+            subtitle: "",
+            rawStatus: .completed(stamp: t0.timeIntervalSince1970 - 120),
+            updatedAt: t0.addingTimeInterval(-120)
+        )
+        #expect(store.reconcile(observed: [oldCompleted]).isEmpty)
+
+        // 2. Running conversation -> Yellow, then Completed -> Green
+        let activeRunning = ObservedConversation(
+            app: .antigravity,
+            conversationId: "run-1",
+            title: "Active chat",
+            subtitle: "",
+            rawStatus: .running,
+            updatedAt: t0
+        )
+        let yellowTasks = store.reconcile(observed: [activeRunning])
+        #expect(yellowTasks.count == 1)
+        #expect(yellowTasks.first?.state == .yellow)
+
+        let nowCompleted = ObservedConversation(
+            app: .antigravity,
+            conversationId: "run-1",
+            title: "Active chat",
+            subtitle: "",
+            rawStatus: .completed(stamp: t0.timeIntervalSince1970 + 15),
+            updatedAt: t0.addingTimeInterval(15)
+        )
+        let greenTasks = store.reconcile(observed: [nowCompleted])
+        #expect(greenTasks.count == 1)
+        #expect(greenTasks.first?.state == .green)
+
+        // 3. Re-reconcile without markRead keeps Green visible (e.g. after jump)
+        let stillGreen = store.reconcile(observed: [nowCompleted])
+        #expect(stillGreen.count == 1)
+        #expect(stillGreen.first?.state == .green)
+
+        // 4. Reloading StateStore from disk preserves Green until explicitly marked read
+        let reloadedStore = StateStore(storageURL: storeURL, initialNow: t0.addingTimeInterval(30))
+        let persistedGreen = reloadedStore.reconcile(observed: [nowCompleted])
+        #expect(persistedGreen.count == 1)
+        #expect(persistedGreen.first?.state == .green)
+
+        // 5. Explicit markRead clears Green
+        reloadedStore.markRead(task: persistedGreen[0], now: t0.addingTimeInterval(40))
+        #expect(reloadedStore.reconcile(observed: [nowCompleted]).isEmpty)
+
+        // 6. New turn completed later triggers Green again
+        let nextTurnCompleted = ObservedConversation(
+            app: .antigravity,
+            conversationId: "run-1",
+            title: "Active chat",
+            subtitle: "",
+            rawStatus: .completed(stamp: t0.timeIntervalSince1970 + 90),
+            updatedAt: t0.addingTimeInterval(90)
+        )
+        let greenAgain = reloadedStore.reconcile(observed: [nextTurnCompleted])
+        #expect(greenAgain.count == 1)
+        #expect(greenAgain.first?.state == .green)
+    }
+
+    @Test
+    func stateStoreRedDismissalAndRetrigger() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = StateStore(storageURL: tempDir.appendingPathComponent("state.json"), initialNow: Date(timeIntervalSince1970: 1000))
+        let redObs = ObservedConversation(
+            app: .claude,
+            conversationId: "c-1",
+            title: "Claude Permission",
+            subtitle: "等待权限审批",
+            rawStatus: .needsInput(reason: "等待权限审批", stamp: 1010),
+            updatedAt: Date(timeIntervalSince1970: 1010)
+        )
+        let first = store.reconcile(observed: [redObs])
+        #expect(first.first?.state == .red)
+
+        store.markRead(task: first[0], now: Date(timeIntervalSince1970: 1012))
+        #expect(store.reconcile(observed: [redObs]).isEmpty)
+
+        let redObs2 = ObservedConversation(
+            app: .claude,
+            conversationId: "c-1",
+            title: "Claude Permission",
+            subtitle: "等待权限审批",
+            rawStatus: .needsInput(reason: "等待权限审批", stamp: 1020),
+            updatedAt: Date(timeIntervalSince1970: 1020)
+        )
+        #expect(store.reconcile(observed: [redObs2]).first?.state == .red)
+    }
+
+    @Test
+    func antigravityTranscriptDetection() {
+        let askLines = [
+            #"{"step_index":9,"type":"GENERIC","status":"DONE"}"#,
+            #"{"step_index":10,"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"ask_question"}]}"#
+        ]
+        #expect(AntigravityMonitor.detectWaitingInTranscript(lines: askLines) == "等待你回答问题")
+
+        let doneLines = [
+            #"{"step_index":10,"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"ask_question"}]}"#,
+            #"{"step_index":11,"type":"USER_INPUT","status":"DONE"}"#,
+            #"{"step_index":12,"type":"PLANNER_RESPONSE","status":"DONE"}"#
+        ]
+        #expect(AntigravityMonitor.detectWaitingInTranscript(lines: doneLines) == nil)
+    }
+
+    @Test
+    func codexRolloutTailParsing() {
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        let recentMtime = now.timeIntervalSince1970 - 5
+
+        let runningLines = [
+            #"{"timestamp":"2026-12-04T05:00:00Z","type":"event_msg","payload":{"type":"task_started"}}"#,
+            #"{"timestamp":"2026-12-04T05:00:02Z","type":"event_msg","payload":{"type":"item_completed"}}"#
+        ]
+        let r1 = CodexMonitor.parseRolloutTail(lines: runningLines, fileMtime: recentMtime, now: now, fallbackUpdatedAt: recentMtime)
+        #expect(r1.status == .running)
+
+        let waitingLines = [
+            #"{"timestamp":"2026-12-04T05:00:00Z","type":"event_msg","payload":{"type":"task_started"}}"#,
+            #"{"timestamp":"2026-12-04T05:00:03Z","type":"response_item","payload":{"type":"function_call","name":"request_user_input_async","call_id":"call_1"}}"#
+        ]
+        let r2 = CodexMonitor.parseRolloutTail(lines: waitingLines, fileMtime: recentMtime, now: now, fallbackUpdatedAt: recentMtime)
+        if case .needsInput = r2.status {} else {
+            Issue.record("Expected needsInput, got \(r2.status)")
+        }
+
+        let completedLines = [
+            #"{"timestamp":"2026-12-04T05:00:00Z","type":"event_msg","payload":{"type":"task_started"}}"#,
+            #"{"timestamp":"2026-12-04T05:00:10Z","type":"event_msg","payload":{"type":"task_complete"}}"#
+        ]
+        // Settled >= 3s -> completed
+        let settledNow = DateParsing.parse("2026-12-04T05:00:15Z")!
+        let r3 = CodexMonitor.parseRolloutTail(lines: completedLines, fileMtime: settledNow.timeIntervalSince1970 - 5, now: settledNow, fallbackUpdatedAt: recentMtime)
+        if case .completed = r3.status {} else {
+            Issue.record("Expected completed, got \(r3.status)")
+        }
+
+        // Within 3s settle window -> stays running
+        let unsettledNow = DateParsing.parse("2026-12-04T05:00:11Z")!
+        let r3Unsettled = CodexMonitor.parseRolloutTail(lines: completedLines, fileMtime: unsettledNow.timeIntervalSince1970 - 1, now: unsettledNow, fallbackUpdatedAt: recentMtime)
+        #expect(r3Unsettled.status == .running)
+
+        // Active work after task_complete -> stays running
+        let postCompleteWork = completedLines + [
+            #"{"timestamp":"2026-12-04T05:00:12Z","type":"response_item","payload":{"type":"function_call","name":"js","call_id":"call_2"}}"#
+        ]
+        let r3PostWork = CodexMonitor.parseRolloutTail(lines: postCompleteWork, fileMtime: settledNow.timeIntervalSince1970 - 3, now: settledNow, fallbackUpdatedAt: recentMtime)
+        #expect(r3PostWork.status == .running)
+
+        let abortedLines = [
+            #"{"timestamp":"2026-12-04T05:00:00Z","type":"event_msg","payload":{"type":"task_started"}}"#,
+            #"{"timestamp":"2026-12-04T05:00:10Z","type":"event_msg","payload":{"type":"turn_aborted"}}"#
+        ]
+        let r4 = CodexMonitor.parseRolloutTail(lines: abortedLines, fileMtime: recentMtime, now: now, fallbackUpdatedAt: recentMtime)
+        if case .idle = r4.status {} else {
+            Issue.record("Expected idle, got \(r4.status)")
+        }
+    }
+
+    @Test
+    func claudeSessionAndHookParsing() {
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        let recentMtime = now.timeIntervalSince1970 - 10
+
+        let askLines = [
+            #"{"type":"custom-title","customTitle":"Fix Auth Flow"}"#,
+            #"{"type":"assistant","timestamp":"2026-12-04T05:00:00Z","message":{"stop_reason":"tool_use","content":[{"type":"tool_use","name":"AskUserQuestion"}]}}"#
+        ]
+        let parsedAsk = ClaudeMonitor.parseSessionTail(lines: askLines, fileMtime: recentMtime, now: now)
+        #expect(parsedAsk.title == "Fix Auth Flow")
+        if case .needsInput = parsedAsk.status {} else {
+            Issue.record("Expected needsInput, got \(parsedAsk.status)")
+        }
+
+        let doneLines = [
+            #"{"type":"assistant","timestamp":"2026-12-04T05:00:00Z","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"Done"}]}}"#,
+            #"{"type":"system","subtype":"stop_hook_summary","timestamp":"2026-12-04T05:00:01Z"}"#
+        ]
+        let parsedDone = ClaudeMonitor.parseSessionTail(lines: doneLines, fileMtime: recentMtime, now: now)
+        if case .completed = parsedDone.status {} else {
+            Issue.record("Expected completed, got \(parsedDone.status)")
+        }
+
+        let hookPerm = ClaudeHookEvent(
+            ts: recentMtime + 5,
+            event: "PermissionRequest",
+            sessionId: "s-1",
+            cwd: "/tmp/proj",
+            notificationType: nil,
+            toolName: "Bash"
+        )
+        let resolvedHook = ClaudeMonitor.statusFromHookEvent(hookPerm)
+        if case .needsInput(let reason, _) = resolvedHook.status {
+            #expect(reason.contains("Bash"))
+        } else {
+            Issue.record("Expected needsInput from hook")
+        }
+    }
+
+    @Test
+    func claudeHookManagerPreservesExistingSettings() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let settingsURL = tempDir.appendingPathComponent("settings.json")
+        let initialJSON = """
+        {
+          "env": {
+            "FOO": "bar"
+          },
+          "skipWorkflowUsageWarning": true
+        }
+        """
+        try initialJSON.write(to: settingsURL, atomically: true, encoding: .utf8)
+
+        let manager = ClaudeHookManager(settingsURL: settingsURL, supportDirectory: tempDir.appendingPathComponent("support"))
+        #expect(!manager.isInstalled())
+
+        try manager.install()
+        #expect(manager.isInstalled())
+
+        let dataAfterInstall = try Data(contentsOf: settingsURL)
+        let objAfterInstall = try JSONSerialization.jsonObject(with: dataAfterInstall) as? [String: Any]
+        #expect((objAfterInstall?["env"] as? [String: String])?["FOO"] == "bar")
+        #expect(objAfterInstall?["skipWorkflowUsageWarning"] as? Bool == true)
+
+        try manager.uninstall()
+        #expect(!manager.isInstalled())
+        let dataAfterUninstall = try Data(contentsOf: settingsURL)
+        let objAfterUninstall = try JSONSerialization.jsonObject(with: dataAfterUninstall) as? [String: Any]
+        #expect((objAfterUninstall?["env"] as? [String: String])?["FOO"] == "bar")
+    }
+
+    @Test
+    func largeCodexRolloutExpandsPast64KBAndStaysRunning() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let rolloutURL = tempDir.appendingPathComponent("large-rollout.jsonl")
+        var content = #"{"timestamp":"2026-12-04T05:00:00Z","type":"event_msg","payload":{"type":"task_started"}}"# + "\n"
+        content += #"{"timestamp":"2026-12-04T05:00:02Z","type":"response_item","payload":{"type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"Working"}]}}"# + "\n"
+        let filler = String(repeating: "x", count: 4096)
+        for i in 0..<30 {
+            content += #"{"timestamp":"2026-12-04T05:01:00Z","type":"response_item","payload":{"type":"function_call","name":"js","call_id":"c_\#(i)"}}"# + "\n"
+            content += #"{"timestamp":"2026-12-04T05:01:01Z","type":"response_item","payload":{"type":"function_call_output","call_id":"c_\#(i)","output":"\#(filler)"}}"# + "\n"
+        }
+        try content.write(to: rolloutURL, atomically: true, encoding: .utf8)
+
+        let reader = TailFileReader()
+        let (lines, mtime) = reader.readTailLinesUntilMatch(
+            atPath: rolloutURL.path,
+            initialBytes: 65_536,
+            maxBytes: 16_777_216,
+            matchAnyOf: ["\"task_started\"", "\"task_complete\"", "\"turn_aborted\""]
+        )
+        let now = Date(timeIntervalSince1970: (mtime ?? Date().timeIntervalSince1970) + 2)
+        let parsed = CodexMonitor.parseRolloutTail(
+            lines: lines,
+            fileMtime: mtime ?? now.timeIntervalSince1970,
+            now: now,
+            fallbackUpdatedAt: now.timeIntervalSince1970
+        )
+        #expect(parsed.status == .running)
+    }
+
+    @Test
+    func antigravityPendingToolCallStaysRunning() {
+        let pendingToolLines = [
+            #"{"step_index":15,"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"run_command"}]}"#
+        ]
+        let state = AntigravityMonitor.detectActiveOrWaitingInTranscript(lines: pendingToolLines, fileMtime: nil, now: Date())
+        #expect(state == .running)
+    }
+
+    @Test
+    func stateStoreGreenToRunningShowsOnlyYellow() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let store = StateStore(storageURL: tempDir.appendingPathComponent("state.json"), initialNow: t0)
+
+        let completed = ObservedConversation(
+            app: .codex,
+            conversationId: "thread-1",
+            title: "Thread 1",
+            subtitle: "",
+            rawStatus: .completed(stamp: t0.timeIntervalSince1970 + 10),
+            updatedAt: t0.addingTimeInterval(10)
+        )
+        let greenOnly = store.reconcile(observed: [completed])
+        #expect(greenOnly.count == 1)
+        #expect(greenOnly[0].state == .green)
+
+        let runningAgain = ObservedConversation(
+            app: .codex,
+            conversationId: "thread-1",
+            title: "Thread 1",
+            subtitle: "正在执行任务",
+            rawStatus: .running,
+            updatedAt: t0.addingTimeInterval(20)
+        )
+        let yellowOnly = store.reconcile(observed: [runningAgain])
+        #expect(yellowOnly.count == 1)
+        #expect(yellowOnly[0].state == .yellow)
+    }
+}

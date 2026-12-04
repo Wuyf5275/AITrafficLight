@@ -1,0 +1,159 @@
+import Foundation
+
+public final class AntigravityMonitor: @unchecked Sendable {
+    public let baseDirectory: URL
+    private let sqliteReader: SQLiteReader
+    private let tailReader: TailFileReader
+
+    public init(
+        baseDirectory: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/antigravity", isDirectory: true),
+        sqliteReader: SQLiteReader = SQLiteReader(),
+        tailReader: TailFileReader = TailFileReader()
+    ) {
+        self.baseDirectory = baseDirectory
+        self.sqliteReader = sqliteReader
+        self.tailReader = tailReader
+    }
+
+    public func poll(now: Date = Date()) -> [ObservedConversation] {
+        let dbPath = baseDirectory.appendingPathComponent("conversation_summaries.db").path
+        let sql = """
+        SELECT conversation_id, title, preview, status, not_fully_idle, killed,
+               last_modified_time, last_user_input_time, parent_conversation_id, step_count
+        FROM conversation_summaries
+        WHERE killed = 0 AND (parent_conversation_id IS NULL OR parent_conversation_id = '')
+        ORDER BY last_modified_time DESC
+        LIMIT 40
+        """
+        let rows = sqliteReader.query(databasePath: dbPath, sql: sql)
+        var results: [ObservedConversation] = []
+        results.reserveCapacity(rows.count)
+
+        for row in rows {
+            guard let conversationId = row["conversation_id"]?.stringValue, !conversationId.isEmpty else {
+                continue
+            }
+            let rawTitle = row["title"]?.stringValue
+            let rawPreview = row["preview"]?.stringValue
+            let title = DateParsing.cleanTitle(
+                (rawTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ? rawTitle : rawPreview,
+                fallback: "Antigravity 对话"
+            )
+            let dbStatus = row["status"]?.stringValue ?? ""
+            let notFullyIdle = (row["not_fully_idle"]?.int64Value ?? 0) != 0
+            let modifiedDate = DateParsing.parse(row["last_modified_time"]?.stringValue) ?? now
+            let age = now.timeIntervalSince(modifiedDate)
+
+            let isActiveInDB = (dbStatus == "CASCADE_RUN_STATUS_RUNNING" || dbStatus == "CASCADE_RUN_STATUS_BUSY" || notFullyIdle)
+            var resolvedStatus: RawConversationStatus
+            var subtitle: String
+
+            if isActiveInDB || age <= 1800 {
+                let transcriptPath = baseDirectory
+                    .appendingPathComponent("brain", isDirectory: true)
+                    .appendingPathComponent(conversationId, isDirectory: true)
+                    .appendingPathComponent(".system_generated/logs/transcript.jsonl")
+                    .path
+                let (lines, fileMtime) = tailReader.readTailLines(atPath: transcriptPath)
+                let transcriptState = Self.detectActiveOrWaitingInTranscript(lines: lines, fileMtime: fileMtime, now: now)
+
+                switch transcriptState {
+                case .needsInput(let reason):
+                    resolvedStatus = .needsInput(reason: reason, stamp: modifiedDate.timeIntervalSince1970)
+                    subtitle = reason
+                case .running:
+                    resolvedStatus = .running
+                    subtitle = "正在思考与执行"
+                case .none:
+                    if isActiveInDB {
+                        resolvedStatus = .running
+                        subtitle = "正在思考与执行"
+                    } else if age < 3.0 {
+                        resolvedStatus = .running
+                        subtitle = "正在收尾"
+                    } else {
+                        resolvedStatus = .completed(stamp: modifiedDate.timeIntervalSince1970)
+                        subtitle = "已完成，待查看"
+                    }
+                }
+            } else if dbStatus == "CASCADE_RUN_STATUS_IDLE" {
+                resolvedStatus = .completed(stamp: modifiedDate.timeIntervalSince1970)
+                subtitle = "已完成，待查看"
+            } else {
+                resolvedStatus = .idle(stamp: modifiedDate.timeIntervalSince1970)
+                subtitle = ""
+            }
+
+            results.append(ObservedConversation(
+                app: .antigravity,
+                conversationId: conversationId,
+                title: title,
+                subtitle: subtitle,
+                rawStatus: resolvedStatus,
+                updatedAt: modifiedDate
+            ))
+        }
+
+        return results
+    }
+
+    public enum TranscriptState: Equatable {
+        case needsInput(reason: String)
+        case running
+        case none
+    }
+
+    public static func detectWaitingInTranscript(lines: [String]) -> String? {
+        if case .needsInput(let reason) = detectActiveOrWaitingInTranscript(lines: lines, fileMtime: nil, now: Date()) {
+            return reason
+        }
+        return nil
+    }
+
+    public static func detectActiveOrWaitingInTranscript(
+        lines: [String],
+        fileMtime: TimeInterval? = nil,
+        now: Date = Date()
+    ) -> TranscriptState {
+        guard !lines.isEmpty else { return .none }
+        var parsedEntries: [[String: Any]] = []
+        parsedEntries.reserveCapacity(min(lines.count, 12))
+
+        for line in lines.suffix(12) {
+            guard let data = line.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                continue
+            }
+            parsedEntries.append(obj)
+        }
+        guard let last = parsedEntries.last else { return .none }
+
+        let lastStatus = ((last["status"] as? String) ?? "").uppercased()
+        if lastStatus.contains("WAITING") || lastStatus.contains("APPROVAL") {
+            return .needsInput(reason: "等待你审批确认")
+        }
+
+        let lastType = (last["type"] as? String) ?? ""
+        if lastType == "PLANNER_RESPONSE", let toolCalls = last["tool_calls"] as? [[String: Any]], !toolCalls.isEmpty {
+            for call in toolCalls {
+                if let name = call["name"] as? String, name == "ask_question" {
+                    return .needsInput(reason: "等待你回答问题")
+                }
+            }
+            // Pending non-question tool calls mean the turn is still executing
+            let freshFile = fileMtime.map { now.timeIntervalSince1970 - $0 <= 1800 } ?? true
+            if freshFile {
+                return .running
+            }
+        }
+
+        if lastStatus == "RUNNING" {
+            let freshFile = fileMtime.map { now.timeIntervalSince1970 - $0 <= 1800 } ?? true
+            if freshFile {
+                return .running
+            }
+        }
+
+        return .none
+    }
+}
