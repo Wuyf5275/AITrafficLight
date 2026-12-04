@@ -25,7 +25,7 @@ public enum AppJumper {
 
         case .claude:
             let encoded = task.conversationId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? task.conversationId
-            let route = (task.state == .red)
+            let route = (task.state == .red || task.isTimedOutWaiting)
                 ? "claude://code/needs-input?session=\(encoded)&source=desktop_action"
                 : "claude://code/continue?session=\(encoded)&source=desktop_action"
             if let url = URL(string: route), NSWorkspace.shared.open(url) {

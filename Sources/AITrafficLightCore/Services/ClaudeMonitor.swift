@@ -202,6 +202,7 @@ public final class ClaudeMonitor: @unchecked Sendable {
         var lastStopReason: String?
         var lastToolNames: [String] = []
         var lastTs: TimeInterval = fileMtime
+        var lastMeaningfulTs: TimeInterval = fileMtime
 
         for line in lines {
             guard let data = line.data(using: .utf8),
@@ -222,6 +223,7 @@ public final class ClaudeMonitor: @unchecked Sendable {
             if ["user", "assistant", "system"].contains(type) {
                 lastMeaningfulType = type
                 lastSubtype = subtype
+                lastMeaningfulTs = lastTs
 
                 if type == "assistant", let msg = obj["message"] as? [String: Any] {
                     lastStopReason = msg["stop_reason"] as? String
@@ -244,7 +246,7 @@ public final class ClaudeMonitor: @unchecked Sendable {
         if lastMeaningfulType == "assistant" {
             if lastToolNames.contains(where: { $0 == "AskUserQuestion" || $0 == "ExitPlanMode" }) {
                 let reason = lastToolNames.contains("ExitPlanMode") ? "等待你审批计划" : "等待你选择/回答"
-                return (.needsInput(reason: reason, stamp: lastTs), reason, title)
+                return (.needsInput(reason: reason, stamp: lastMeaningfulTs), reason, title)
             }
             if lastStopReason == "end_turn" || lastStopReason == "stop_sequence" {
                 return (.completed(stamp: lastTs), "已完成，待查看", title)

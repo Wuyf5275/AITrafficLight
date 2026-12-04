@@ -30,7 +30,11 @@ public final class StateStore: @unchecked Sendable {
         return state
     }
 
-    public func reconcile(observed: [ObservedConversation]) -> [TaskItem] {
+    public func reconcile(
+        observed: [ObservedConversation],
+        now: Date = Date(),
+        redLightTimeout: TimeInterval = 0
+    ) -> [TaskItem] {
         lock.lock()
         defer { lock.unlock() }
 
@@ -41,19 +45,25 @@ public final class StateStore: @unchecked Sendable {
             let key = item.uniqueKey
             switch item.rawStatus {
             case .needsInput(let reason, let stamp):
+                if let receipt = state.timedOutWaitReceipts?[key], stamp <= receipt.requestStamp {
+                    continue
+                }
                 let dismissedAt = state.dismissedRedStamps[key]
                 if dismissedAt == nil || stamp > dismissedAt! + 1.0 {
                     previouslyActiveKeys.insert(key)
+                    let timedOut = redLightTimeout > 0 && now.timeIntervalSince1970 - stamp >= redLightTimeout
+                    let detail = reason.isEmpty ? item.subtitle : reason
                     result.append(TaskItem(
                         uniqueKey: key,
                         app: item.app,
                         conversationId: item.conversationId,
                         title: item.title,
-                        subtitle: reason.isEmpty ? item.subtitle : reason,
-                        state: .red,
+                        subtitle: timedOut ? "等待超时 · \(detail)" : detail,
+                        state: timedOut ? .green : .red,
                         stateTimestamp: stamp,
                         updatedAt: item.updatedAt,
-                        projectName: item.projectName
+                        projectName: item.projectName,
+                        isTimedOutWaiting: timedOut
                     ))
                 }
 
@@ -106,19 +116,11 @@ public final class StateStore: @unchecked Sendable {
     }
 
     public func markRead(task: TaskItem, now: Date = Date()) {
+        guard task.state != .yellow else { return }
         lock.lock()
         defer { lock.unlock() }
 
-        let ackStamp = max(task.stateTimestamp, now.timeIntervalSince1970)
-        switch task.state {
-        case .green:
-            state.acknowledgedCompletedStamps[task.uniqueKey] = ackStamp
-            previouslyActiveKeys.remove(task.uniqueKey)
-        case .red:
-            state.dismissedRedStamps[task.uniqueKey] = ackStamp
-        case .yellow:
-            return
-        }
+        markReadLocked(task: task, now: now)
         pruneOldStampsLocked(now: now)
         saveLocked()
     }
@@ -129,9 +131,7 @@ public final class StateStore: @unchecked Sendable {
 
         var changed = false
         for task in currentTasks where task.state == .green {
-            let ackStamp = max(task.stateTimestamp, now.timeIntervalSince1970)
-            state.acknowledgedCompletedStamps[task.uniqueKey] = ackStamp
-            previouslyActiveKeys.remove(task.uniqueKey)
+            markReadLocked(task: task, now: now)
             changed = true
         }
         if changed {
@@ -140,10 +140,27 @@ public final class StateStore: @unchecked Sendable {
         }
     }
 
+    private func markReadLocked(task: TaskItem, now: Date) {
+        let ackStamp = max(task.stateTimestamp, now.timeIntervalSince1970)
+        if task.isTimedOutWaiting {
+            var receipts = state.timedOutWaitReceipts ?? [:]
+            if receipts[task.uniqueKey].map({ $0.requestStamp <= task.stateTimestamp }) ?? true {
+                receipts[task.uniqueKey] = .init(requestStamp: task.stateTimestamp, readAt: ackStamp)
+                state.timedOutWaitReceipts = receipts
+            }
+        } else if task.state == .red {
+            state.dismissedRedStamps[task.uniqueKey] = ackStamp
+        } else {
+            state.acknowledgedCompletedStamps[task.uniqueKey] = ackStamp
+            previouslyActiveKeys.remove(task.uniqueKey)
+        }
+    }
+
     private func pruneOldStampsLocked(now: Date) {
         let cutoff = now.timeIntervalSince1970 - 30 * 24 * 3600
         state.acknowledgedCompletedStamps = state.acknowledgedCompletedStamps.filter { $0.value > cutoff }
         state.dismissedRedStamps = state.dismissedRedStamps.filter { $0.value > cutoff }
+        state.timedOutWaitReceipts = state.timedOutWaitReceipts?.filter { $0.value.readAt > cutoff }
     }
 
     private func saveLocked() {

@@ -18,7 +18,7 @@ When you run several long-running AI conversations across different desktop apps
 
 - 🔴 **Red (Needs Attention)**: An agent is waiting for command permission, plan confirmation, multi-choice selection, or user input (blinking alert with embedded count).
 - 🟡 **Yellow (In Progress)**: Conversations actively thinking or running tools in the background (breathing glow with embedded count).
-- 🟢 **Green (Completed · Unread)**: Tasks that finished cleanly and await your review (blinking alert with embedded count).
+- 🟢 **Green (Unread)** marks completed tasks and, when enabled, requests that have reached the red light waiting time.
 
 ---
 
@@ -32,6 +32,8 @@ When you run several long-running AI conversations across different desktop apps
 - **Explicit Manual Read Clearing**
   - Clicking a task row jumps straight into the app **without** clearing its Green status, so you never lose track before reading the output. Only clicking **Mark Read** (or **Mark All Read**) clears the Green light, persisted across restarts.
   - Starts with a clean current-time baseline so historical conversations never flood Green on first launch.
+- **Red Light Waiting Time**
+  - Open **红灯等待时间** in the menu bar and enter a number of minutes. A pending request turns green when the wait reaches that duration and is labeled as timed out. It still needs input in the original app. Enter **0** (the default) to disable the transition.
 - **Zero Premature Green Flashes**
   - Adaptive backward tail scanning (`64 KB → 16 MB`) for large Codex rollout logs, plus active-tool / commentary detection and a `3s` completion settle window so multi-step runs never flash Green mid-turn.
 - **One-Click Deep Link Jump**

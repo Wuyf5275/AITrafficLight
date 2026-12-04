@@ -41,7 +41,8 @@ public final class AntigravityMonitor: @unchecked Sendable {
             )
             let dbStatus = row["status"]?.stringValue ?? ""
             let notFullyIdle = (row["not_fully_idle"]?.int64Value ?? 0) != 0
-            let modifiedDate = DateParsing.parse(row["last_modified_time"]?.stringValue) ?? now
+            let recordedModifiedDate = DateParsing.parse(row["last_modified_time"]?.stringValue)
+            let modifiedDate = recordedModifiedDate ?? now
             let age = now.timeIntervalSince(modifiedDate)
 
             let isActiveInDB = (dbStatus == "CASCADE_RUN_STATUS_RUNNING" || dbStatus == "CASCADE_RUN_STATUS_BUSY" || notFullyIdle)
@@ -59,7 +60,8 @@ public final class AntigravityMonitor: @unchecked Sendable {
 
                 switch transcriptState {
                 case .needsInput(let reason):
-                    resolvedStatus = .needsInput(reason: reason, stamp: modifiedDate.timeIntervalSince1970)
+                    let stamp = recordedModifiedDate?.timeIntervalSince1970 ?? fileMtime ?? modifiedDate.timeIntervalSince1970
+                    resolvedStatus = .needsInput(reason: reason, stamp: stamp)
                     subtitle = reason
                 case .running:
                     resolvedStatus = .running

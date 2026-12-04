@@ -19,7 +19,7 @@ public enum DrawerFilter: String, CaseIterable, Identifiable {
         switch self {
         case .all: return "全部"
         case .red: return "待处理"
-        case .green: return "已完成"
+        case .green: return "未读"
         case .yellow: return "进行中"
         }
     }
@@ -27,6 +27,15 @@ public enum DrawerFilter: String, CaseIterable, Identifiable {
 
 @MainActor
 public final class MonitorCoordinator: ObservableObject {
+    private nonisolated static var redLightDefaults: UserDefaults {
+        UserDefaults(suiteName: "com.aitrafficlight.app") ?? .standard
+    }
+
+    nonisolated static var redLightWaitMinutes: Int {
+        get { redLightDefaults.integer(forKey: "AITrafficLight.RedLightWaitMinutes") }
+        set { redLightDefaults.set(newValue, forKey: "AITrafficLight.RedLightWaitMinutes") }
+    }
+
     @Published public private(set) var tasks: [TaskItem] = []
     @Published public var selectedFilter: DrawerFilter = .all
     @Published public var isDrawerOpen: Bool = false
@@ -125,6 +134,7 @@ public final class MonitorCoordinator: ObservableObject {
         let codexAX = codexAXMonitor
         let claude = claudeMonitor
         let store = stateStore
+        let redLightTimeout = TimeInterval(Self.redLightWaitMinutes) * 60
 
         pollQueue.async { [weak self] in
             let now = Date()
@@ -134,7 +144,7 @@ public final class MonitorCoordinator: ObservableObject {
             let codexMerged = codexAX.poll(existingCodexConversations: codexLocal, now: now)
             observed.append(contentsOf: codexMerged)
             observed.append(contentsOf: claude.poll(now: now))
-            let reconciled = store.reconcile(observed: observed)
+            let reconciled = store.reconcile(observed: observed, now: now, redLightTimeout: redLightTimeout)
             let trusted = CodexAccessibilityMonitor.isTrusted()
 
             Task { @MainActor [weak self] in

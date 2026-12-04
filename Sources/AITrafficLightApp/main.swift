@@ -15,7 +15,8 @@ if CommandLine.arguments.contains("--dump-once") {
     let storeURL = StateStore.defaultStorageURL()
     let store = StateStore(storageURL: FileManager.default.fileExists(atPath: storeURL.path) ? storeURL : tempStoreURL,
                            initialNow: now.addingTimeInterval(-3600))
-    let tasks = store.reconcile(observed: agy + codex + claude)
+    let redLightTimeout = TimeInterval(MonitorCoordinator.redLightWaitMinutes) * 60
+    let tasks = store.reconcile(observed: agy + codex + claude, now: now, redLightTimeout: redLightTimeout)
     try? FileManager.default.removeItem(at: tempStoreURL)
 
     print("=== Observed Raw Counts ===")
