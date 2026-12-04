@@ -76,7 +76,7 @@ flowchart LR
 
 ### 1. Build & Package `.app`
 ```bash
-git clone <your-repo-url>
+git clone https://github.com/Wuyf5275/AITrafficLight.git
 cd AITrafficLight
 ./scripts/build_app.sh
 ```
