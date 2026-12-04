@@ -3,6 +3,7 @@ import SwiftUI
 
 private enum CompanionSpriteStore {
     static let ragdollSprites: [IslandMood: NSImage] = loadSet(prefix: "ragdoll")
+    static let chickSprites: [IslandMood: NSImage] = loadSet(prefix: "chick")
     static let claudeSprites: [IslandMood: NSImage] = loadSet(prefix: "claude")
     static let whaleSprites: [IslandMood: NSImage] = loadSet(prefix: "whale")
 
@@ -737,9 +738,189 @@ struct CompanionRendererView: View {
         }
     }
 
-    // MARK: - 3. 元气爱心小鸡 (60fps Multi-Part Rigged Heart Chick)
+    // MARK: - 3. 元气爱心小鸡少女 (Chibi Heart-Chick Girl + Warm Red/Gold Heart FX)
 
     private func drawMochiGhost(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, mood: IslandMood, poke: Double) {
+        if let baseSprite = CompanionSpriteStore.chickSprites[mood] {
+            let motion = computePetMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke)
+            let activeSprite: NSImage = (poke > 0.15)
+                ? (CompanionSpriteStore.chickSprites[.done] ?? baseSprite)
+                : baseSprite
+            drawHeartChickGirlSprite(ctx: &ctx, sprite: activeSprite, motion: motion, w: w, s: s, t: t, mood: mood, poke: poke)
+            return
+        }
+        drawFallbackVectorChick(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: t, mood: mood, poke: poke)
+    }
+
+    private func drawHeartChickGirlSprite(
+        ctx: inout GraphicsContext,
+        sprite: NSImage,
+        motion m: PetMotion,
+        w: CGFloat,
+        s: CGFloat,
+        t: Double,
+        mood: IslandMood,
+        poke: Double
+    ) {
+        let cx = w * 0.5 + m.offsetX
+        let cy = s * 0.54 + m.offsetY
+
+        let sunnyGold = Color(red: 1.0, green: 0.80, blue: 0.28)
+        let warmOrange = Color(red: 1.0, green: 0.58, blue: 0.18)
+        let heartRed = Color(red: 0.96, green: 0.24, blue: 0.24)
+        let rosePink = Color(red: 1.0, green: 0.46, blue: 0.62)
+        let neonMint = Color(red: 0.30, green: 0.94, blue: 0.66)
+
+        // State-specific warm-gold & heart-red FX (sibling to Claude & DeepSeek!)
+        switch mood {
+        case .idle:
+            let breathGlow = 0.22 + 0.08 * sin(t * 2.1)
+            let glowR = s * 0.50
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
+                with: .radialGradient(
+                    Gradient(colors: [sunnyGold.opacity(breathGlow), rosePink.opacity(breathGlow * 0.45), .clear]),
+                    center: CGPoint(x: cx, y: cy),
+                    startRadius: s * 0.04,
+                    endRadius: glowR
+                )
+            )
+
+        case .working:
+            let glowR = s * 0.52
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
+                with: .radialGradient(
+                    Gradient(colors: [sunnyGold.opacity(0.34), warmOrange.opacity(0.24), .clear]),
+                    center: CGPoint(x: cx, y: cy),
+                    startRadius: s * 0.05,
+                    endRadius: glowR
+                )
+            )
+            let pulseR = s * (0.34 + CGFloat(sin(t * 6.0)) * 0.035)
+            ctx.stroke(
+                Path(ellipseIn: CGRect(x: cx - pulseR, y: cy - pulseR * 0.85, width: pulseR * 2, height: pulseR * 1.7)),
+                with: .color(sunnyGold.opacity(0.36)),
+                lineWidth: max(0.85, s * 0.025)
+            )
+            drawHeartSparkleTrail(ctx: &ctx, cx: cx, cy: cy, s: s, facing: m.facing, t: t, heartColor: heartRed, sparkColor: sunnyGold)
+
+        case .attention:
+            let glowR = s * 0.52
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
+                with: .radialGradient(
+                    Gradient(colors: [heartRed.opacity(0.36), sunnyGold.opacity(0.26), .clear]),
+                    center: CGPoint(x: cx, y: cy),
+                    startRadius: s * 0.05,
+                    endRadius: glowR
+                )
+            )
+            // Dual-ring Heart-Red & Sunny-Gold radar pulse!
+            let rp1 = CGFloat(t.truncatingRemainder(dividingBy: 1.0) / 1.0)
+            let rp2 = CGFloat((t + 0.5).truncatingRemainder(dividingBy: 1.0) / 1.0)
+            let r1 = s * (0.26 + rp1 * 0.30)
+            let r2 = s * (0.26 + rp2 * 0.30)
+            ctx.stroke(
+                Path(ellipseIn: CGRect(x: cx - r1, y: cy - r1, width: r1 * 2, height: r1 * 2)),
+                with: .color(heartRed.opacity(Double(1.0 - rp1) * 0.78)),
+                lineWidth: max(1.0, s * 0.032)
+            )
+            ctx.stroke(
+                Path(ellipseIn: CGRect(x: cx - r2, y: cy - r2, width: r2 * 2, height: r2 * 2)),
+                with: .color(sunnyGold.opacity(Double(1.0 - rp2) * 0.74)),
+                lineWidth: max(0.9, s * 0.028)
+            )
+
+        case .done:
+            let glowR = s * 0.54
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
+                with: .radialGradient(
+                    Gradient(colors: [sunnyGold.opacity(0.32), rosePink.opacity(0.26), .clear]),
+                    center: CGPoint(x: cx, y: cy),
+                    startRadius: s * 0.05,
+                    endRadius: glowR
+                )
+            )
+            let auroraR = s * 0.41
+            let auroraRect = CGRect(x: cx - auroraR, y: cy - auroraR, width: auroraR * 2, height: auroraR * 2)
+            ctx.stroke(
+                Path(ellipseIn: auroraRect),
+                with: .conicGradient(
+                    Gradient(colors: [heartRed, sunnyGold, neonMint, rosePink, heartRed]),
+                    center: CGPoint(x: cx, y: cy),
+                    angle: Angle(radians: t * 2.8)
+                ),
+                style: StrokeStyle(lineWidth: max(1.2, s * 0.042), lineCap: .round)
+            )
+        }
+
+        // Draw animated Heart-Chick Girl sprite
+        let drawSide = s * (isCompactStage ? 0.98 : 0.96)
+        ctx.drawLayer { layerCtx in
+            layerCtx.translateBy(x: cx, y: cy)
+            layerCtx.rotate(by: Angle(radians: m.tiltRad))
+            layerCtx.scaleBy(x: m.scaleX * m.facing, y: m.scaleY)
+            let resolved = layerCtx.resolve(Image(nsImage: sprite))
+            let rect = CGRect(x: -drawSide * 0.5, y: -drawSide * 0.5, width: drawSide, height: drawSide)
+            layerCtx.draw(resolved, in: rect)
+        }
+
+        // Foreground heart & sparkle overlays per mood
+        switch mood {
+        case .idle:
+            drawSleepingZ(ctx: &ctx, origin: CGPoint(x: cx + s * 0.30, y: cy - s * 0.30), s: s, t: t)
+            drawSleepingZ(ctx: &ctx, origin: CGPoint(x: cx + s * 0.38, y: cy - s * 0.36), s: s * 0.80, t: t + 1.35)
+
+        case .working:
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + m.facing * s * 0.34, y: cy - s * 0.30), radius: s * 0.072, color: sunnyGold, t: t * 1.6)
+
+        case .attention:
+            drawAlertBadge(ctx: &ctx, center: CGPoint(x: cx + s * 0.35, y: cy - s * 0.32), radius: s * 0.125, t: t)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.34, y: cy - s * 0.24), radius: s * 0.068, color: sunnyGold, t: t * 2.0)
+
+        case .done:
+            // Rising mini floating red hearts + golden & mint celebration stars!
+            for i in 0..<2 {
+                let p = CGFloat((t * 0.88 + Double(i) * 0.5).truncatingRemainder(dividingBy: 1.0))
+                let hx = cx + (i == 0 ? s * 0.35 : -s * 0.35) + CGFloat(sin(t * 5.0 + Double(i) * 2.0)) * s * 0.03
+                let hy = cy - s * 0.18 - p * s * 0.28
+                let hPath = makeHeartPath(center: CGPoint(x: hx, y: hy), width: s * (0.125 + (1.0 - p) * 0.035), height: s * (0.11 + (1.0 - p) * 0.03))
+                let col = i == 0 ? heartRed : rosePink
+                ctx.fill(hPath, with: .color(col.opacity(Double(sin(Double(p) * .pi)) * 0.96)))
+            }
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.36, y: cy - s * 0.28), radius: s * 0.086, color: sunnyGold, t: t)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + s * 0.37, y: cy - s * 0.30), radius: s * 0.084, color: warmOrange, t: t + 0.9)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx, y: cy - s * 0.45), radius: s * 0.068, color: neonMint, t: t + 1.6)
+        }
+    }
+
+    private func drawHeartSparkleTrail(
+        ctx: inout GraphicsContext,
+        cx: CGFloat,
+        cy: CGFloat,
+        s: CGFloat,
+        facing: CGFloat,
+        t: Double,
+        heartColor: Color,
+        sparkColor: Color
+    ) {
+        for i in 0..<4 {
+            let p = CGFloat((t * 2.0 + Double(i) * 0.25).truncatingRemainder(dividingBy: 1.0))
+            let tx = cx - facing * (s * 0.30 + p * s * 0.48)
+            let ty = cy + s * (0.14 - p * 0.42) + CGFloat(sin(t * 7.2 + Double(i) * 1.4)) * s * 0.042
+            let alpha = Double(sin(Double(p) * .pi)) * 0.95
+            if i % 2 == 0 {
+                let hPath = makeHeartPath(center: CGPoint(x: tx, y: ty), width: s * 0.115, height: s * 0.10)
+                ctx.fill(hPath, with: .color(heartColor.opacity(alpha)))
+            } else {
+                drawSparkleStar(ctx: &ctx, center: CGPoint(x: tx, y: ty), radius: s * 0.065, color: sparkColor.opacity(alpha), t: t + Double(i))
+            }
+        }
+    }
+
+    private func drawFallbackVectorChick(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, mood: IslandMood, poke: Double) {
         let m = computePetMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke)
         let cx = w * 0.50 + m.offsetX
         let cy = s * 0.55 + m.offsetY

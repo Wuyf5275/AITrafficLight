@@ -112,13 +112,13 @@ public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
             return "像素柴犬蹲在刘海边发呆"
 
         case (.mochiGhost, .attention):
-            return red > 0 ? "啾啾！小鸡催你：\(red) 条等你拍板" : "啾啾！小鸡扇翅膀找你啦"
+            return red > 0 ? "挥手！爱心小鸡提醒：\(red) 条等你拍板" : "挥手！爱心小鸡急着找你啦"
         case (.mochiGhost, .working):
-            return yellow > 0 ? "小鸡正迈着小碎步推 \(yellow) 个任务" : "小鸡正扑棱翅膀努力干活"
+            return yellow > 0 ? "爱心小鸡元气小跑推 \(yellow) 个任务" : "爱心小鸡抱紧爱心努力干活中"
         case (.mochiGhost, .done):
-            return green > 0 ? "咯咯～\(green) 个已完工，送你爱心 ♥" : "咯咯～任务做完啦，送你大爱心 ♥"
+            return green > 0 ? "耶～\(green) 个已完工，送你大爱心 ♥" : "耶～任务做完啦，送你大爱心 ♥"
         case (.mochiGhost, .idle):
-            return "小鸡抱着爱心打盹中 zZz"
+            return "爱心小鸡抱着大爱心打盹中 zZz"
 
         case (.appleAura, .attention):
             return red > 0 ? "轻敲！Claude 提醒：\(red) 条等你拍板" : "轻敲！Claude 等你确认方案啦"

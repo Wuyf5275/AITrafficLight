@@ -44,11 +44,11 @@ enum SnapshotPreviewRenderer {
                 .font(.system(size: 16, weight: .bold, design: .rounded))
                 .foregroundStyle(.white)
 
+            filmstripRow(title: "爱心小鸡 · 进行中（活力小跑转身 + 小红心星光拖尾）", theme: .mochiGhost, mood: .working, times: frames)
+            filmstripRow(title: "爱心小鸡 · 待处理（双连跳招手 + 红金双色脉冲雷达环）", theme: .mochiGhost, mood: .attention, times: [0.08, 0.18, 0.50, 0.82, 1.10])
+            filmstripRow(title: "爱心小鸡 · 已完成（举高大爱心欢呼 + 旋转红金极光环）", theme: .mochiGhost, mood: .done, times: frames)
             filmstripRow(title: "Claude · 进行中（百褶裙穿搭 + 暖金星芒数据流巡逻）", theme: .appleAura, mood: .working, times: frames)
-            filmstripRow(title: "Claude · 待处理（黑丝穿搭 + 红橘双色赛博雷达双连跳）", theme: .appleAura, mood: .attention, times: [0.08, 0.18, 0.50, 0.82, 1.10])
-            filmstripRow(title: "Claude · 已完成（白丝穿搭 + 暖橘旋转极光环礼花）", theme: .appleAura, mood: .done, times: frames)
             filmstripRow(title: "大肥鱼 · 进行中（百褶裙穿搭 + 赛博青蓝数据流巡逻）", theme: .deepseekWhale, mood: .working, times: frames)
-            filmstripRow(title: "布偶猫 · 进行中（左右软弹小跑转身 + 小粉爪印拖尾）", theme: .minimalCat, mood: .working, times: frames)
         }
         .padding(22)
         .background(Color(red: 0.09, green: 0.11, blue: 0.16))
