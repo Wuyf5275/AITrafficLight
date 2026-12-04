@@ -38,7 +38,7 @@ enum SnapshotPreviewRenderer {
                 Text("AI 灵动岛 · 5 款皮肤 × 4 种动态表情")
                     .font(.system(size: 20, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
-                Text("极简小猫 · 复古像素柴犬 · 软萌团子 · 苹果极简光效 · DeepSeek 大肥鱼")
+                Text("海双布偶猫 · 复古像素柴犬 · 软萌团子 · 苹果极简光效 · DeepSeek 大肥鱼")
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.60))
             }
@@ -106,7 +106,7 @@ enum SnapshotPreviewRenderer {
                 .font(.system(size: 18, weight: .bold, design: .rounded))
                 .foregroundStyle(.white)
 
-            notchBarDemoRow(label: "极简小猫 · 空闲打盹（刘海双耳）", theme: .minimalCat, mood: .idle, mode: .notch)
+            notchBarDemoRow(label: "海双布偶猫 · 空闲打盹（刘海双耳）", theme: .minimalCat, mood: .idle, mode: .notch)
             notchBarDemoRow(label: "复古像素柴犬 · 进行中（刘海双耳）", theme: .pixelPet, mood: .working, mode: .notch)
             notchBarDemoRow(label: "DeepSeek 大肥鱼 · 待处理+进行中+已完成（刘海双耳）", theme: .deepseekWhale, mood: .attention, mode: .notch)
             notchBarDemoRow(label: "软萌团子 · 已完成庆祝（顶置灵动岛）", theme: .mochiGhost, mood: .done, mode: .topIsland)

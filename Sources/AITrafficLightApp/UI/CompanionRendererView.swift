@@ -1,4 +1,46 @@
+import AppKit
 import SwiftUI
+
+private enum RagdollSpriteStore {
+    static let sprites: [IslandMood: NSImage] = {
+        var map: [IslandMood: NSImage] = [:]
+        let names: [(IslandMood, String)] = [
+            (.idle, "ragdoll_idle"),
+            (.working, "ragdoll_working"),
+            (.attention, "ragdoll_attention"),
+            (.done, "ragdoll_done")
+        ]
+        for (mood, name) in names {
+            if let img = loadImage(named: name) {
+                map[mood] = img
+            }
+        }
+        return map
+    }()
+
+    private static func loadImage(named name: String) -> NSImage? {
+        // 1. Installed .app bundle Resources/
+        if let url = Bundle.main.url(forResource: name, withExtension: "png"),
+           let img = NSImage(contentsOf: url) {
+            return img
+        }
+        // 2. Embedded SwiftPM resource bundle inside .app/Contents/Resources/
+        if let resourceURL = Bundle.main.resourceURL {
+            let nested = resourceURL
+                .appendingPathComponent("AINotchIsland_AINotchIsland.bundle", isDirectory: true)
+                .appendingPathComponent("\(name).png")
+            if let img = NSImage(contentsOf: nested) {
+                return img
+            }
+        }
+        // 3. SwiftPM Bundle.module (for swift build / CLI preview runs)
+        if let url = Bundle.module.url(forResource: name, withExtension: "png"),
+           let img = NSImage(contentsOf: url) {
+            return img
+        }
+        return nil
+    }
+}
 
 struct CompanionRendererView: View {
     let theme: IslandTheme
@@ -51,9 +93,126 @@ struct CompanionRendererView: View {
         }
     }
 
-    // MARK: - 1. 极简小猫 (Minimalist Cat)
+    // MARK: - 1. 海双布偶猫 (Custom Bicolor Ragdoll Cat)
 
     private func drawMinimalCat(ctx: inout GraphicsContext, s: CGFloat, t: Double, mood: IslandMood, poke: Double) {
+        if let sprite = RagdollSpriteStore.sprites[mood] {
+            drawRagdollSprite(ctx: &ctx, sprite: sprite, s: s, t: t, mood: mood, poke: poke)
+            return
+        }
+        drawFallbackVectorCat(ctx: &ctx, s: s, t: t, mood: mood, poke: poke)
+    }
+
+    private func drawRagdollSprite(
+        ctx: inout GraphicsContext,
+        sprite: NSImage,
+        s: CGFloat,
+        t: Double,
+        mood: IslandMood,
+        poke: Double
+    ) {
+        let bounceY: CGFloat
+        let scaleX: CGFloat
+        let scaleY: CGFloat
+        let tiltAngle: CGFloat
+
+        switch mood {
+        case .idle:
+            let breath = CGFloat(sin(t * 1.85))
+            bounceY = breath * s * 0.014
+            scaleX = 1.0 + breath * 0.022
+            scaleY = 1.0 - breath * 0.018
+            tiltAngle = 0
+        case .working:
+            let sway = CGFloat(sin(t * 3.0))
+            bounceY = CGFloat(abs(sin(t * 3.0))) * -s * 0.022
+            scaleX = 1.0
+            scaleY = 1.0 + CGFloat(sin(t * 6.0)) * 0.016
+            tiltAngle = sway * 0.045
+        case .attention:
+            let hop = CGFloat(abs(sin(t * 5.0)))
+            bounceY = -hop * s * 0.075
+            scaleX = 1.0 - hop * 0.028
+            scaleY = 1.0 + hop * 0.036
+            tiltAngle = CGFloat(sin(t * 5.0)) * 0.055
+        case .done:
+            let joy = CGFloat(abs(sin(t * 4.0)))
+            bounceY = -joy * s * 0.055
+            scaleX = 1.0 + (1.0 - joy) * 0.03
+            scaleY = 1.0 + joy * 0.035
+            tiltAngle = CGFloat(sin(t * 4.0)) * 0.04
+        }
+
+        let pokeJump = -CGFloat(sin(poke * .pi)) * s * 0.10
+        let pokeScale = 1.0 + CGFloat(sin(poke * .pi)) * 0.08
+        let cx = s * 0.50
+        let cy = s * 0.52 + bounceY + pokeJump
+
+        // Soft ambient glow behind the Ragdoll cat
+        let glowColor: Color = (mood == .idle)
+            ? Color(red: 0.72, green: 0.84, blue: 1.0).opacity(0.14)
+            : mood.accentColor.opacity(0.28)
+        let glowR = s * 0.46
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
+            with: .radialGradient(
+                Gradient(colors: [glowColor, .clear]),
+                center: CGPoint(x: cx, y: cy),
+                startRadius: s * 0.04,
+                endRadius: glowR
+            )
+        )
+
+        // Draw animated Ragdoll sprite
+        let drawSide = s * (s < 32 ? 1.02 : 0.96)
+        ctx.drawLayer { layerCtx in
+            layerCtx.translateBy(x: cx, y: cy)
+            layerCtx.rotate(by: Angle(radians: Double(tiltAngle)))
+            layerCtx.scaleBy(x: scaleX * pokeScale, y: scaleY * pokeScale)
+            let resolved = layerCtx.resolve(Image(nsImage: sprite))
+            let rect = CGRect(x: -drawSide * 0.5, y: -drawSide * 0.5, width: drawSide, height: drawSide)
+            layerCtx.draw(resolved, in: rect)
+        }
+
+        // Mood overlays tailored to the Ragdoll "盯" meme!
+        switch mood {
+        case .idle:
+            drawSleepingZ(ctx: &ctx, origin: CGPoint(x: s * 0.78, y: s * 0.24), s: s, t: t)
+
+        case .working:
+            if s >= 34 {
+                drawStareTag(ctx: &ctx, center: CGPoint(x: s * 0.84, y: s * 0.26), s: s, t: t, accent: Color(red: 0.99, green: 0.82, blue: 0.34))
+            }
+
+        case .attention:
+            drawAlertBadge(ctx: &ctx, center: CGPoint(x: s * 0.82, y: s * 0.20), radius: s * 0.125, t: t)
+            if s >= 38 {
+                drawStareTag(ctx: &ctx, center: CGPoint(x: s * 0.16, y: s * 0.26), s: s, t: t, accent: Color(red: 1.0, green: 0.48, blue: 0.50))
+            }
+
+        case .done:
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: s * 0.16, y: s * 0.22), radius: s * 0.082, color: Color(red: 1.0, green: 0.86, blue: 0.32), t: t)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: s * 0.84, y: s * 0.18), radius: s * 0.075, color: Color(red: 0.34, green: 0.94, blue: 0.65), t: t + 1.0)
+        }
+    }
+
+    private func drawStareTag(ctx: inout GraphicsContext, center: CGPoint, s: CGFloat, t: Double, accent: Color) {
+        let pulse = CGFloat(sin(t * 4.2)) * s * 0.015
+        let tagW = s * 0.27
+        let tagH = s * 0.24
+        let rect = CGRect(x: center.x - tagW * 0.5, y: center.y - tagH * 0.5 + pulse, width: tagW, height: tagH)
+        let pill = Path(roundedRect: rect, cornerRadius: tagH * 0.34)
+        ctx.fill(pill, with: .color(Color.black.opacity(0.86)))
+        ctx.stroke(pill, with: .color(accent.opacity(0.85)), lineWidth: max(0.8, s * 0.02))
+        let text = ctx.resolve(
+            Text("盯")
+                .font(.system(size: max(8, s * 0.165), weight: .heavy, design: .rounded))
+                .foregroundStyle(.white)
+        )
+        ctx.draw(text, at: CGPoint(x: rect.midX, y: rect.midY), anchor: .center)
+    }
+
+    private func drawFallbackVectorCat(ctx: inout GraphicsContext, s: CGFloat, t: Double, mood: IslandMood, poke: Double) {
         let bounce: CGFloat
         switch mood {
         case .idle:

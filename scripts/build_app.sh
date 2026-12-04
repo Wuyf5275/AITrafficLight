@@ -19,6 +19,15 @@ mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$BIN_PATH" "$MACOS_DIR/AINotchIsland"
 chmod +x "$MACOS_DIR/AINotchIsland"
 
+if [ -d "$ROOT_DIR/Sources/AITrafficLightApp/Resources" ]; then
+    cp -R "$ROOT_DIR/Sources/AITrafficLightApp/Resources/." "$RESOURCES_DIR/"
+fi
+for bundle in "$ROOT_DIR/.build/release"/*.bundle; do
+    if [ -d "$bundle" ]; then
+        cp -R "$bundle" "$RESOURCES_DIR/"
+    fi
+done
+
 cat > "$CONTENTS_DIR/Info.plist" << 'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

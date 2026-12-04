@@ -12,7 +12,7 @@ Forked and redesigned from [Wuyf5275/AITrafficLight](https://github.com/Wuyf5275
 
 Switch instantly from the expanded island strip or menu bar. Every companion animates across **Idle**, **Working**, **Needs Attention**, and **Completed** states — and reacts playfully when clicked:
 
-1. **Minimalist Cat (`极简小猫`)** — Crisp pearlescent silhouette cat with sleeping `zZz`, rapid typing paws, alert jump, and celebration sparkles.
+1. **Bicolor Ragdoll Cat (`海双布偶猫`)** — Custom fluffy seal-bicolor Ragdoll cat with cozy loaf nap, signature serious `"盯"` stare, paw-tap attention alert, and smiling celebration.
 2. **Retro Pixel Shiba (`复古像素柴犬`)** — Razor-sharp pixel-art Shiba Inu with cream eyebrow dots, red bandana, trotting animation, and wagging tail.
 3. **Chibi Mochi Ghost (`软萌小团子`)** — Floating marshmallow ghost with animated scalloped hem, orbiting work sparkles, and raised-arm alerts.
 4. **Apple Aura (`苹果极简光效`)** — Pure Apple Intelligence iridescent aurora ring + Live Activity equalizer bars (no pet).

@@ -27,7 +27,10 @@ let package = Package(
         .executableTarget(
             name: "AINotchIsland",
             dependencies: ["AITrafficLightCore"],
-            path: "Sources/AITrafficLightApp"
+            path: "Sources/AITrafficLightApp",
+            resources: [
+                .process("Resources")
+            ]
         ),
         .testTarget(
             name: "AITrafficLightTests",
