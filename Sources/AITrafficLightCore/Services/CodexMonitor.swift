@@ -125,6 +125,7 @@ public final class CodexMonitor: @unchecked Sendable {
         var lastActiveWorkIdx: Int?
 
         var openUserInputCalls: [String: (idx: Int, reason: String, ts: TimeInterval)] = [:]
+        var pendingAsyncUserInputs: [String: (idx: Int, reason: String, ts: TimeInterval)] = [:]
 
         for (idx, line) in lines.enumerated() {
             guard let data = line.data(using: .utf8),
@@ -144,10 +145,18 @@ public final class CodexMonitor: @unchecked Sendable {
                     lastTaskCompleteIdx = idx
                     lastTaskCompleteTs = ts
                     openUserInputCalls.removeAll()
+                    pendingAsyncUserInputs.removeAll()
+                    lastApprovalEventIdx = nil
                 } else if payloadType == "turn_aborted" {
                     lastTurnAbortedIdx = idx
                     openUserInputCalls.removeAll()
-                } else if lowerType.contains("approval") || lowerType.contains("elicitation") || lowerType.contains("user_input_request") {
+                    pendingAsyncUserInputs.removeAll()
+                    lastApprovalEventIdx = nil
+                } else if payloadType == "user_message" || payloadType == "user_input_response" {
+                    openUserInputCalls.removeAll()
+                    pendingAsyncUserInputs.removeAll()
+                    lastApprovalEventIdx = nil
+                } else if lowerType.contains("approval") || lowerType.contains("elicitation") || lowerType.contains("user_input_request") || lowerType.contains("plan_approval") {
                     lastApprovalEventIdx = idx
                     lastApprovalReason = "等待你审批确认"
                     lastApprovalTs = ts
@@ -157,27 +166,39 @@ public final class CodexMonitor: @unchecked Sendable {
                     lastActiveWorkIdx = idx
                     let name = (payload["name"] as? String) ?? ""
                     let callId = (payload["call_id"] as? String) ?? "idx_\(idx)"
-                    if ["request_user_input", "request_user_input_async", "ask_user_question"].contains(name) {
-                        openUserInputCalls[callId] = (idx: idx, reason: "等待你补充输入", ts: ts)
+                    if name == "request_user_input_async" {
+                        pendingAsyncUserInputs[callId] = (idx: idx, reason: "等待你选择/输入", ts: ts)
+                    } else if ["request_user_input", "ask_user_question", "request_permissions"].contains(name) {
+                        let reason = (name == "request_permissions") ? "等待你审批确认" : "等待你选择/输入"
+                        openUserInputCalls[callId] = (idx: idx, reason: reason, ts: ts)
                     }
                 } else if payloadType == "function_call_output" || payloadType == "custom_tool_call_output" {
                     lastActiveWorkIdx = idx
                     if let callId = payload["call_id"] as? String {
                         openUserInputCalls.removeValue(forKey: callId)
+                        if pendingAsyncUserInputs[callId] != nil && !Self.isAcceptedAsyncAck(payload["output"]) {
+                            pendingAsyncUserInputs.removeValue(forKey: callId)
+                        }
                     }
                 } else if payloadType == "reasoning" {
                     lastActiveWorkIdx = idx
                 } else if payloadType == "message" {
+                    let role = payload["role"] as? String
                     let phase = payload["phase"] as? String
-                    if phase == "commentary" {
+                    if role == "user" {
+                        openUserInputCalls.removeAll()
+                        pendingAsyncUserInputs.removeAll()
+                        lastApprovalEventIdx = nil
+                    } else if phase == "commentary" {
                         lastActiveWorkIdx = idx
                     }
                 }
             }
         }
 
-        // 1. Check unresolved user input call or trailing approval request
-        if let pendingCall = openUserInputCalls.values.max(by: { $0.idx < $1.idx }) {
+        // 1. Check unresolved user input call (sync or async) or trailing approval request
+        let allPendingInputs = Array(openUserInputCalls.values) + Array(pendingAsyncUserInputs.values)
+        if let pendingCall = allPendingInputs.max(by: { $0.idx < $1.idx }) {
             let maxEndIdx = max(lastTaskCompleteIdx ?? -1, lastTurnAbortedIdx ?? -1)
             if pendingCall.idx > maxEndIdx {
                 return (.needsInput(reason: pendingCall.reason, stamp: pendingCall.ts), pendingCall.reason)
@@ -217,5 +238,16 @@ public final class CodexMonitor: @unchecked Sendable {
         }
 
         return (.idle(stamp: fallbackUpdatedAt), "")
+    }
+
+    private static func isAcceptedAsyncAck(_ output: Any?) -> Bool {
+        if let str = output as? String {
+            let compact = str.replacingOccurrences(of: " ", with: "").lowercased()
+            return compact.contains("\"accepted\":true")
+        }
+        if let dict = output as? [String: Any], let accepted = dict["accepted"] as? Bool {
+            return accepted
+        }
+        return false
     }
 }

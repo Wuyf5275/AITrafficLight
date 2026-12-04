@@ -104,7 +104,7 @@ struct TrafficLightCapsuleView: View {
                 isAnimating: redPulse && coordinator.redCount > 0,
                 isSelected: coordinator.isDrawerOpen && coordinator.selectedFilter == .red,
                 compact: compact,
-                helpText: "待审批 / 待输入"
+                helpText: "待处理（待审批 / 待选择 / 待输入）"
             ) {
                 onTapLight(.red)
             }

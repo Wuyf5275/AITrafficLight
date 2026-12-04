@@ -193,7 +193,7 @@ struct TaskDrawerView: View {
     private var emptyStateText: String {
         switch coordinator.selectedFilter {
         case .all: return "当前没有进行中或未读的对话"
-        case .red: return "没有等待审批或输入的对话"
+        case .red: return "没有等待审批、选择或输入的对话"
         case .green: return "没有已完成未读的对话"
         case .yellow: return "没有正在运行的对话"
         }

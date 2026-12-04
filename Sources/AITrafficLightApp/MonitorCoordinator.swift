@@ -18,7 +18,7 @@ public enum DrawerFilter: String, CaseIterable, Identifiable {
     public var label: String {
         switch self {
         case .all: return "全部"
-        case .red: return "待审批"
+        case .red: return "待处理"
         case .green: return "已完成"
         case .yellow: return "进行中"
         }

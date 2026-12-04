@@ -37,7 +37,7 @@ public enum TaskLightState: String, Codable, CaseIterable, Sendable {
 
     public var displayTitle: String {
         switch self {
-        case .red: return "待审批/输入"
+        case .red: return "待处理"
         case .green: return "已完成 · 未读"
         case .yellow: return "进行中"
         }

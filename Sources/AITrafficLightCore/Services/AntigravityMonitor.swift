@@ -136,14 +136,30 @@ public final class AntigravityMonitor: @unchecked Sendable {
         let lastType = (last["type"] as? String) ?? ""
         if lastType == "PLANNER_RESPONSE", let toolCalls = last["tool_calls"] as? [[String: Any]], !toolCalls.isEmpty {
             for call in toolCalls {
-                if let name = call["name"] as? String, name == "ask_question" {
-                    return .needsInput(reason: "等待你回答问题")
+                let name = (call["name"] as? String) ?? ""
+                if name == "ask_question" {
+                    return .needsInput(reason: "等待你选择/回答")
+                }
+                if Self.toolCallRequestsUserFeedback(call) {
+                    return .needsInput(reason: "等待你确认计划")
                 }
             }
             // Pending non-question tool calls mean the turn is still executing
             let freshFile = fileMtime.map { now.timeIntervalSince1970 - $0 <= 1800 } ?? true
             if freshFile {
                 return .running
+            }
+        }
+
+        // If the last step is a tool-output GENERIC step right after a PLANNER_RESPONSE
+        // that requested plan/user feedback (RequestFeedback/BlockedOnUser) with no USER_INPUT after it
+        if lastType == "GENERIC", parsedEntries.count >= 2 {
+            let prev = parsedEntries[parsedEntries.count - 2]
+            if (prev["type"] as? String) == "PLANNER_RESPONSE",
+               let toolCalls = prev["tool_calls"] as? [[String: Any]] {
+                for call in toolCalls where Self.toolCallRequestsUserFeedback(call) {
+                    return .needsInput(reason: "等待你确认计划")
+                }
             }
         }
 
@@ -155,5 +171,35 @@ public final class AntigravityMonitor: @unchecked Sendable {
         }
 
         return .none
+    }
+
+    private static func toolCallRequestsUserFeedback(_ call: [String: Any]) -> Bool {
+        let name = (call["name"] as? String) ?? ""
+        guard ["write_file", "edit_file", "notify_user"].contains(name) else {
+            return false
+        }
+        if let args = extractToolArgs(call) {
+            if let req = args["RequestFeedback"] as? Bool, req { return true }
+            if let blocked = args["BlockedOnUser"] as? Bool, blocked { return true }
+            if let meta = args["ArtifactMetadata"] as? [String: Any],
+               let req = meta["RequestFeedback"] as? Bool, req {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func extractToolArgs(_ call: [String: Any]) -> [String: Any]? {
+        for key in ["arguments", "input", "args"] {
+            if let dict = call[key] as? [String: Any] {
+                return dict
+            }
+            if let str = call[key] as? String,
+               let data = str.data(using: .utf8),
+               let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                return dict
+            }
+        }
+        return nil
     }
 }

@@ -170,8 +170,13 @@ public final class ClaudeMonitor: @unchecked Sendable {
             return (.needsInput(reason: reason, stamp: hook.ts), reason)
         case "Notification":
             let nType = hook.notificationType ?? ""
-            if nType == "permission_prompt" || nType == "elicitation_dialog" {
-                let reason = nType == "permission_prompt" ? "等待权限审批" : "等待你的输入"
+            if nType == "permission_prompt" || nType == "elicitation_dialog" || nType == "idle_prompt" {
+                let reason: String
+                switch nType {
+                case "permission_prompt": reason = "等待权限审批"
+                case "elicitation_dialog": reason = "等待你选择/输入"
+                default: reason = "等待你的输入"
+                }
                 return (.needsInput(reason: reason, stamp: hook.ts), reason)
             }
             return (.idle(stamp: hook.ts), "")
@@ -238,7 +243,7 @@ public final class ClaudeMonitor: @unchecked Sendable {
 
         if lastMeaningfulType == "assistant" {
             if lastToolNames.contains(where: { $0 == "AskUserQuestion" || $0 == "ExitPlanMode" }) {
-                let reason = lastToolNames.contains("ExitPlanMode") ? "等待你审批计划" : "等待你回答问题"
+                let reason = lastToolNames.contains("ExitPlanMode") ? "等待你审批计划" : "等待你选择/回答"
                 return (.needsInput(reason: reason, stamp: lastTs), reason, title)
             }
             if lastStopReason == "end_turn" || lastStopReason == "stop_sequence" {

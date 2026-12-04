@@ -120,7 +120,7 @@ struct MonitorAndStateTests {
             #"{"step_index":9,"type":"GENERIC","status":"DONE"}"#,
             #"{"step_index":10,"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"ask_question"}]}"#
         ]
-        #expect(AntigravityMonitor.detectWaitingInTranscript(lines: askLines) == "等待你回答问题")
+        #expect(AntigravityMonitor.detectWaitingInTranscript(lines: askLines) == "等待你选择/回答")
 
         let doneLines = [
             #"{"step_index":10,"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"ask_question"}]}"#,
@@ -330,5 +330,69 @@ struct MonitorAndStateTests {
         let yellowOnly = store.reconcile(observed: [runningAgain])
         #expect(yellowOnly.count == 1)
         #expect(yellowOnly[0].state == .yellow)
+    }
+
+    @Test
+    func codexAsyncUserInputStaysRedAfterAcceptedAckUntilUserReplies() {
+        let now = DateParsing.parse("2026-12-04T06:00:20Z")!
+        let mtime = now.timeIntervalSince1970 - 2
+
+        let asyncPromptActive = [
+            #"{"timestamp":"2026-12-04T06:00:00Z","type":"event_msg","payload":{"type":"task_started"}}"#,
+            #"{"timestamp":"2026-12-04T06:00:02Z","type":"response_item","payload":{"type":"function_call","name":"request_user_input_async","call_id":"call_async_1"}}"#,
+            #"{"timestamp":"2026-12-04T06:00:02Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_async_1","output":"{\"accepted\":true}"}}"#,
+            #"{"timestamp":"2026-12-04T06:00:05Z","type":"response_item","payload":{"type":"function_call","name":"spawn_agent","call_id":"call_sub_1"}}"#
+        ]
+        let rRed = CodexMonitor.parseRolloutTail(lines: asyncPromptActive, fileMtime: mtime, now: now, fallbackUpdatedAt: mtime)
+        if case .needsInput = rRed.status {} else {
+            Issue.record("Expected needsInput after accepted ack, got \(rRed.status)")
+        }
+
+        let afterUserReply = asyncPromptActive + [
+            #"{"timestamp":"2026-12-04T06:00:12Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Option 2"}]}}"#
+        ]
+        let rYellow = CodexMonitor.parseRolloutTail(lines: afterUserReply, fileMtime: mtime, now: now, fallbackUpdatedAt: mtime)
+        #expect(rYellow.status == .running)
+
+        let afterComplete = asyncPromptActive + [
+            #"{"timestamp":"2026-12-04T06:00:15Z","type":"event_msg","payload":{"type":"task_complete"}}"#
+        ]
+        let rGreen = CodexMonitor.parseRolloutTail(lines: afterComplete, fileMtime: mtime, now: now, fallbackUpdatedAt: mtime)
+        if case .completed = rGreen.status {} else {
+            Issue.record("Expected completed after task_complete, got \(rGreen.status)")
+        }
+    }
+
+    @Test
+    func antigravityPlanFeedbackAndClaudeNotificationNeedInput() {
+        let feedbackLines = [
+            #"{"step_index":20,"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"write_file","arguments":{"ArtifactMetadata":{"RequestFeedback":true}}}]}"#,
+            #"{"step_index":21,"type":"GENERIC","status":"DONE"}"#
+        ]
+        let agyState = AntigravityMonitor.detectActiveOrWaitingInTranscript(lines: feedbackLines, fileMtime: nil, now: Date())
+        #expect(agyState == .needsInput(reason: "等待你确认计划"))
+
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        let recentMtime = now.timeIntervalSince1970 - 5
+        let exitPlanLines = [
+            #"{"type":"assistant","timestamp":"2026-12-04T05:00:00Z","message":{"stop_reason":"tool_use","content":[{"type":"tool_use","name":"ExitPlanMode"}]}}"#
+        ]
+        let claudePlan = ClaudeMonitor.parseSessionTail(lines: exitPlanLines, fileMtime: recentMtime, now: now)
+        if case .needsInput = claudePlan.status {} else {
+            Issue.record("Expected needsInput for ExitPlanMode, got \(claudePlan.status)")
+        }
+
+        let hookElicit = ClaudeHookEvent(
+            ts: recentMtime + 2,
+            event: "Notification",
+            sessionId: "s-2",
+            cwd: "/tmp/proj",
+            notificationType: "elicitation_dialog",
+            toolName: nil
+        )
+        let resolvedElicit = ClaudeMonitor.statusFromHookEvent(hookElicit)
+        if case .needsInput = resolvedElicit.status {} else {
+            Issue.record("Expected needsInput for elicitation_dialog")
+        }
     }
 }
