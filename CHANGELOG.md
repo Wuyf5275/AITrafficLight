@@ -10,6 +10,10 @@
 
 ### 2026-12-04
 
+#### Subtle Recessed Capsule Housing for Notch Traffic Lights
+- **Problem**: When all three lights were off or over dark menu bars/wallpapers, the unframed dots in Notch mode had weak visual definition and faded into the dark background.
+- **Fix**: Wrapped the three circular lights inside a subtle recessed capsule housing (`0.075` white fill with a `0.75pt` translucent border) inside the matte-black notch wing (`notchOverlap + 98` width), keeping seamless notch fusion while giving clear traffic-light framing.
+
 #### Keep Lights Lit Across Idle WAL Checkpoints & Space Switches (`5c41e6f`)
 - **Problem**:
   - When Antigravity or Codex went idle and SQLite checkpointed/closed, the WAL companion files (`-shm` / `-wal`) were removed from disk. Plain `SQLITE_OPEN_READONLY` then failed `sqlite3_prepare_v2` with `SQLITE_CANTOPEN (14)`, returning empty results so unread green lights vanished until a new conversation write recreated `-shm`/`-wal`.
@@ -60,6 +64,10 @@
 ## 简体中文
 
 ### 2026-12-04
+
+#### 为刘海屏模式红绿灯新增内嵌胶囊灯槽边框
+- **问题**：全灭灯或在深色菜单栏/壁纸下，刘海屏模式无框的三个暗色圆点容易融入背景、红绿灯边界不够清晰。
+- **修复**：在纯黑刘海延伸翼片内部为三颗圆灯增加一层克制的内嵌胶囊灯槽（微弱白透底 + `0.75pt` 细描边，宽度调整为 `notchOverlap + 98`），既保持与物理刘海无缝一体，又显著提升熄灯与亮灯状态的精致度与可点击辨识度。
 
 #### 修复数据库闲置或切换桌面空间后灯光突然熄灭（`5c41e6f`）
 - **问题**：

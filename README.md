@@ -57,6 +57,7 @@ When you run several long-running AI conversations across different desktop apps
 
 ## 🆕 Recent Updates & Bug Fixes
 
+- **Added subtle inner capsule housing in Notch mode**: Wrapped the 3 lights inside a refined `0.75pt` recessed capsule frame inside the matte-black notch wing for crisp visibility even when all lights are off or over dark menu bars.
 - **Fixed lights going dark when AI apps idle or across Space switches**: Added read-only `?mode=ro&immutable=1` fallback when SQLite WAL checkpoints remove `-shm`/`-wal` (preventing `SQLITE_CANTOPEN`), retained the last good DB snapshot on transient read errors, and preserved Codex Cloud (`☁️`) snapshots when switching macOS Spaces.
 - **Fixed clicking tasks not jumping to the exact conversation**: Added `AntigravityAccessibilityJumper` to click matching sidebar `AXLink` (`/c/<id>`) items in Antigravity, fixed Claude Code CLI UUID routing (`claude://resume?session=<uuid>`), and hardened Codex multi-window & truncated-title sidebar clicking.
 - **Fixed background polling pauses (macOS App Nap)**: Disabled App Nap (`NSAppSleepDisabled` + `beginActivity`), added `250ms` AX IPC timeouts, and added instant refresh when switching apps or Spaces.

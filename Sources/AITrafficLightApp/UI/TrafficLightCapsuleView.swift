@@ -17,8 +17,8 @@ struct TrafficLightCapsuleView: View {
         notchOverlap: CGFloat = 14
     ) -> CGFloat {
         if isNotch {
-            // 20pt leading + 3*17pt circles + 2*7pt spacing + 12pt trailing + buffer
-            return notchOverlap + 92
+            // 18pt leading + 6pt inner pad + 3*(17+2)pt buttons + 2*7pt spacing + 6pt inner pad + 8pt trailing + buffer
+            return notchOverlap + 98
         } else {
             return 126
         }
@@ -48,8 +48,15 @@ struct TrafficLightCapsuleView: View {
 
     private var notchBody: some View {
         lightsRow(compact: true)
-            .padding(.leading, 20)
-            .padding(.trailing, 12)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2.5)
+            .background(Color.white.opacity(0.075), in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75)
+            )
+            .padding(.leading, 18)
+            .padding(.trailing, 8)
             .frame(height: 32)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .background(Color.black)
