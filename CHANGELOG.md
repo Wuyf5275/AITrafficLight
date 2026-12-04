@@ -10,7 +10,11 @@
 
 ### 2026-12-04
 
-#### Optimize GitHub Discoverability, Description, Topics & Bilingual README Keywords
+#### Detect Antigravity Tool Approvals & Subagent Waiting Prompts via `raw_summary`
+- **Problem**: When Gemini (Antigravity) paused for tool/browser/command approval—especially inside a child subagent such as `webview_browser`—the pending approval prompt was not logged to `transcript.jsonl` yet and only lived in `CascadeTrajectorySummary.waiting_steps` (protobuf field 8 of `raw_summary`) on the active conversation or child subagent row, leaving AITrafficLight showing Yellow instead of Red.
+- **Fix**: Added `SQLITE_BLOB` support in `SQLiteReader` and decoded protobuf field 8 (`waiting_steps`) in `AntigravityMonitor` for both top-level conversations and active child subagents (bubbling subagent approvals up to their root conversation), turning the traffic light Red immediately with clear approval reasons.
+
+#### Optimize GitHub Discoverability, Description, Topics & Bilingual README Keywords (`1e5bb32`)
 - **Problem**: The repository had no GitHub Topics set and its description/README lacked common search terms for multi-agent conversation management, collaboration, and notifications.
 - **Fix**: Updated the GitHub repository description (bilingual EN/ZH) and added 16 discoverability topics (`multi-agent`, `ai-agents`, `agent-monitor`, `claude-code`, `codex`, `gemini`, `antigravity`, `ai-workflow`, `notifications`, `macos`, `macos-notch`, `menubar-app`, `swiftui`, `developer-tools`, `productivity`, `vibe-coding`); refined `README.md` and `README.zh-CN.md` introductions to naturally surface key search terms.
 
@@ -73,7 +77,11 @@
 
 ### 2026-12-04
 
-#### 优化 GitHub 仓库简介、Topics 标签与中英文搜索关键词
+#### 修复 Gemini (Antigravity) 与子 Agent 等待审批操作时不亮红灯的问题
+- **问题**：当 Antigravity 在主对话或子 Agent（例如 `webview_browser` 浏览器操作、`run_command` 终端命令）中暂停等待用户审批时，待审批状态尚未写入 `transcript.jsonl`，而是保存在 `conversation_summaries.raw_summary`（`CascadeTrajectorySummary` protobuf 的第 8 号字段 `waiting_steps`），甚至只记录在子 Agent 这一行上，导致外层只显示黄灯不亮红灯。
+- **修复**：在 `SQLiteReader` 新增 `SQLITE_BLOB` 读取支持，并在 `AntigravityMonitor` 解析 `raw_summary` 第 8 号字段 `waiting_steps`，同时将活跃子 Agent 的待审批状态向上汇总到所属主对话，实现秒级精准亮红灯。
+
+#### 优化 GitHub 仓库简介、Topics 标签与中英文搜索关键词（`1e5bb32`）
 - **问题**：GitHub 仓库此前未配置 Topics 标签，简介和 README 首页也缺少用户常搜的「多 Agent 对话管理 / 协作 / 通知」等中英文关键词，不利于被自然搜索发现。
 - **修复**：更新了中英文双语仓库简介，添加 16 个精准 GitHub Topics 标签（`multi-agent`、`ai-agents`、`agent-monitor`、`claude-code`、`codex`、`gemini`、`antigravity`、`macos-notch` 等），并在中英文 README 开头自然融入多 Agent 对话管理、并行状态监控与通知提醒等高频检索词。
 

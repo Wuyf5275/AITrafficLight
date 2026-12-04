@@ -5,6 +5,7 @@ public enum SQLiteValue: Sendable, Equatable {
     case text(String)
     case integer(Int64)
     case double(Double)
+    case blob(Data)
     case null
 
     public var stringValue: String? {
@@ -12,7 +13,7 @@ public enum SQLiteValue: Sendable, Equatable {
         case .text(let value): return value
         case .integer(let value): return String(value)
         case .double(let value): return String(value)
-        case .null: return nil
+        case .blob, .null: return nil
         }
     }
 
@@ -21,7 +22,7 @@ public enum SQLiteValue: Sendable, Equatable {
         case .integer(let value): return value
         case .double(let value): return Int64(value)
         case .text(let value): return Int64(value)
-        case .null: return nil
+        case .blob, .null: return nil
         }
     }
 
@@ -30,7 +31,14 @@ public enum SQLiteValue: Sendable, Equatable {
         case .double(let value): return value
         case .integer(let value): return Double(value)
         case .text(let value): return Double(value)
-        case .null: return nil
+        case .blob, .null: return nil
+        }
+    }
+
+    public var dataValue: Data? {
+        switch self {
+        case .blob(let data): return data
+        default: return nil
         }
     }
 }
@@ -130,6 +138,13 @@ public final class SQLiteReader: @unchecked Sendable {
                         row[name] = .integer(sqlite3_column_int64(stmt, idx))
                     case SQLITE_FLOAT:
                         row[name] = .double(sqlite3_column_double(stmt, idx))
+                    case SQLITE_BLOB:
+                        let count = Int(sqlite3_column_bytes(stmt, idx))
+                        if count > 0, let ptr = sqlite3_column_blob(stmt, idx) {
+                            row[name] = .blob(Data(bytes: ptr, count: count))
+                        } else {
+                            row[name] = .blob(Data())
+                        }
                     default:
                         row[name] = .null
                     }

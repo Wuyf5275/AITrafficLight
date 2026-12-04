@@ -60,6 +60,7 @@
 
 ## 🆕 最近更新与修复记录
 
+- **修复 Gemini (Antigravity) 与子 Agent 审批操作不亮红灯**：解析 `raw_summary` protobuf 的 `waiting_steps`（第 8 号字段），支持将浏览器/命令审批及子 Agent 的待审批状态实时汇总到主对话并立即亮红灯。
 - **新增刘海屏内嵌胶囊灯槽边框**：在纯黑刘海翼片内部为三颗圆灯加上克制的 `0.75pt` 细描边胶囊槽，全灭灯或深色壁纸下依然精致清晰。
 - **修复 AI 闲置或切桌面空间后灯光突然熄灭**：SQLite WAL 完成 checkpoint 删掉 `-shm`/`-wal` 时自动改用只读 `?mode=ro&immutable=1` 读取（解决 `SQLITE_CANTOPEN (14)` 报错导致误消灯），并在瞬时锁冲突或切到其他桌面空间时保留上一次有效状态。
 - **修复点击卡片没有跳转到对应对话框**：新增 Antigravity 辅助功能侧边栏匹配（按 `AXURL` `/c/<id>` 直接点进目标对话）、修复 Claude Code 裸 UUID 会话路由（改走 `claude://resume?session=<uuid>`），并加固 Codex 多窗口与截断标题侧边栏跳转。

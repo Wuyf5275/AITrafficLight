@@ -21,7 +21,8 @@ public final class AntigravityMonitor: @unchecked Sendable {
         let dbPath = baseDirectory.appendingPathComponent("conversation_summaries.db").path
         let sql = """
         SELECT conversation_id, title, preview, status, not_fully_idle, killed,
-               last_modified_time, last_user_input_time, parent_conversation_id, step_count
+               last_modified_time, last_user_input_time, parent_conversation_id, step_count,
+               raw_summary
         FROM conversation_summaries
         WHERE killed = 0 AND (parent_conversation_id IS NULL OR parent_conversation_id = '')
         ORDER BY last_modified_time DESC
@@ -33,6 +34,51 @@ public final class AntigravityMonitor: @unchecked Sendable {
             cacheLock.unlock()
             return cached
         }
+
+        let subagentSQL = """
+        SELECT conversation_id, parent_conversation_id, last_modified_time, raw_summary
+        FROM conversation_summaries
+        WHERE killed = 0
+          AND parent_conversation_id IS NOT NULL
+          AND parent_conversation_id != ''
+          AND (status IN ('CASCADE_RUN_STATUS_RUNNING', 'CASCADE_RUN_STATUS_BUSY') OR not_fully_idle != 0)
+        ORDER BY last_modified_time DESC
+        LIMIT 50
+        """
+        let subagentRows = sqliteReader.queryOptional(databasePath: dbPath, sql: subagentSQL) ?? []
+        var parentByChild: [String: String] = [:]
+        parentByChild.reserveCapacity(subagentRows.count)
+        for subRow in subagentRows {
+            if let childId = subRow["conversation_id"]?.stringValue, !childId.isEmpty,
+               let parentId = subRow["parent_conversation_id"]?.stringValue, !parentId.isEmpty {
+                parentByChild[childId] = parentId
+            }
+        }
+
+        var subagentWaitingByRoot: [String: (reason: String, stamp: TimeInterval)] = [:]
+        for subRow in subagentRows {
+            guard let parentId = subRow["parent_conversation_id"]?.stringValue, !parentId.isEmpty,
+                  let reason = Self.waitingReasonFromRawSummary(subRow["raw_summary"]?.dataValue) else {
+                continue
+            }
+            var rootId = parentId
+            for _ in 0..<8 {
+                if let nextParent = parentByChild[rootId], !nextParent.isEmpty, nextParent != rootId {
+                    rootId = nextParent
+                } else {
+                    break
+                }
+            }
+            let subStamp = (DateParsing.parse(subRow["last_modified_time"]?.stringValue) ?? now).timeIntervalSince1970
+            if let existing = subagentWaitingByRoot[rootId] {
+                if subStamp > existing.stamp {
+                    subagentWaitingByRoot[rootId] = (reason, subStamp)
+                }
+            } else {
+                subagentWaitingByRoot[rootId] = (reason, subStamp)
+            }
+        }
+
         var results: [ObservedConversation] = []
         results.reserveCapacity(rows.count)
 
@@ -55,7 +101,16 @@ public final class AntigravityMonitor: @unchecked Sendable {
             var resolvedStatus: RawConversationStatus
             var subtitle: String
 
-            if isActiveInDB || age <= 1800 {
+            if let directWaitingReason = Self.waitingReasonFromRawSummary(row["raw_summary"]?.dataValue) {
+                resolvedStatus = .needsInput(reason: directWaitingReason, stamp: modifiedDate.timeIntervalSince1970)
+                subtitle = directWaitingReason
+            } else if let subWaiting = subagentWaitingByRoot[conversationId] {
+                resolvedStatus = .needsInput(
+                    reason: subWaiting.reason,
+                    stamp: max(modifiedDate.timeIntervalSince1970, subWaiting.stamp)
+                )
+                subtitle = subWaiting.reason
+            } else if isActiveInDB || age <= 1800 {
                 let transcriptPath = baseDirectory
                     .appendingPathComponent("brain", isDirectory: true)
                     .appendingPathComponent(conversationId, isDirectory: true)
@@ -211,5 +266,86 @@ public final class AntigravityMonitor: @unchecked Sendable {
             }
         }
         return nil
+    }
+
+    /// Extracts raw payloads for `CascadeTrajectorySummary.waiting_steps` (protobuf field 8, wire type 2).
+    public static func extractWaitingStepPayloads(from rawSummary: Data) -> [Data] {
+        var payloads: [Data] = []
+        var offset = 0
+        let count = rawSummary.count
+
+        func readVarint() -> UInt64? {
+            var value: UInt64 = 0
+            var shift: UInt64 = 0
+            while offset < count {
+                let byte = rawSummary[offset]
+                offset += 1
+                if shift >= 64 { return nil }
+                value |= UInt64(byte & 0x7F) << shift
+                if (byte & 0x80) == 0 {
+                    return value
+                }
+                shift += 7
+            }
+            return nil
+        }
+
+        while offset < count {
+            guard let tag = readVarint() else { break }
+            let fieldNumber = Int(tag >> 3)
+            let wireType = Int(tag & 0x07)
+            guard fieldNumber > 0 else { break }
+
+            switch wireType {
+            case 0: // Varint
+                guard readVarint() != nil else { return payloads }
+            case 1: // 64-bit
+                guard offset + 8 <= count else { return payloads }
+                offset += 8
+            case 2: // Length-delimited
+                guard let lenU64 = readVarint(),
+                      lenU64 <= UInt64(count - offset) else {
+                    return payloads
+                }
+                let length = Int(lenU64)
+                let slice = rawSummary.subdata(in: offset..<(offset + length))
+                offset += length
+                if fieldNumber == 8 && !slice.isEmpty {
+                    payloads.append(slice)
+                }
+            case 5: // 32-bit
+                guard offset + 4 <= count else { return payloads }
+                offset += 4
+            default:
+                return payloads
+            }
+        }
+        return payloads
+    }
+
+    /// Returns a localized waiting reason when `raw_summary` contains pending `waiting_steps` (field 8).
+    public static func waitingReasonFromRawSummary(_ rawSummary: Data?) -> String? {
+        guard let rawSummary, !rawSummary.isEmpty else { return nil }
+        let payloads = extractWaitingStepPayloads(from: rawSummary)
+        guard !payloads.isEmpty else { return nil }
+
+        let combined = payloads
+            .compactMap { String(data: $0, encoding: .utf8) ?? String(data: $0, encoding: .ascii) }
+            .joined(separator: " ")
+            .lowercased()
+
+        if combined.contains("webview_browser") || combined.contains("browser_") {
+            return "等待你审批浏览器操作"
+        }
+        if combined.contains("run_command") {
+            return "等待你审批命令执行"
+        }
+        if combined.contains("ask_question") {
+            return "等待你选择/回答"
+        }
+        if combined.contains("write_file") || combined.contains("edit_file") || combined.contains("replace_file") {
+            return "等待你审批文件修改"
+        }
+        return "等待你审批操作"
     }
 }

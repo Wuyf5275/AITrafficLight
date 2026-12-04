@@ -581,4 +581,93 @@ struct MonitorAndStateTests {
             Issue.record("Expected Cloud needsInput state to persist across cached merges")
         }
     }
+
+    @Test
+    func antigravityRawSummaryWaitingStepsAndSubagentBubbling() throws {
+        func makeProto(field8Text: String?) -> Data {
+            var data = Data([0x0A, 0x04]) // field 1, string len 4
+            data.append(contentsOf: "Test".utf8)
+            data.append(contentsOf: [0x10, 0x03]) // field 2 = 3
+            if let field8Text {
+                let payload = Data(field8Text.utf8)
+                data.append(0x42) // (8 << 3) | 2
+                data.append(UInt8(payload.count))
+                data.append(payload)
+            }
+            return data
+        }
+
+        let noWait = makeProto(field8Text: nil)
+        let browserWait = makeProto(field8Text: "call_1 webview_browser zhihu.com")
+        let cmdWait = makeProto(field8Text: "run_command ls -la")
+
+        #expect(AntigravityMonitor.waitingReasonFromRawSummary(noWait) == nil)
+        #expect(AntigravityMonitor.waitingReasonFromRawSummary(browserWait) == "等待你审批浏览器操作")
+        #expect(AntigravityMonitor.waitingReasonFromRawSummary(cmdWait) == "等待你审批命令执行")
+
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let dbPath = tempDir.appendingPathComponent("conversation_summaries.db").path
+        var db: OpaquePointer?
+        #expect(sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK)
+        guard let db else {
+            Issue.record("Failed to open test conversation_summaries.db")
+            return
+        }
+        defer { sqlite3_close(db) }
+
+        let createSQL = """
+        CREATE TABLE conversation_summaries (
+            conversation_id TEXT PRIMARY KEY,
+            title TEXT,
+            preview TEXT,
+            status TEXT,
+            not_fully_idle INTEGER,
+            killed INTEGER,
+            last_modified_time TEXT,
+            last_user_input_time TEXT,
+            parent_conversation_id TEXT,
+            step_count INTEGER,
+            raw_summary BLOB
+        );
+        """
+        #expect(sqlite3_exec(db, createSQL, nil, nil, nil) == SQLITE_OK)
+
+        let insertSQL = """
+        INSERT INTO conversation_summaries
+        (conversation_id, title, preview, status, not_fully_idle, killed, last_modified_time, last_user_input_time, parent_conversation_id, step_count, raw_summary)
+        VALUES (?, ?, ?, ?, ?, 0, '2026-12-04T09:47:07Z', '2026-12-04T09:46:00Z', ?, 10, ?);
+        """
+
+        func insertRow(id: String, title: String, status: String, notFullyIdle: Int32, parent: String, blob: Data) {
+            var stmt: OpaquePointer?
+            #expect(sqlite3_prepare_v2(db, insertSQL, -1, &stmt, nil) == SQLITE_OK)
+            guard let stmt else { return }
+            defer { sqlite3_finalize(stmt) }
+            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            sqlite3_bind_text(stmt, 1, id, -1, transient)
+            sqlite3_bind_text(stmt, 2, title, -1, transient)
+            sqlite3_bind_text(stmt, 3, title, -1, transient)
+            sqlite3_bind_text(stmt, 4, status, -1, transient)
+            sqlite3_bind_int(stmt, 5, notFullyIdle)
+            sqlite3_bind_text(stmt, 6, parent, -1, transient)
+            _ = blob.withUnsafeBytes { rawBuf in
+                sqlite3_bind_blob(stmt, 7, rawBuf.baseAddress, Int32(blob.count), transient)
+            }
+            #expect(sqlite3_step(stmt) == SQLITE_DONE)
+        }
+
+        // Top-level conversation looks IDLE+nfi=1 (no field 8), while active child subagent waits on webview_browser approval
+        insertRow(id: "parent-conv", title: "老乡鸡小程序首页Tabbar优化复核", status: "CASCADE_RUN_STATUS_IDLE", notFullyIdle: 1, parent: "", blob: noWait)
+        insertRow(id: "child-subagent", title: "", status: "CASCADE_RUN_STATUS_RUNNING", notFullyIdle: 1, parent: "parent-conv", blob: browserWait)
+
+        let observed = AntigravityMonitor(baseDirectory: tempDir).poll(now: Date(timeIntervalSince1970: 1_800_000_000))
+        #expect(observed.count == 1)
+        if case .needsInput(let reason, _) = observed.first?.rawStatus {
+            #expect(reason == "等待你审批浏览器操作")
+        } else {
+            Issue.record("Expected parent conversation to bubble subagent approval as needsInput, got \(String(describing: observed.first?.rawStatus))")
+        }
+    }
 }
