@@ -207,21 +207,49 @@ struct CompanionRendererView: View {
         }
     }
 
-    // MARK: - 1. 海双布偶猫 (Custom Bicolor Ragdoll Cat)
+    // MARK: - 1. 海双布偶猫 (Ultra-Kawaii Multi-Frame Animated Ragdoll Cat)
 
     private func drawMinimalCat(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, mood: IslandMood, poke: Double) {
         if let baseSprite = CompanionSpriteStore.ragdollSprites[mood] {
-            // During attention, alternate between paw-up attention pose & intense stare pose so she waves her paw!
+            let motion = computePetMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke)
             let activeSprite: NSImage
-            if mood == .attention {
-                let motionBeat = computePetMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke).isSecondaryBeat
-                activeSprite = motionBeat
-                    ? baseSprite
-                    : (CompanionSpriteStore.ragdollSprites[.working] ?? baseSprite)
+            if poke > 0.15 {
+                // Ecstatic open-mouth laugh when petted!
+                activeSprite = CompanionSpriteStore.ragdollSprites[.done] ?? baseSprite
             } else {
-                activeSprite = baseSprite
+                switch mood {
+                case .idle:
+                    // Cozy sleeping loaf that briefly opens her starry blue eyes every ~6.2s to peek at you!
+                    let peekCycle = t.truncatingRemainder(dividingBy: 6.2)
+                    if peekCycle > 5.35 && peekCycle < 6.05, let peekSprite = CompanionSpriteStore.ragdollSprites[.working] {
+                        activeSprite = peekSprite
+                    } else {
+                        activeSprite = baseSprite
+                    }
+                case .working:
+                    // Smooth bouncy trot with periodic happy smile glint on turnarounds
+                    let smileCycle = t.truncatingRemainder(dividingBy: 4.8)
+                    if smileCycle > 4.25, let happySprite = CompanionSpriteStore.ragdollSprites[.done] {
+                        activeSprite = happySprite
+                    } else {
+                        activeSprite = baseSprite
+                    }
+                case .attention:
+                    // True 2-frame paw-waving & meowing alert!
+                    activeSprite = motion.isSecondaryBeat
+                        ? baseSprite
+                        : (CompanionSpriteStore.ragdollSprites[.working] ?? baseSprite)
+                case .done:
+                    // Joyful open-mouth laugh bouncing with celebratory paw waves!
+                    let cheerCycle = t.truncatingRemainder(dividingBy: 2.2)
+                    if cheerCycle > 1.72, let waveSprite = CompanionSpriteStore.ragdollSprites[.attention] {
+                        activeSprite = waveSprite
+                    } else {
+                        activeSprite = baseSprite
+                    }
+                }
             }
-            drawRagdollSprite(ctx: &ctx, sprite: activeSprite, w: w, s: s, patrolSpan: patrolSpan, t: t, mood: mood, poke: poke)
+            drawRagdollSprite(ctx: &ctx, sprite: activeSprite, motion: motion, w: w, s: s, t: t, mood: mood, poke: poke)
             return
         }
         drawFallbackVectorCat(ctx: &ctx, cx: w * 0.5, s: s, t: t, mood: mood, poke: poke)
@@ -230,22 +258,25 @@ struct CompanionRendererView: View {
     private func drawRagdollSprite(
         ctx: inout GraphicsContext,
         sprite: NSImage,
+        motion m: PetMotion,
         w: CGFloat,
         s: CGFloat,
-        patrolSpan: CGFloat,
         t: Double,
         mood: IslandMood,
         poke: Double
     ) {
-        let m = computePetMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke)
         let cx = w * 0.5 + m.offsetX
         let cy = s * 0.54 + m.offsetY
 
-        // Soft ambient mood halo following the cat as it moves
-        let glowColor: Color = (mood == .idle)
-            ? Color(red: 0.72, green: 0.84, blue: 1.0).opacity(0.16)
-            : mood.accentColor.opacity(0.32)
-        let glowR = s * 0.48
+        // Soft warm rosy-peach / mood halo following the fluffy Ragdoll
+        let glowColor: Color
+        switch mood {
+        case .idle: glowColor = Color(red: 1.0, green: 0.84, blue: 0.78).opacity(0.20)
+        case .working: glowColor = Color(red: 1.0, green: 0.78, blue: 0.44).opacity(0.30)
+        case .attention: glowColor = Color(red: 1.0, green: 0.36, blue: 0.44).opacity(0.36)
+        case .done: glowColor = Color(red: 1.0, green: 0.58, blue: 0.74).opacity(0.36)
+        }
+        let glowR = s * 0.50
         ctx.fill(
             Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.90, width: glowR * 2, height: glowR * 1.80)),
             with: .radialGradient(
@@ -256,24 +287,24 @@ struct CompanionRendererView: View {
             )
         )
 
-        // Attention radar ripple ring behind the hopping cat
+        // Attention radar ripple ring behind the paw-waving cat
         if mood == .attention {
-            let rp = CGFloat(t.truncatingRemainder(dividingBy: 1.1) / 1.1)
-            let rr = s * (0.28 + rp * 0.28)
+            let rp = CGFloat(t.truncatingRemainder(dividingBy: 1.05) / 1.05)
+            let rr = s * (0.28 + rp * 0.29)
             ctx.stroke(
                 Path(ellipseIn: CGRect(x: cx - rr, y: cy - rr, width: rr * 2, height: rr * 2)),
-                with: .color(IslandMood.attention.accentColor.opacity(Double(1.0 - rp) * 0.65)),
+                with: .color(IslandMood.attention.accentColor.opacity(Double(1.0 - rp) * 0.68)),
                 lineWidth: max(0.9, s * 0.03)
             )
         }
 
-        // Trailing motion dust/sparkles while patrolling in .working
+        // Cute pink paw-print & golden sparkle trail when trotting in .working!
         if mood == .working {
-            drawMotionTrail(ctx: &ctx, cx: cx, cy: cy, s: s, facing: m.facing, t: t, color: Color(red: 1.0, green: 0.84, blue: 0.36), isBubbles: false)
+            drawCatPawTrail(ctx: &ctx, cx: cx, cy: cy, s: s, facing: m.facing, t: t)
         }
 
-        // Draw animated Ragdoll sprite with lively flip, tilt, and squash-and-stretch
-        let drawSide = s * (isCompactStage ? 0.96 : 0.94)
+        // Draw animated Ragdoll sprite with lively elastic bounce, flip & tilt
+        let drawSide = s * (isCompactStage ? 0.98 : 0.96)
         ctx.drawLayer { layerCtx in
             layerCtx.translateBy(x: cx, y: cy)
             layerCtx.rotate(by: Angle(radians: m.tiltRad))
@@ -283,11 +314,18 @@ struct CompanionRendererView: View {
             layerCtx.draw(resolved, in: rect)
         }
 
-        // Mood overlays anchored dynamically to the moving cat
+        // Expressive floating overlays anchored to the moving cat
+        let pinkHeart = Color(red: 1.0, green: 0.48, blue: 0.68)
         switch mood {
         case .idle:
-            drawSleepingZ(ctx: &ctx, origin: CGPoint(x: cx + s * 0.30, y: cy - s * 0.28), s: s, t: t)
-            drawSleepingZ(ctx: &ctx, origin: CGPoint(x: cx + s * 0.38, y: cy - s * 0.34), s: s * 0.82, t: t + 1.35)
+            let peekCycle = t.truncatingRemainder(dividingBy: 6.2)
+            if peekCycle > 5.35 && peekCycle < 6.05 {
+                // Cute curious sparkle when peeking open!
+                drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + s * 0.34, y: cy - s * 0.30), radius: s * 0.075, color: Color(red: 1.0, green: 0.88, blue: 0.42), t: t * 1.6)
+            } else {
+                drawSleepingZ(ctx: &ctx, origin: CGPoint(x: cx + s * 0.30, y: cy - s * 0.28), s: s, t: t)
+                drawSleepingZ(ctx: &ctx, origin: CGPoint(x: cx + s * 0.38, y: cy - s * 0.34), s: s * 0.82, t: t + 1.35)
+            }
 
         case .working:
             if s >= 34 {
@@ -301,9 +339,39 @@ struct CompanionRendererView: View {
             }
 
         case .done:
-            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.35, y: cy - s * 0.28), radius: s * 0.088, color: Color(red: 1.0, green: 0.86, blue: 0.32), t: t)
-            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + s * 0.36, y: cy - s * 0.32), radius: s * 0.082, color: Color(red: 0.34, green: 0.94, blue: 0.65), t: t + 0.9)
-            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + s * 0.04, y: cy - s * 0.44), radius: s * 0.064, color: .white.opacity(0.92), t: t + 1.7)
+            // Floating rosy pink hearts + twinkling celebration stars!
+            for i in 0..<2 {
+                let hp = CGFloat((t * 0.72 + Double(i) * 0.5).truncatingRemainder(dividingBy: 1.0))
+                let hx = cx + (i == 0 ? s * 0.34 : -s * 0.34) + CGFloat(sin(t * 5.0 + Double(i) * 2.0)) * s * 0.03
+                let hy = cy - s * 0.20 - hp * s * 0.26
+                let hPath = makeHeartPath(center: CGPoint(x: hx, y: hy), width: s * (0.12 + (1.0 - hp) * 0.04), height: s * (0.105 + (1.0 - hp) * 0.035))
+                ctx.fill(hPath, with: .color(pinkHeart.opacity(Double(sin(Double(hp) * .pi)) * 0.95)))
+            }
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.35, y: cy - s * 0.28), radius: s * 0.085, color: Color(red: 1.0, green: 0.86, blue: 0.32), t: t)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + s * 0.36, y: cy - s * 0.32), radius: s * 0.080, color: Color(red: 0.34, green: 0.94, blue: 0.65), t: t + 0.9)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + s * 0.04, y: cy - s * 0.44), radius: s * 0.062, color: .white.opacity(0.92), t: t + 1.7)
+        }
+    }
+
+    private func drawCatPawTrail(ctx: inout GraphicsContext, cx: CGFloat, cy: CGFloat, s: CGFloat, facing: CGFloat, t: Double) {
+        let pink = Color(red: 1.0, green: 0.64, blue: 0.78)
+        let gold = Color(red: 1.0, green: 0.86, blue: 0.38)
+        for i in 0..<3 {
+            let p = CGFloat((t * 1.85 + Double(i) * 0.33).truncatingRemainder(dividingBy: 1.0))
+            let tx = cx - facing * (s * 0.32 + p * s * 0.44)
+            let ty = cy + s * (0.16 - p * 0.38) + CGFloat(sin(t * 6.5 + Double(i))) * s * 0.035
+            let alpha = Double(sin(Double(p) * .pi)) * 0.92
+            if i % 2 == 0 {
+                // Tiny adorable pink paw-pad cluster
+                let pr = s * 0.038
+                ctx.fill(Path(ellipseIn: CGRect(x: tx - pr, y: ty - pr * 0.75, width: pr * 2, height: pr * 1.5)), with: .color(pink.opacity(alpha)))
+                for dx in [-1.0, 0.0, 1.0] as [CGFloat] {
+                    let tr = pr * 0.48
+                    ctx.fill(Path(ellipseIn: CGRect(x: tx + dx * pr * 0.95 - tr, y: ty - pr * 1.45 - tr, width: tr * 2, height: tr * 2)), with: .color(pink.opacity(alpha)))
+                }
+            } else {
+                drawSparkleStar(ctx: &ctx, center: CGPoint(x: tx, y: ty), radius: s * 0.062, color: gold.opacity(alpha), t: t + Double(i))
+            }
         }
     }
 
