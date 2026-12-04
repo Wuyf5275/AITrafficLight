@@ -222,7 +222,7 @@ struct DynamicIslandView: View {
                     size: 27,
                     stageWidth: 84,
                     isCompactStage: true,
-                    showCatNestOnly: coordinator.theme == .minimalCat,
+                    allowExcursionHandoff: true,
                     pokeNonce: coordinator.pokeNonce,
                     staticTime: staticTime
                 )
@@ -278,7 +278,7 @@ struct DynamicIslandView: View {
                     size: 27,
                     stageWidth: 54,
                     isCompactStage: true,
-                    showCatNestOnly: coordinator.theme == .minimalCat,
+                    allowExcursionHandoff: true,
                     pokeNonce: coordinator.pokeNonce,
                     staticTime: staticTime
                 )

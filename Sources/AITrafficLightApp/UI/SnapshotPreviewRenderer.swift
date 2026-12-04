@@ -42,20 +42,114 @@ enum SnapshotPreviewRenderer {
             to: outputDir.appendingPathComponent("06_whale_island_swim.png")
         )
 
-        // 7. Full-island playful Duoduo ("多多") desktop-pet showcase (Run / Jump / Cute / Lick / Alert)
+        // 7. Full-island playful Duoduo ("多多") desktop-pet showcase (Exit -> Run -> Jump -> Cute -> Lick -> Landing!)
         try savePNG(
             view: duoduoCatwalkShowcaseView,
             to: outputDir.appendingPathComponent("07_duoduo_island_play.png")
         )
+
+        // 8. Unified 5-skin Excursion + Smooth Return-to-Box Splash + Instant Attention Return showcase
+        try savePNG(
+            view: allSkinsExcursionShowcaseView,
+            to: outputDir.appendingPathComponent("08_all_skins_excursion.png")
+        )
+    }
+
+    private static var allSkinsExcursionShowcaseView: some View {
+        let rows: [(String, IslandTheme, IslandMood, Double)] = [
+            ("多多 · 进行中绕岛奔跑（左侧留毛线球小窝，奔跑带粉脚印+小蝴蝶）", .minimalCat, .working, 6.85),
+            ("像素萌宠 · 进行中绕岛像素冲刺（左侧留像素肉垫，带金橙像素流）", .pixelPet, .working, 7.60),
+            ("老乡爱心小鸡 · 进行中绕岛巡游（左侧留小红心，带红金爱心拖尾）", .mochiGhost, .working, 8.20),
+            ("Claude · 进行中绕岛暖橘巡游（左侧留星芒，带暖金光流）", .appleAura, .working, 7.80),
+            ("DeepSeek 大肥鱼 · 左框保留少女，发光蓝鲸游出绕岛两圈", .deepseekWhale, .working, 8.40),
+            ("回框瞬间特效 · 跳回左框果冻回弹 + 双重涟漪光环 + 爱心星光迸发", .minimalCat, .working, 21.56),
+            ("待处理规则 · 一旦出现红灯提醒，立刻回到左框进入待处理状态", .minimalCat, .attention, 8.50)
+        ]
+
+        return VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("全 5 款皮肤 · 统一「左框 ↔ 绕岛跑 1~2 圈 ↔ 涟漪回框」与待处理归位")
+                    .font(.system(size: 17, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                Text("进行中定时跳出左框绕岛玩耍，回框带果冻回弹+光环星光；一旦有待处理任务，瞬间回框醒目提醒")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.68))
+            }
+
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                excursionDemoRow(label: row.0, theme: row.1, mood: row.2, time: row.3)
+            }
+        }
+        .padding(22)
+        .background(
+            LinearGradient(
+                colors: [Color(red: 0.14, green: 0.16, blue: 0.26), Color(red: 0.09, green: 0.10, blue: 0.18)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        )
+        .preferredColorScheme(.dark)
+    }
+
+    private static func excursionDemoRow(label: String, theme: IslandTheme, mood: IslandMood, time: Double) -> some View {
+        let coord = MonitorCoordinator()
+        coord.theme = theme
+        coord.hasNotchScreen = true
+        coord.dockMode = .notch
+        coord.notchPhysicalWidth = 176
+        coord.notchHeight = 32
+        coord.previewMoodOverride = mood
+        coord.isDrawerOpen = false
+
+        let size = IslandMetrics.compactIslandSize(for: coord)
+        let overlayW = size.width + IslandPerimeterMetrics.sideMargin * 2
+        let overlayH = size.height + IslandPerimeterMetrics.bottomMargin + 6
+
+        return VStack(alignment: .leading, spacing: 5) {
+            Text(label)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.white.opacity(0.80))
+
+            ZStack(alignment: .top) {
+                VStack(spacing: 0) {
+                    LinearGradient(
+                        colors: [Color(red: 0.56, green: 0.84, blue: 0.92), Color(red: 0.66, green: 0.88, blue: 0.95)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(height: 32)
+                    Color(red: 0.78, green: 0.92, blue: 0.96)
+                        .frame(height: 38)
+                }
+                .frame(width: 560, height: 70)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                DynamicIslandView(
+                    coordinator: coord,
+                    onTapExpand: { _ in },
+                    onHoverChanged: { _ in },
+                    onCycleDockMode: {},
+                    onResetPosition: {},
+                    onClose: {},
+                    staticTime: time
+                )
+                .frame(width: size.width, height: size.height + 6, alignment: .top)
+
+                WhalePerimeterOverlayView(coordinator: coord, staticTime: time)
+                    .frame(width: overlayW, height: overlayH, alignment: .top)
+            }
+            .frame(width: 560, height: 70, alignment: .top)
+        }
     }
 
     private static var duoduoCatwalkShowcaseView: some View {
         let frames: [(String, IslandMood, Double)] = [
-            ("1. 撒欢奔跑 · 追着小蝴蝶冲过刘海底边（带粉色小脚印）", .working, 1.35),
-            ("2. 腾空跳跃 · 举起粉肉垫扑向小蝴蝶（爆出金粉星光）", .working, 3.65),
-            ("3. 歪头卖萌 · 揣起小爪爪水汪汪放电（飘起粉红爱心）", .working, 5.60),
-            ("4. 坐下舔毛 · 眯眼吐小粉舌舔爪子（冒闪亮星星）", .working, 11.80),
-            ("5. 待处理提醒 · 原地连跳卖萌招手 + 红色感叹号", .attention, 1.85)
+            ("1. 跳出左框 · 从左边小框腾空跃出（留毛线球小窝+星光环）", .working, 4.95),
+            ("2. 撒欢奔跑 · 追着小蝴蝶冲过刘海底边（带粉色小脚印）", .working, 6.85),
+            ("3. 腾空跳跃 · 举起粉肉垫扑向小蝴蝶（爆出金粉星光）", .working, 8.95),
+            ("4. 歪头卖萌 · 揣起小爪爪水汪汪放电（飘起粉红爱心）", .working, 11.20),
+            ("5. 坐下舔毛 · 眯眼吐小粉舌舔爪子（冒闪亮星星）", .working, 16.50),
+            ("6. 丝滑回框 · 跳回左框瞬间果冻回弹 + 粉金涟漪星光", .working, 21.56)
         ]
 
         return VStack(alignment: .leading, spacing: 18) {
@@ -136,11 +230,11 @@ enum SnapshotPreviewRenderer {
 
     private static var whalePerimeterSwimShowcaseView: some View {
         let frames: [(String, IslandMood, Double)] = [
-            ("进行中 · 左侧游出（t=0.8s）", .working, 0.8),
-            ("进行中 · 穿越刘海正下方（t=1.8s）", .working, 1.8),
-            ("进行中 · 贴近右侧红绿灯弯角转身（t=3.3s）", .working, 3.3),
-            ("待处理 · 珊瑚红蓝声呐雷达游弋（t=1.5s）", .attention, 1.5),
-            ("已完成 · 极光水波 + 欢呼喷水花（t=2.1s）", .done, 2.1)
+            ("进行中 · 从左框游出（t=5.0s）", .working, 5.0),
+            ("进行中 · 穿越刘海正下方（t=7.2s）", .working, 7.2),
+            ("进行中 · 贴近右侧红绿灯弯角转身（t=8.9s）", .working, 8.9),
+            ("进行中 · 第二圈回游收尾（t=19.8s）", .working, 19.8),
+            ("待处理 · 蓝鲸立刻收起，回到左框醒目红蓝警报", .attention, 8.0)
         ]
 
         return VStack(alignment: .leading, spacing: 18) {
@@ -399,12 +493,12 @@ enum SnapshotPreviewRenderer {
                     onCycleDockMode: {},
                     onResetPosition: {},
                     onClose: {},
-                    staticTime: 1.85
+                    staticTime: mood == .working ? 7.40 : 1.85
                 )
                 .frame(width: size.width + 20, height: size.height + 16, alignment: .top)
 
-                if theme == .deepseekWhale || theme == .minimalCat {
-                    WhalePerimeterOverlayView(coordinator: coord, staticTime: theme == .minimalCat ? 5.60 : 1.85)
+                if mood == .working {
+                    WhalePerimeterOverlayView(coordinator: coord, staticTime: 7.40)
                         .frame(
                             width: size.width + IslandPerimeterMetrics.sideMargin * 2,
                             height: size.height + IslandPerimeterMetrics.bottomMargin + 6,
@@ -467,8 +561,8 @@ enum SnapshotPreviewRenderer {
             )
             .frame(width: size.width + 36, height: size.height + 32, alignment: .top)
 
-            if theme == .deepseekWhale || theme == .minimalCat {
-                WhalePerimeterOverlayView(coordinator: coord, staticTime: theme == .minimalCat ? 5.60 : 1.85)
+            if mood == .working {
+                WhalePerimeterOverlayView(coordinator: coord, staticTime: 7.40)
                     .frame(
                         width: size.width + 36 + IslandPerimeterMetrics.sideMargin * 2,
                         height: size.height + 32 + IslandPerimeterMetrics.bottomMargin,

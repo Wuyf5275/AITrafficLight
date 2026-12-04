@@ -69,22 +69,25 @@ struct CompanionRendererView: View {
     let size: CGFloat
     var stageWidth: CGFloat? = nil
     var isCompactStage: Bool = false
-    var showCatNestOnly: Bool = false
+    var allowExcursionHandoff: Bool = false
     var pokeNonce: Int = 0
     var staticTime: Double? = nil
 
     @State private var lastPokeTime: TimeInterval = 0
+    @State private var lastBoxArrivalTime: TimeInterval = -100
+    @State private var wasUrgentRecall: Bool = false
 
     var body: some View {
         let effectiveWidth = stageWidth ?? size
         Group {
             if let staticTime {
-                canvasView(time: staticTime, pokeAge: 99)
+                canvasView(time: staticTime, pokeAge: 99, arrivalAge: 99)
             } else {
                 TimelineView(.animation(minimumInterval: mood == .idle ? 1.0 / 24.0 : 1.0 / 50.0, paused: false)) { timeline in
                     let now = timeline.date.timeIntervalSinceReferenceDate
                     let pokeAge = now - lastPokeTime
-                    canvasView(time: now, pokeAge: pokeAge)
+                    let arrivalAge = now - lastBoxArrivalTime
+                    canvasView(time: now, pokeAge: pokeAge, arrivalAge: arrivalAge)
                 }
             }
         }
@@ -92,34 +95,174 @@ struct CompanionRendererView: View {
         .onChange(of: pokeNonce) { _, _ in
             lastPokeTime = Date().timeIntervalSinceReferenceDate
         }
+        .onChange(of: mood) { oldMood, newMood in
+            // Smooth elastic pop-in + ripple splash whenever recalled urgently to box on Attention
+            // or returning home from a Working excursion!
+            if allowExcursionHandoff && (newMood == .attention || (oldMood == .working && newMood != .working)) {
+                wasUrgentRecall = (newMood == .attention)
+                lastBoxArrivalTime = Date().timeIntervalSinceReferenceDate
+            }
+        }
     }
 
-    private func canvasView(time: Double, pokeAge: Double) -> some View {
+    private func canvasView(time: Double, pokeAge: Double, arrivalAge: Double) -> some View {
         Canvas(opaque: false, rendersAsynchronously: false) { ctx, canvasSize in
             let s = min(canvasSize.width, canvasSize.height)
             let w = canvasSize.width
             let patrolSpan = max(0, (w - s) * 0.44)
             let pokeBoost = (pokeAge >= 0 && pokeAge < 0.95) ? (1.0 - pokeAge / 0.95) : 0.0
 
-            switch theme {
-            case .minimalCat:
-                if showCatNestOnly {
-                    drawDuoduoCozyNest(ctx: &ctx, w: w, s: s, t: time, mood: mood, poke: pokeBoost)
-                } else {
-                    drawMinimalCat(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: time, mood: mood, poke: pokeBoost)
+            let isAwayOnExcursion = allowExcursionHandoff
+                && IslandExcursionClock.hidesLeftWingPet(at: time, mood: mood, theme: theme)
+
+            // Detect either scheduled lap-return landing OR urgent mood-change recall landing!
+            let clockLanding = allowExcursionHandoff
+                ? IslandExcursionClock.landingBounceProgress(at: time, mood: mood)
+                : nil
+            let moodArrivalDur = 0.68
+            let moodLanding: Double? = (allowExcursionHandoff && arrivalAge >= 0 && arrivalAge < moodArrivalDur)
+                ? (arrivalAge / moodArrivalDur)
+                : nil
+            let landingP = moodLanding ?? clockLanding
+            let isUrgentLanding = (moodLanding != nil && wasUrgentRecall)
+
+            let patrolScale: CGFloat = allowExcursionHandoff
+                ? IslandExcursionClock.leftWingPatrolScale(at: time, mood: mood)
+                : 1.0
+            let effectivePatrolSpan = (moodLanding != nil) ? 0 : (patrolSpan * patrolScale)
+
+            if isAwayOnExcursion {
+                drawLeftWingAwayHome(ctx: &ctx, theme: theme, w: w, s: s, t: time, mood: mood, poke: pokeBoost)
+            } else if let lp = landingP {
+                // Smooth elastic jelly-squash landing bounce & expanding ripple burst dead-center inside the left box!
+                let damp = exp(-lp * 4.2)
+                let jelly = sin(lp * .pi * 2.5) * damp
+                let scaleX = 1.0 + CGFloat(jelly * 0.24)
+                let scaleY = 1.0 - CGFloat(jelly * 0.22)
+                let dropY = CGFloat((1.0 - min(1.0, lp * 4.0)) * -3.5) + CGFloat(max(0, jelly) * 2.0)
+
+                // Soft glowing arrival backdrop ripple centered directly on the landed pet
+                drawBoxArrivalBackdrop(ctx: &ctx, cx: w * 0.5, cy: s * 0.54, s: s, progress: lp, theme: theme, isUrgent: isUrgentLanding)
+
+                ctx.drawLayer { landLayer in
+                    landLayer.translateBy(x: w * 0.5, y: s * 0.56 + dropY)
+                    landLayer.scaleBy(x: scaleX, y: scaleY)
+                    landLayer.translateBy(x: -w * 0.5, y: -s * 0.56)
+                    drawActiveCompanion(ctx: &landLayer, w: w, s: s, patrolSpan: effectivePatrolSpan, t: time, poke: pokeBoost)
                 }
-            case .pixelPet:
-                drawPixelShiba(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: time, mood: mood, poke: pokeBoost)
-            case .mochiGhost:
-                drawMochiGhost(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: time, mood: mood, poke: pokeBoost)
-            case .appleAura:
-                drawAppleAura(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: time, mood: mood, poke: pokeBoost)
-            case .deepseekWhale:
-                drawDeepSeekWhale(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: time, mood: mood, poke: pokeBoost)
+
+                // Foreground theme-matched sparkle / heart / pixel / splash burst!
+                drawBoxArrivalParticles(ctx: &ctx, cx: w * 0.5, cy: s * 0.50, s: s, progress: lp, theme: theme, isUrgent: isUrgentLanding)
+            } else {
+                drawActiveCompanion(ctx: &ctx, w: w, s: s, patrolSpan: effectivePatrolSpan, t: time, poke: pokeBoost)
             }
 
             if pokeBoost > 0.02 {
                 drawPokeParticles(ctx: &ctx, cx: w * 0.5, s: s, progress: 1.0 - pokeBoost, theme: theme)
+            }
+        }
+    }
+
+    private func drawActiveCompanion(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, poke: Double) {
+        switch theme {
+        case .minimalCat:
+            drawMinimalCat(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: t, mood: mood, poke: poke)
+        case .pixelPet:
+            drawPixelShiba(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: t, mood: mood, poke: poke)
+        case .mochiGhost:
+            drawMochiGhost(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: t, mood: mood, poke: poke)
+        case .appleAura:
+            drawAppleAura(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: t, mood: mood, poke: poke)
+        case .deepseekWhale:
+            drawDeepSeekWhale(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: t, mood: mood, poke: poke)
+        }
+    }
+
+    private func arrivalColors(for theme: IslandTheme, isUrgent: Bool) -> (Color, Color) {
+        if isUrgent {
+            return (Color(red: 1.0, green: 0.34, blue: 0.42), Color(red: 1.0, green: 0.80, blue: 0.34))
+        }
+        switch theme {
+        case .minimalCat: return (Color(red: 1.0, green: 0.56, blue: 0.74), Color(red: 1.0, green: 0.84, blue: 0.44))
+        case .pixelPet: return (Color(red: 1.0, green: 0.72, blue: 0.24), Color(red: 1.0, green: 0.90, blue: 0.48))
+        case .mochiGhost: return (Color(red: 1.0, green: 0.34, blue: 0.32), Color(red: 1.0, green: 0.82, blue: 0.30))
+        case .appleAura: return (Color(red: 0.98, green: 0.62, blue: 0.34), Color(red: 1.0, green: 0.84, blue: 0.52))
+        case .deepseekWhale: return (Color(red: 0.26, green: 0.86, blue: 1.0), Color(red: 0.34, green: 0.54, blue: 1.0))
+        }
+    }
+
+    private func drawBoxArrivalBackdrop(ctx: inout GraphicsContext, cx: CGFloat, cy: CGFloat, s: CGFloat, progress p: Double, theme: IslandTheme, isUrgent: Bool) {
+        let (c1, c2) = arrivalColors(for: theme, isUrgent: isUrgent)
+        let fade = pow(1.0 - p, 1.25)
+
+        // Warm soft landing flash bloom
+        let bloomR = s * (0.36 + CGFloat(p) * 0.44)
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: cx - bloomR * 1.25, y: cy - bloomR * 0.82, width: bloomR * 2.5, height: bloomR * 1.64)),
+            with: .radialGradient(
+                Gradient(colors: [c1.opacity(fade * 0.46), c2.opacity(fade * 0.18), .clear]),
+                center: CGPoint(x: cx, y: cy),
+                startRadius: 1,
+                endRadius: bloomR * 1.25
+            )
+        )
+
+        // Dual expanding glass ripple rings
+        for ring in 0..<2 {
+            let rp = min(1.0, max(0.0, p * 1.25 - Double(ring) * 0.18))
+            guard rp > 0 else { continue }
+            let r = s * (0.20 + CGFloat(rp) * 0.52)
+            let ringFade = (1.0 - rp) * (ring == 0 ? 0.86 : 0.58)
+            ctx.stroke(
+                Path(ellipseIn: CGRect(x: cx - r * 1.18, y: cy - r * 0.72, width: r * 2.36, height: r * 1.44)),
+                with: .color((ring == 0 ? c1 : c2).opacity(ringFade)),
+                lineWidth: ring == 0 ? 1.5 : 1.0
+            )
+        }
+    }
+
+    private func drawBoxArrivalParticles(ctx: inout GraphicsContext, cx: CGFloat, cy: CGFloat, s: CGFloat, progress p: Double, theme: IslandTheme, isUrgent: Bool) {
+        let (c1, c2) = arrivalColors(for: theme, isUrgent: isUrgent)
+        let fade = sin(min(1.0, p) * .pi)
+        guard fade > 0.04 else { return }
+
+        for i in 0..<6 {
+            let ang = Double(i) * (.pi * 2.0 / 6.0) - .pi * 0.35 + p * 0.35
+            let dist = s * (0.26 + CGFloat(p) * 0.48)
+            let px = cx + CGFloat(cos(ang)) * dist * 1.25
+            let py = cy + CGFloat(sin(ang)) * dist * 0.75 - CGFloat(p) * 2.5
+            let col = (i % 2 == 0 ? c1 : c2).opacity(fade * 0.94)
+
+            if theme == .pixelPet && !isUrgent {
+                let sz: CGFloat = 2.6 * CGFloat(1.0 - p * 0.35)
+                ctx.fill(Path(CGRect(x: px - sz * 0.5, y: py - sz * 0.5, width: sz, height: sz)), with: .color(col))
+            } else if theme == .deepseekWhale && !isUrgent && i % 2 == 0 {
+                // Shimmering ocean water-splash bubble
+                let br: CGFloat = 2.0 * CGFloat(1.0 - p * 0.3)
+                ctx.fill(Path(ellipseIn: CGRect(x: px - br, y: py - br, width: br * 2, height: br * 2)), with: .color(c1.opacity(fade * 0.32)))
+                ctx.stroke(Path(ellipseIn: CGRect(x: px - br, y: py - br, width: br * 2, height: br * 2)), with: .color(Color.white.opacity(fade * 0.88)), lineWidth: 0.75)
+            } else if (theme == .minimalCat || theme == .mochiGhost) && i % 2 == 0 {
+                // Cute mini heart splash
+                let hs: CGFloat = 4.6 * CGFloat(1.0 - p * 0.3)
+                var h = Path()
+                h.move(to: CGPoint(x: px, y: py + hs * 0.45))
+                h.addCurve(to: CGPoint(x: px - hs * 0.55, y: py - hs * 0.15), control1: CGPoint(x: px - hs * 0.48, y: py + hs * 0.20), control2: CGPoint(x: px - hs * 0.62, y: py - hs * 0.02))
+                h.addArc(center: CGPoint(x: px - hs * 0.27, y: py - hs * 0.18), radius: hs * 0.28, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: false)
+                h.addArc(center: CGPoint(x: px + hs * 0.27, y: py - hs * 0.18), radius: hs * 0.28, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: false)
+                h.addCurve(to: CGPoint(x: px, y: py + hs * 0.45), control1: CGPoint(x: px + hs * 0.62, y: py - hs * 0.02), control2: CGPoint(x: px + hs * 0.48, y: py + hs * 0.20))
+                h.closeSubpath()
+                ctx.fill(h, with: .color(col))
+            } else {
+                // Crisp 4-point arrival star sparkle
+                let sr: CGFloat = 2.8 * CGFloat(1.0 - p * 0.35)
+                var star = Path()
+                star.move(to: CGPoint(x: px, y: py - sr))
+                star.addQuadCurve(to: CGPoint(x: px + sr, y: py), control: CGPoint(x: px, y: py))
+                star.addQuadCurve(to: CGPoint(x: px, y: py + sr), control: CGPoint(x: px, y: py))
+                star.addQuadCurve(to: CGPoint(x: px - sr, y: py), control: CGPoint(x: px, y: py))
+                star.addQuadCurve(to: CGPoint(x: px, y: py - sr), control: CGPoint(x: px, y: py))
+                star.closeSubpath()
+                ctx.fill(star, with: .color(col))
             }
         }
     }
@@ -227,6 +370,68 @@ struct CompanionRendererView: View {
                 facing: 1.0,
                 isSecondaryBeat: Int(floor(t * 3.2)) % 2 == 1
             )
+        }
+    }
+
+    // MARK: - Cozy Left-Wing Home Markers While Pet Is Out Running Laps Around the Island
+
+    private func drawLeftWingAwayHome(ctx: inout GraphicsContext, theme: IslandTheme, w: CGFloat, s: CGFloat, t: Double, mood: IslandMood, poke: Double) {
+        switch theme {
+        case .minimalCat:
+            drawDuoduoCozyNest(ctx: &ctx, w: w, s: s, t: t, mood: mood, poke: poke)
+
+        case .pixelPet:
+            // Cute pulsing 8-bit golden pixel paw emblem while Shiba runs around the island
+            let cx = w * 0.5
+            let cy = s * 0.54 + CGFloat(sin(t * 3.0)) * 1.2
+            let pulse = 0.72 + 0.25 * sin(t * 3.8)
+            let pCol = Color(red: 1.0, green: 0.74, blue: 0.30).opacity(pulse)
+            let pLight = Color(red: 1.0, green: 0.92, blue: 0.64).opacity(pulse)
+            ctx.fill(Path(CGRect(x: cx - 5, y: cy - 1, width: 10, height: 6)), with: .color(pCol))
+            ctx.fill(Path(CGRect(x: cx - 3, y: cy + 1, width: 6, height: 3)), with: .color(pLight))
+            for ox in [-6.0, -1.5, 3.0] {
+                ctx.fill(Path(CGRect(x: cx + CGFloat(ox), y: cy - 5.5, width: 3.0, height: 3.0)), with: .color(pCol))
+            }
+
+        case .mochiGhost:
+            // Soft pulsing warm red-gold mini heart emblem while Laoxiang Heart Chick runs laps
+            let cx = w * 0.5
+            let cy = s * 0.54 + CGFloat(sin(t * 2.8)) * 1.2
+            let pulse = CGFloat(1.0 + sin(t * 4.2) * 0.10)
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: cx - 12, y: cy - 10, width: 24, height: 20)),
+                with: .radialGradient(Gradient(colors: [Color(red: 1.0, green: 0.36, blue: 0.30).opacity(0.32), .clear]), center: CGPoint(x: cx, y: cy), startRadius: 1, endRadius: 12)
+            )
+            let hs: CGFloat = 11.5 * pulse
+            var h = Path()
+            h.move(to: CGPoint(x: cx, y: cy + hs * 0.45))
+            h.addCurve(to: CGPoint(x: cx - hs * 0.55, y: cy - hs * 0.15), control1: CGPoint(x: cx - hs * 0.48, y: cy + hs * 0.20), control2: CGPoint(x: cx - hs * 0.62, y: cy - hs * 0.02))
+            h.addArc(center: CGPoint(x: cx - hs * 0.27, y: cy - hs * 0.18), radius: hs * 0.28, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: false)
+            h.addArc(center: CGPoint(x: cx + hs * 0.27, y: cy - hs * 0.18), radius: hs * 0.28, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: false)
+            h.addCurve(to: CGPoint(x: cx, y: cy + hs * 0.45), control1: CGPoint(x: cx + hs * 0.62, y: cy - hs * 0.02), control2: CGPoint(x: cx + hs * 0.48, y: cy + hs * 0.20))
+            h.closeSubpath()
+            ctx.fill(h, with: .color(Color(red: 1.0, green: 0.32, blue: 0.30).opacity(0.92)))
+            ctx.stroke(h, with: .color(Color(red: 1.0, green: 0.84, blue: 0.34).opacity(0.85)), lineWidth: 0.9)
+
+        case .appleAura:
+            // Slowly rotating Claude warm terracotta starburst emblem while she glides around the island
+            let cx = w * 0.5
+            let cy = s * 0.52
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: cx - 12, y: cy - 10, width: 24, height: 20)),
+                with: .radialGradient(Gradient(colors: [Color(red: 0.98, green: 0.62, blue: 0.34).opacity(0.32), .clear]), center: CGPoint(x: cx, y: cy), startRadius: 1, endRadius: 12)
+            )
+            let rot = t * 1.1
+            for i in 0..<8 {
+                let ang = rot + Double(i) * (.pi / 4.0)
+                var ray = Path()
+                ray.move(to: CGPoint(x: cx + CGFloat(cos(ang)) * 2.0, y: cy + CGFloat(sin(ang)) * 2.0))
+                ray.addLine(to: CGPoint(x: cx + CGFloat(cos(ang)) * 6.8, y: cy + CGFloat(sin(ang)) * 6.8))
+                ctx.stroke(ray, with: .color(Color(red: 1.0, green: 0.72, blue: 0.42).opacity(0.88)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+            }
+
+        case .deepseekWhale:
+            break
         }
     }
 

@@ -158,8 +158,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func syncPerimeterOverlay(display: Bool = true) {
         guard perimeterOverlayPanel != nil, islandPanel != nil else { return }
-        let hasPerimeterFX = (coordinator.theme == .deepseekWhale || coordinator.theme == .minimalCat)
-        let shouldShow = hasPerimeterFX && islandPanel.isVisible
+        // Only mount the click-through excursion overlay during `.working` (0% GPU/CPU when idle/attention/done!).
+        // The instant `.attention` triggers, the overlay hides immediately and the pet snaps back into the left box.
+        let shouldShow = (coordinator.activeMood == .working) && islandPanel.isVisible
         if shouldShow {
             perimeterOverlayPanel.level = NSWindow.Level(rawValue: islandPanel.level.rawValue + 1)
             let target = perimeterOverlayFrame(for: islandPanel.frame)
