@@ -36,6 +36,7 @@ public final class MonitorCoordinator: ObservableObject {
     @Published public var hasNotchScreen: Bool = false
     @Published public private(set) var lastUpdated: Date?
     @Published public private(set) var jumpedTaskKey: String?
+    @Published public private(set) var claudeHookErrorMessage: String?
 
     private let stateStore: StateStore
     private let antigravityMonitor: AntigravityMonitor
@@ -175,6 +176,7 @@ public final class MonitorCoordinator: ObservableObject {
     }
 
     public func toggleClaudeHook() {
+        claudeHookErrorMessage = nil
         do {
             if hookManager.isInstalled() {
                 try hookManager.uninstall()
@@ -184,6 +186,13 @@ public final class MonitorCoordinator: ObservableObject {
             isClaudeHookInstalled = hookManager.isInstalled()
         } catch {
             isClaudeHookInstalled = hookManager.isInstalled()
+            let message = error.localizedDescription
+            claudeHookErrorMessage = message
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8.0) { [weak self] in
+                if self?.claudeHookErrorMessage == message {
+                    self?.claudeHookErrorMessage = nil
+                }
+            }
         }
     }
 

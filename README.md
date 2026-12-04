@@ -64,6 +64,7 @@ As **multi-agent workflows** and **parallel AI coding sessions** become part of 
 
 ## 🆕 Recent Updates & Bug Fixes
 
+- **Security hardening for Claude Hook (`~/.claude/settings.json`)**: Made `ClaudeHookManager` strictly fail-closed on malformed JSON or read errors (never silently overwriting `permissions.deny` or `env`), added UTF-8 BOM support, automatic `0600` backup, advisory file locking, POSIX `0600`/original permission preservation, and UI error feedback.
 - **Fixed missing Red alert on Antigravity (Gemini) approvals & subagents**: Decoded `CascadeTrajectorySummary.waiting_steps` (protobuf field 8 in `raw_summary`) for both root conversations and active subagents (such as `webview_browser` / `run_command` approvals), so approvals immediately show Red.
 - **Added subtle inner capsule housing in Notch mode**: Wrapped the 3 lights inside a refined `0.75pt` recessed capsule frame inside the matte-black notch wing for crisp visibility even when all lights are off or over dark menu bars.
 - **Fixed lights going dark when AI apps idle or across Space switches**: Added read-only `?mode=ro&immutable=1` fallback when SQLite WAL checkpoints remove `-shm`/`-wal` (preventing `SQLITE_CANTOPEN`), retained the last good DB snapshot on transient read errors, and preserved Codex Cloud (`☁️`) snapshots when switching macOS Spaces.

@@ -10,7 +10,13 @@
 
 ### 2026-12-04
 
-#### Add `community` Experimental Branch & PR Guidelines
+#### Security Hardening: Fail-Closed `~/.claude/settings.json` Hook Management
+- **Problem**: When `ClaudeHookManager.install()` encountered an existing `~/.claude/settings.json` with a UTF-8 BOM, comments, trailing comma, invalid JSON, or read failure, `try?` swallowed the error and silently overwrote the file from an empty dictionary (wiping `permissions.deny`, `env`, and existing hooks) without backup, and `Data.write(.atomic)` could widen `0600` permissions to the default umask (`0644`).
+- **Fix**:
+  - Made `install()` and `uninstall()` fail-closed (`ClaudeHookError`) whenever an existing `settings.json` cannot be read, contains invalid JSON, or has an unexpected `hooks` schema — never touching the original file.
+  - Added UTF-8 BOM stripping, advisory file locking (`flock`), automatic `0600` pre-modification backup (`settings.json.backup`), strict POSIX mode preservation (`0600` by default / preserved across atomic `open` + `fchmod` + `fsync` + `rename`), `0600` hook event log creation, and UI error banner feedback.
+
+#### Add `community` Experimental Branch & PR Guidelines (`c890550`)
 - **Problem**: Community Pull Requests targeting `main` directly risk introducing experimental or conflicting changes into the stable default branch.
 - **Fix**: Created the `community` experimental branch on GitHub, added bilingual `CONTRIBUTING.md` and `.github/pull_request_template.md` instructing contributors to target `community`, documented the dual-branch workflow in `README.md` and `README.zh-CN.md`, and redirected open PRs `#1`, `#2`, and `#3` to `community`.
 
@@ -81,7 +87,13 @@
 
 ### 2026-12-04
 
-#### 新增 `community` 社区实验分支与 PR 引导规范
+#### 安全加固：修复开启 Claude Hook 时可能误覆盖 `~/.claude/settings.json` 与放宽权限的问题
+- **问题**：此前开启 Claude 实时 Hook 时，若用户已有的 `~/.claude/settings.json` 带有 UTF-8 BOM、注释、尾逗号、语法损坏或读取失败，`try?` 会吞掉错误并从空字典覆写整份文件（导致 `permissions.deny` 拒绝规则、`env` 环境变量与已有 hooks 丢失），且原子写入可能把原本 `0600` 的敏感配置文件权限放宽为 `0644`。
+- **修复**：
+  - 改为严格 **Fail-Closed**：现有 `settings.json` 只要不可读、非合法 JSON 或 `hooks` 结构异常，一律中止并抛出明确提示、绝不改动原文件（同时自动兼容剥离 UTF-8 BOM）。
+  - 增加修改前自动 `0600` 备份（`settings.json.backup`）、`flock` 并发锁、通过 POSIX `open` + `fchmod` + `fsync` + `rename` 严格保留原有文件权限（新建默认 `0600`）、事件日志固定 `0600` 权限，以及弹窗底部错误提示条。
+
+#### 新增 `community` 社区实验分支与 PR 引导规范（`c890550`）
 - **问题**：社区贡献者的实验性 PR 直接指向 `main`，容易对稳定主线造成侵入或冲突。
 - **修复**：在 GitHub 建立 `community` 社区实验分支，新增中英文双语 `CONTRIBUTING.md` 与 `.github/pull_request_template.md` 引导后续 PR 默认提交到 `community`，同步更新中英文 README，并将现有开放 PR `#1`、`#2`、`#3` 的目标分支统一切换至 `community`（完全不影响 `main`）。
 
