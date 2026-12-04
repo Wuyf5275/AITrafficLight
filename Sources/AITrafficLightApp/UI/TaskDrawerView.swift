@@ -110,38 +110,64 @@ struct TaskDrawerView: View {
     }
 
     private var footerBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Button {
                 coordinator.toggleClaudeHook()
             } label: {
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     Circle()
                         .fill(coordinator.isClaudeHookInstalled ? Color.green : Color.orange)
                         .frame(width: 6, height: 6)
-                    Text(coordinator.isClaudeHookInstalled ? "Claude Hook 已启用" : "开启 Claude 实时审批Hook")
-                        .font(.system(size: 11))
+                    Text(coordinator.isClaudeHookInstalled ? "Claude Hook 已启用" : "开启 Claude 实时Hook")
+                        .font(.system(size: 10.5))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: true)
                         .foregroundStyle(.white.opacity(0.75))
                 }
                 .padding(.horizontal, 7)
-                .padding(.vertical, 3)
+                .padding(.vertical, 3.5)
                 .background(Color.white.opacity(0.07), in: Capsule())
             }
             .buttonStyle(.plain)
             .help("启用后 Claude Code 请求权限审批会实时亮红灯")
 
-            Spacer()
+            Button {
+                if !coordinator.isAccessibilityTrusted {
+                    coordinator.requestAccessibilityPermission()
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(coordinator.isAccessibilityTrusted ? Color.green : Color.orange)
+                        .frame(width: 6, height: 6)
+                    Text(coordinator.isAccessibilityTrusted ? "云端已开启" : "开启云端检测")
+                        .font(.system(size: 10.5))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: true)
+                        .foregroundStyle(.white.opacity(0.75))
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3.5)
+                .background(Color.white.opacity(0.07), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("授予系统辅助功能权限后，可检测 Codex 云端(☁️)对话的提问与审批红灯")
+
+            Spacer(minLength: 4)
 
             if coordinator.hasNotchScreen {
                 Button(action: onToggleDockMode) {
                     HStack(spacing: 3) {
                         Image(systemName: coordinator.isNotchActive ? "rectangle.topthird.inset.filled" : "macbook")
-                            .font(.system(size: 11))
+                            .font(.system(size: 10.5))
                         Text(coordinator.isNotchActive ? "刘海" : "悬浮")
                             .font(.system(size: 10.5))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: true)
                     }
                     .foregroundStyle(.white.opacity(0.75))
                     .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
+                    .padding(.vertical, 3.5)
                     .background(Color.white.opacity(0.07), in: Capsule())
                 }
                 .buttonStyle(.plain)

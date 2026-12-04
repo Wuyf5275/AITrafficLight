@@ -8,6 +8,14 @@ public enum AppJumper {
     public static func jump(to task: TaskItem) {
         switch task.app {
         case .codex:
+            if task.conversationId.hasPrefix("ax:") {
+                let targetTitle = String(task.conversationId.dropFirst(3))
+                activateApp(bundlePaths: ["/Applications/ChatGPT.app"])
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    _ = CodexAccessibilityMonitor.focusSidebarConversation(titled: targetTitle)
+                }
+                return
+            }
             let encoded = task.conversationId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? task.conversationId
             if let url = URL(string: "codex://threads/\(encoded)"), NSWorkspace.shared.open(url) {
                 activateApp(bundlePaths: ["/Applications/ChatGPT.app"])

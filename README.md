@@ -46,12 +46,12 @@ When you run several long-running AI conversations across different desktop apps
 | AI App | Local Read-Only Sources | State Signals | Jump Target |
 | :--- | :--- | :--- | :--- |
 | **Gemini (Antigravity)** | `~/.gemini/antigravity/conversation_summaries.db`<br>`~/.gemini/antigravity/brain/*/transcript.jsonl` | Running / pending tool calls → 🟡<br>`ask_question` / `WAITING` / `APPROVAL` → 🔴<br>Settled idle after turn → 🟢 | `antigravity://conversation/<id>` + activate app |
-| **Codex Desktop** | `~/.codex/state_*.sqlite`<br>`~/.codex/sessions/**/rollout-*.jsonl` | `task_started` / tool calls / `commentary` → 🟡<br>`request_user_input*` (sync & async) / approval events → 🔴<br>Settled `task_complete` → 🟢 | `codex://threads/<id>` |
+| **Codex Desktop** | `~/.codex/state_*.sqlite`<br>`~/.codex/sessions/**/rollout-*.jsonl`<br>Optional macOS Accessibility (`AXUIElement`) | `task_started` / tool calls / `commentary` → 🟡<br>`request_user_input*` / approval / Cloud sidebar `需要用户输入` → 🔴<br>Settled `task_complete` / Cloud completion → 🟢 | `codex://threads/<id>`<br>Direct sidebar AX click for Cloud (`☁️`) |
 | **Claude Code Desktop** | `~/.claude/projects/*/*.jsonl`<br>Optional real-time hook stream | `UserPromptSubmit` / `tool_use` → 🟡<br>`PermissionRequest` / `AskUserQuestion` / `ExitPlanMode` → 🔴<br>`Stop` / `end_turn` → 🟢 | `claude://code/continue?session=<id>`<br>`claude://code/needs-input?session=<id>` |
 
 > 💡 **Claude Code Real-Time Approval Hook (Optional)**: Click **"Enable Claude Real-Time Hook"** in the drawer footer or menu bar to safely append a non-destructive notification hook to `~/.claude/settings.json` (preserving all existing settings) for instant Red alerts on `PermissionRequest`.
 >
-> ☁️ **Note on Codex Cloud (`☁️`) Threads**: Codex local conversations are monitored completely via `~/.codex/state_*.sqlite` and local rollout JSONL logs (including async `request_user_input_async` choice prompts). **Codex Cloud (`☁️`)** threads execute remotely and do not persist live prompt/turn events to local disk, so cloud threads are not currently covered without macOS Accessibility inspection.
+> ☁️ **Codex Cloud (`☁️`) Support (Optional)**: Codex local threads are monitored automatically from SQLite and rollout logs. For **Codex Cloud (`☁️`)** threads (which run remotely without local rollout logs), click **"Enable Cloud Detection"** in the drawer footer or menu bar and grant macOS Accessibility permission — AITrafficLight will then read the Codex sidebar status (`Needs user input`, running, completed) and jump directly into Cloud threads on click.
 
 ---
 

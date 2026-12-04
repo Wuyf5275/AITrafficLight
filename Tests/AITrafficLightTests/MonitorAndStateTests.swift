@@ -395,4 +395,56 @@ struct MonitorAndStateTests {
             Issue.record("Expected needsInput for elicitation_dialog")
         }
     }
+
+    @Test
+    func codexAccessibilitySidebarClassificationAndCloudMerge() {
+        #expect(CodexAccessibilityMonitor.classifySidebarLabels(["需要用户输入"]) == .needsInput(reason: "需要用户输入"))
+        #expect(CodexAccessibilityMonitor.classifySidebarLabels(["等待审批"]) == .needsInput(reason: "等待审批"))
+        #expect(CodexAccessibilityMonitor.classifySidebarLabels(["Needs user input"]) == .needsInput(reason: "Needs user input"))
+        #expect(CodexAccessibilityMonitor.classifySidebarLabels(["正在运行"]) == .running)
+        #expect(CodexAccessibilityMonitor.classifySidebarLabels(["其他无关文字"]) == .normal)
+
+        let monitor = CodexAccessibilityMonitor()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+        let localIdle = ObservedConversation(
+            app: .codex,
+            conversationId: "local-123",
+            title: "创建skill市场页面HTML原型",
+            subtitle: "",
+            rawStatus: .idle(stamp: now.timeIntervalSince1970 - 100),
+            updatedAt: now.addingTimeInterval(-100)
+        )
+
+        let sidebar = [
+            CodexAccessibilityMonitor.SidebarThreadSnapshot(
+                title: "创建skill市场页面HTML原型",
+                status: .needsInput(reason: "需要用户输入")
+            ),
+            CodexAccessibilityMonitor.SidebarThreadSnapshot(
+                title: "介绍云端功能用途",
+                status: .needsInput(reason: "需要用户输入")
+            )
+        ]
+
+        let merged = monitor.merge(existingCodexConversations: [localIdle], sidebarSnapshots: sidebar, now: now)
+        #expect(merged.count == 2)
+
+        // Local thread upgraded to Red while preserving its real SQLite conversationId
+        let upgradedLocal = merged.first { $0.conversationId == "local-123" }
+        #expect(upgradedLocal != nil)
+        if case .needsInput(let reason, _) = upgradedLocal?.rawStatus {
+            #expect(reason == "需要用户输入")
+        } else {
+            Issue.record("Expected local thread upgraded to needsInput")
+        }
+
+        // Cloud thread emitted with ax: prefix and 云端 projectName
+        let cloudItem = merged.first { $0.conversationId == "ax:介绍云端功能用途" }
+        #expect(cloudItem != nil)
+        #expect(cloudItem?.projectName == "云端")
+        if case .needsInput = cloudItem?.rawStatus {} else {
+            Issue.record("Expected cloud thread to be needsInput")
+        }
+    }
 }

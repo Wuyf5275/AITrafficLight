@@ -46,12 +46,12 @@
 | AI 应用 | 本地只读数据源 | 状态识别信号 | 直达方式 |
 | :--- | :--- | :--- | :--- |
 | **Gemini (Antigravity)** | `~/.gemini/antigravity/conversation_summaries.db`<br>`~/.gemini/antigravity/brain/*/transcript.jsonl` | 运行中 / 未完成工具调用 → 🟡<br>`ask_question` / `WAITING` / `APPROVAL` → 🔴<br>已结束且过缓冲期 → 🟢 | `antigravity://conversation/<id>` + 置顶应用 |
-| **Codex Desktop** | `~/.codex/state_*.sqlite`<br>`~/.codex/sessions/**/rollout-*.jsonl` | `task_started` / 工具执行 / `commentary` → 🟡<br>`request_user_input*`（含异步多选）/ 审批请求 → 🔴<br>`task_complete` 且过缓冲期 → 🟢 | `codex://threads/<id>` |
+| **Codex Desktop** | `~/.codex/state_*.sqlite`<br>`~/.codex/sessions/**/rollout-*.jsonl`<br>可选 macOS 辅助功能（`AXUIElement`） | `task_started` / 工具执行 / `commentary` → 🟡<br>`request_user_input*` / 审批 / 云端侧边栏「需要用户输入」→ 🔴<br>`task_complete` / 云端收尾 → 🟢 | `codex://threads/<id>`<br>云端（`☁️`）对话直接 AX 点击直达 |
 | **Claude Code Desktop** | `~/.claude/projects/*/*.jsonl`<br>可选实时 Hook 事件流 | `UserPromptSubmit` / `tool_use` → 🟡<br>`PermissionRequest` / `AskUserQuestion` / `ExitPlanMode` → 🔴<br>`Stop` / `end_turn` → 🟢 | `claude://code/continue?session=<id>`<br>`claude://code/needs-input?session=<id>` |
 
 > 💡 **Claude Code 实时审批 Hook（可选）**：在弹窗左下角或菜单栏点击 **「开启 Claude 实时审批 Hook」**，程序会安全无损地向 `~/.claude/settings.json` 追加通知 Hook（保留原有配置），从而在 Claude 请求权限审批时秒级亮红灯。
 >
-> ☁️ **关于 Codex 云端（`☁️`）会话的说明**：Codex 本地会话会完整写入 `~/.codex/state_*.sqlite` 与本地 rollout 日志（支持同步与异步 `request_user_input_async` 多选提问红灯）。而 **Codex 云端（`☁️`）** 会话全程在远端执行，不会把弹窗或回合状态落盘到本地，因此目前暂未覆盖纯云端会话。
+> ☁️ **Codex 云端（`☁️`）对话检测（可选）**：Codex 本地会话无需任何系统权限即可自动监控；对于全程在远端执行、不落盘本地日志的 **Codex 云端（`☁️`）** 会话，点击弹窗右下角或菜单栏中的 **「开启云端检测」** 并授予 macOS 辅助功能权限后，即可实时识别侧边栏里的「需要用户输入 / 等待审批 / 运行中 / 已完成」状态，并支持点击直接跳转至对应的云端对话。
 
 ---
 

@@ -5,7 +5,8 @@ import Foundation
 if CommandLine.arguments.contains("--dump-once") {
     let now = Date()
     let agy = AntigravityMonitor().poll(now: now)
-    let codex = CodexMonitor().poll(now: now)
+    let codexLocal = CodexMonitor().poll(now: now)
+    let codex = CodexAccessibilityMonitor().poll(existingCodexConversations: codexLocal, now: now)
     let claude = ClaudeMonitor().poll(now: now)
 
     let tempStoreURL = FileManager.default.temporaryDirectory

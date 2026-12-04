@@ -179,6 +179,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hookItem.target = self
         menu.addItem(hookItem)
 
+        let axTrusted = CodexAccessibilityMonitor.isTrusted()
+        let axItem = NSMenuItem(
+            title: axTrusted ? "✓ 已开启 Codex 云端辅助检测" : "开启 Codex 云端辅助检测（需授权）",
+            action: #selector(requestAccessibilityPermissionAction),
+            keyEquivalent: ""
+        )
+        axItem.target = self
+        axItem.isEnabled = !axTrusted
+        menu.addItem(axItem)
+
         let autoStartEnabled = isLaunchAgentInstalled()
         let autoStartItem = NSMenuItem(
             title: autoStartEnabled ? "✓ 开机自动启动" : "开启开机自动启动",
@@ -451,6 +461,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleClaudeHookAction() {
         coordinator.toggleClaudeHook()
+    }
+
+    @objc private func requestAccessibilityPermissionAction() {
+        coordinator.requestAccessibilityPermission()
     }
 
     @objc private func toggleLaunchAgentAction() {

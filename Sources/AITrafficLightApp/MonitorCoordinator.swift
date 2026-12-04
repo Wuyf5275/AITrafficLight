@@ -31,6 +31,7 @@ public final class MonitorCoordinator: ObservableObject {
     @Published public var selectedFilter: DrawerFilter = .all
     @Published public var isDrawerOpen: Bool = false
     @Published public var isClaudeHookInstalled: Bool = false
+    @Published public var isAccessibilityTrusted: Bool = CodexAccessibilityMonitor.isTrusted()
     @Published public var dockMode: DockMode = .notch
     @Published public var hasNotchScreen: Bool = false
     @Published public private(set) var lastUpdated: Date?
@@ -39,6 +40,7 @@ public final class MonitorCoordinator: ObservableObject {
     private let stateStore: StateStore
     private let antigravityMonitor: AntigravityMonitor
     private let codexMonitor: CodexMonitor
+    private let codexAXMonitor: CodexAccessibilityMonitor
     private let claudeMonitor: ClaudeMonitor
     private let hookManager: ClaudeHookManager
 
@@ -50,12 +52,14 @@ public final class MonitorCoordinator: ObservableObject {
         stateStore: StateStore = StateStore(),
         antigravityMonitor: AntigravityMonitor = AntigravityMonitor(),
         codexMonitor: CodexMonitor = CodexMonitor(),
+        codexAXMonitor: CodexAccessibilityMonitor = CodexAccessibilityMonitor(),
         claudeMonitor: ClaudeMonitor = ClaudeMonitor(),
         hookManager: ClaudeHookManager = ClaudeHookManager()
     ) {
         self.stateStore = stateStore
         self.antigravityMonitor = antigravityMonitor
         self.codexMonitor = codexMonitor
+        self.codexAXMonitor = codexAXMonitor
         self.claudeMonitor = claudeMonitor
         self.hookManager = hookManager
         self.isClaudeHookInstalled = hookManager.isInstalled()
@@ -102,6 +106,7 @@ public final class MonitorCoordinator: ObservableObject {
         isPolling = true
         let agy = antigravityMonitor
         let codex = codexMonitor
+        let codexAX = codexAXMonitor
         let claude = claudeMonitor
         let store = stateStore
 
@@ -109,13 +114,17 @@ public final class MonitorCoordinator: ObservableObject {
             let now = Date()
             var observed: [ObservedConversation] = []
             observed.append(contentsOf: agy.poll(now: now))
-            observed.append(contentsOf: codex.poll(now: now))
+            let codexLocal = codex.poll(now: now)
+            let codexMerged = codexAX.poll(existingCodexConversations: codexLocal, now: now)
+            observed.append(contentsOf: codexMerged)
             observed.append(contentsOf: claude.poll(now: now))
             let reconciled = store.reconcile(observed: observed)
+            let trusted = CodexAccessibilityMonitor.isTrusted()
 
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.tasks = reconciled
+                self.isAccessibilityTrusted = trusted
                 self.lastUpdated = now
                 self.isPolling = false
             }
@@ -155,5 +164,10 @@ public final class MonitorCoordinator: ObservableObject {
         } catch {
             isClaudeHookInstalled = hookManager.isInstalled()
         }
+    }
+
+    public func requestAccessibilityPermission() {
+        CodexAccessibilityMonitor.requestPermissionPrompt()
+        isAccessibilityTrusted = CodexAccessibilityMonitor.isTrusted()
     }
 }
