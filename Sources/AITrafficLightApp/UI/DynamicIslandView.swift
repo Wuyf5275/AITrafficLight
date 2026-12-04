@@ -526,7 +526,7 @@ struct DynamicIslandView: View {
 
     // Apple-style frosted glass segmented skin switcher tray
     private var themeSwitcherStrip: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 3) {
             ForEach(IslandTheme.allCases) { item in
                 let selected = coordinator.theme == item
                 Button {
@@ -543,7 +543,7 @@ struct DynamicIslandView: View {
                             .fixedSize(horizontal: true, vertical: true)
                     }
                     .foregroundStyle(selected ? .white : .white.opacity(0.74))
-                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 10)
                     .padding(.vertical, 5.5)
                     .background(
                         Capsule()
@@ -570,6 +570,10 @@ struct DynamicIslandView: View {
                     )
                 }
                 .buttonStyle(.plain)
+
+                if item != IslandTheme.allCases.last {
+                    Spacer(minLength: 0)
+                }
             }
         }
         .padding(3)

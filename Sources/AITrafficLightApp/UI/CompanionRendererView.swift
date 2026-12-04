@@ -2,8 +2,8 @@ import AppKit
 import SwiftUI
 
 private enum CompanionSpriteStore {
-    static let ragdollSprites: [IslandMood: NSImage] = loadSet(prefix: "ragdoll")
-    static let chickSprites: [IslandMood: NSImage] = loadSet(prefix: "chick")
+    static let duoduoSprites: [IslandMood: NSImage] = loadSet(prefix: "duoduo")
+    static let laoxiangChickSprites: [IslandMood: NSImage] = loadSet(prefix: "laoxiang_heart_chick")
     static let claudeSprites: [IslandMood: NSImage] = loadSet(prefix: "claude")
     static let whaleSprites: [IslandMood: NSImage] = loadSet(prefix: "whale")
 
@@ -209,21 +209,21 @@ struct CompanionRendererView: View {
         }
     }
 
-    // MARK: - 1. 海双布偶猫 (Ultra-Kawaii Multi-Frame Animated Ragdoll Cat)
+    // MARK: - 1. 多多 (Ultra-Kawaii Multi-Frame Animated Ragdoll Cat)
 
     private func drawMinimalCat(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, mood: IslandMood, poke: Double) {
-        if let baseSprite = CompanionSpriteStore.ragdollSprites[mood] {
+        if let baseSprite = CompanionSpriteStore.duoduoSprites[mood] {
             let motion = computePetMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke)
             let activeSprite: NSImage
             if poke > 0.15 {
                 // Ecstatic open-mouth laugh when petted!
-                activeSprite = CompanionSpriteStore.ragdollSprites[.done] ?? baseSprite
+                activeSprite = CompanionSpriteStore.duoduoSprites[.done] ?? baseSprite
             } else {
                 switch mood {
                 case .idle:
                     // Cozy sleeping loaf that briefly opens her starry blue eyes every ~6.2s to peek at you!
                     let peekCycle = t.truncatingRemainder(dividingBy: 6.2)
-                    if peekCycle > 5.35 && peekCycle < 6.05, let peekSprite = CompanionSpriteStore.ragdollSprites[.working] {
+                    if peekCycle > 5.35 && peekCycle < 6.05, let peekSprite = CompanionSpriteStore.duoduoSprites[.working] {
                         activeSprite = peekSprite
                     } else {
                         activeSprite = baseSprite
@@ -231,7 +231,7 @@ struct CompanionRendererView: View {
                 case .working:
                     // Smooth bouncy trot with periodic happy smile glint on turnarounds
                     let smileCycle = t.truncatingRemainder(dividingBy: 4.8)
-                    if smileCycle > 4.25, let happySprite = CompanionSpriteStore.ragdollSprites[.done] {
+                    if smileCycle > 4.25, let happySprite = CompanionSpriteStore.duoduoSprites[.done] {
                         activeSprite = happySprite
                     } else {
                         activeSprite = baseSprite
@@ -240,11 +240,11 @@ struct CompanionRendererView: View {
                     // True 2-frame paw-waving & meowing alert!
                     activeSprite = motion.isSecondaryBeat
                         ? baseSprite
-                        : (CompanionSpriteStore.ragdollSprites[.working] ?? baseSprite)
+                        : (CompanionSpriteStore.duoduoSprites[.working] ?? baseSprite)
                 case .done:
                     // Joyful open-mouth laugh bouncing with celebratory paw waves!
                     let cheerCycle = t.truncatingRemainder(dividingBy: 2.2)
-                    if cheerCycle > 1.72, let waveSprite = CompanionSpriteStore.ragdollSprites[.attention] {
+                    if cheerCycle > 1.72, let waveSprite = CompanionSpriteStore.duoduoSprites[.attention] {
                         activeSprite = waveSprite
                     } else {
                         activeSprite = baseSprite
@@ -738,13 +738,13 @@ struct CompanionRendererView: View {
         }
     }
 
-    // MARK: - 3. 元气爱心小鸡少女 (Chibi Heart-Chick Girl + Warm Red/Gold Heart FX)
+    // MARK: - 3. 老乡爱心小鸡 (Chibi Heart-Chick Girl + Warm Red/Gold Heart FX)
 
     private func drawMochiGhost(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, mood: IslandMood, poke: Double) {
-        if let baseSprite = CompanionSpriteStore.chickSprites[mood] {
+        if let baseSprite = CompanionSpriteStore.laoxiangChickSprites[mood] {
             let motion = computePetMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke)
             let activeSprite: NSImage = (poke > 0.15)
-                ? (CompanionSpriteStore.chickSprites[.done] ?? baseSprite)
+                ? (CompanionSpriteStore.laoxiangChickSprites[.done] ?? baseSprite)
                 : baseSprite
             drawHeartChickGirlSprite(ctx: &ctx, sprite: activeSprite, motion: motion, w: w, s: s, t: t, mood: mood, poke: poke)
             return

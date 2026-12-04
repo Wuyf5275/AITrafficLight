@@ -18,10 +18,10 @@ enum SnapshotPreviewRenderer {
             to: outputDir.appendingPathComponent("02_notch_compact_bars.png")
         )
 
-        // 3. Expanded Dynamic Island — Minimalist Cat (Attention + Working + Done)
+        // 3. Expanded Dynamic Island — Duoduo (Attention + Working + Done)
         try savePNG(
             view: expandedIslandPreview(theme: .minimalCat, mood: .attention, isNotch: true),
-            to: outputDir.appendingPathComponent("03_expanded_cat.png")
+            to: outputDir.appendingPathComponent("03_expanded_duoduo.png")
         )
 
         // 4. Expanded Dynamic Island — DeepSeek Whale (Working / Done)
@@ -44,9 +44,9 @@ enum SnapshotPreviewRenderer {
                 .font(.system(size: 16, weight: .bold, design: .rounded))
                 .foregroundStyle(.white)
 
-            filmstripRow(title: "爱心小鸡 · 进行中（活力小跑转身 + 小红心星光拖尾）", theme: .mochiGhost, mood: .working, times: frames)
-            filmstripRow(title: "爱心小鸡 · 待处理（双连跳招手 + 红金双色脉冲雷达环）", theme: .mochiGhost, mood: .attention, times: [0.08, 0.18, 0.50, 0.82, 1.10])
-            filmstripRow(title: "爱心小鸡 · 已完成（举高大爱心欢呼 + 旋转红金极光环）", theme: .mochiGhost, mood: .done, times: frames)
+            filmstripRow(title: "老乡爱心小鸡 · 进行中（活力小跑转身 + 小红心星光拖尾）", theme: .mochiGhost, mood: .working, times: frames)
+            filmstripRow(title: "老乡爱心小鸡 · 待处理（双连跳招手 + 红金双色脉冲雷达环）", theme: .mochiGhost, mood: .attention, times: [0.08, 0.18, 0.50, 0.82, 1.10])
+            filmstripRow(title: "老乡爱心小鸡 · 已完成（举高大爱心欢呼 + 旋转红金极光环）", theme: .mochiGhost, mood: .done, times: frames)
             filmstripRow(title: "Claude · 进行中（百褶裙穿搭 + 暖金星芒数据流巡逻）", theme: .appleAura, mood: .working, times: frames)
             filmstripRow(title: "大肥鱼 · 进行中（百褶裙穿搭 + 赛博青蓝数据流巡逻）", theme: .deepseekWhale, mood: .working, times: frames)
         }
@@ -96,7 +96,7 @@ enum SnapshotPreviewRenderer {
                 Text("AI 灵动岛 · 5 款皮肤 × 4 种动态表情")
                     .font(.system(size: 20, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
-                Text("海双布偶猫 · 复古像素柴犬 · 元气爱心小鸡 · Claude 暖光少女 · DeepSeek 大肥鱼")
+                Text("多多 · 复古像素柴犬 · 老乡爱心小鸡 · Claude 暖光少女 · DeepSeek 大肥鱼")
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.60))
             }
@@ -164,10 +164,10 @@ enum SnapshotPreviewRenderer {
                 .font(.system(size: 18, weight: .bold, design: .rounded))
                 .foregroundStyle(.white)
 
-            notchBarDemoRow(label: "海双布偶猫 · 空闲打盹（刘海双耳）", theme: .minimalCat, mood: .idle, mode: .notch)
+            notchBarDemoRow(label: "多多 · 空闲打盹（刘海双耳）", theme: .minimalCat, mood: .idle, mode: .notch)
             notchBarDemoRow(label: "复古像素柴犬 · 进行中（刘海双耳）", theme: .pixelPet, mood: .working, mode: .notch)
             notchBarDemoRow(label: "DeepSeek 大肥鱼 · 待处理+进行中+已完成（刘海双耳）", theme: .deepseekWhale, mood: .attention, mode: .notch)
-            notchBarDemoRow(label: "元气爱心小鸡 · 已完成庆祝（顶置灵动岛）", theme: .mochiGhost, mood: .done, mode: .topIsland)
+            notchBarDemoRow(label: "老乡爱心小鸡 · 已完成庆祝（顶置灵动岛）", theme: .mochiGhost, mood: .done, mode: .topIsland)
             notchBarDemoRow(label: "Claude 暖光少女 · 多状态并行（自由悬浮胶囊）", theme: .appleAura, mood: .attention, mode: .floating)
         }
         .padding(26)
