@@ -187,7 +187,7 @@ enum SnapshotPreviewRenderer {
         coord.hasNotchScreen = true
         coord.dockMode = mode
         coord.notchPhysicalWidth = 176
-        coord.notchHeight = 34
+        coord.notchHeight = 32
         coord.previewMoodOverride = mood
         coord.isDrawerOpen = false
 
@@ -230,7 +230,7 @@ enum SnapshotPreviewRenderer {
         coord.hasNotchScreen = isNotch
         coord.dockMode = isNotch ? .notch : .topIsland
         coord.notchPhysicalWidth = 176
-        coord.notchHeight = 34
+        coord.notchHeight = 32
         coord.previewMoodOverride = mood
         coord.isDrawerOpen = true
 

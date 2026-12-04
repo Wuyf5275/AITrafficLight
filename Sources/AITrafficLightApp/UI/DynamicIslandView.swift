@@ -4,55 +4,25 @@ import SwiftUI
 enum IslandMetrics {
     static let expandedFusedWidth: CGFloat = 464
     static let expandedFloatingWidth: CGFloat = 436
-    static let topEarCompact: CGFloat = 10
+    static let topEarCompact: CGFloat = 6
     static let topEarExpanded: CGFloat = 14
     static let expandedHorizontalPad: CGFloat = 18
     static let expandedBottomPad: CGFloat = 24
     static let floatingCompactPad: CGFloat = 10
-
-    @MainActor
-    static func activeKindCount(for coordinator: MonitorCoordinator) -> Int {
-        (coordinator.redCount > 0 ? 1 : 0)
-            + (coordinator.yellowCount > 0 ? 1 : 0)
-            + (coordinator.greenCount > 0 ? 1 : 0)
-    }
-
-    @MainActor
-    static func notchWingWidth(for coordinator: MonitorCoordinator) -> CGFloat {
-        switch activeKindCount(for: coordinator) {
-        case 0: return 54
-        case 1: return 60
-        case 2: return 68
-        default: return 84
-        }
-    }
+    /// Exact match with upstream AITrafficLight right-wing extension past hardware notch (92pt).
+    static let notchWingWidth: CGFloat = 92
 
     @MainActor
     static func compactIslandSize(for coordinator: MonitorCoordinator) -> CGSize {
-        let kinds = activeKindCount(for: coordinator)
         if coordinator.isNotchActive {
-            let wing = notchWingWidth(for: coordinator)
+            let wing = notchWingWidth
             let width = coordinator.notchPhysicalWidth + wing * 2 + topEarCompact * 2
-            let height = max(32, coordinator.notchHeight)
+            let height = max(28, coordinator.notchHeight)
             return CGSize(width: width, height: height)
         } else if coordinator.dockMode == .topIsland {
-            let width: CGFloat
-            switch kinds {
-            case 0: width = 148
-            case 1: width = 152
-            case 2: width = 166
-            default: width = 182
-            }
-            return CGSize(width: width, height: 34)
+            return CGSize(width: 172, height: 34)
         } else {
-            let width: CGFloat
-            switch kinds {
-            case 0: width = 138
-            case 1: width = 144
-            case 2: width = 158
-            default: width = 174
-            }
-            return CGSize(width: width, height: 38)
+            return CGSize(width: 166, height: 36)
         }
     }
 
@@ -88,7 +58,7 @@ struct DynamicIslandView: View {
     private var islandShape: NotchIslandShape {
         NotchIslandShape(
             topEarRadius: coordinator.isDrawerOpen ? IslandMetrics.topEarExpanded : IslandMetrics.topEarCompact,
-            bottomCornerRadius: coordinator.isDrawerOpen ? 26 : (coordinator.isFusedToTop ? 14 : 19),
+            bottomCornerRadius: coordinator.isDrawerOpen ? 26 : (coordinator.isFusedToTop ? 11 : 18),
             fusedToTop: coordinator.isFusedToTop
         )
     }
@@ -135,10 +105,10 @@ struct DynamicIslandView: View {
         .frame(width: size.width, height: size.height, alignment: .top)
         .clipShape(islandShape)
         .shadow(
-            color: Color.black.opacity(expanded ? 0.48 : (fused ? 0.24 : 0.38)),
-            radius: expanded ? 20 : (fused ? 6 : 12),
+            color: Color.black.opacity(expanded ? 0.48 : (fused ? 0.16 : 0.36)),
+            radius: expanded ? 20 : (fused ? 4 : 12),
             x: 0,
-            y: expanded ? 11 : (fused ? 3 : 6)
+            y: expanded ? 11 : (fused ? 1.5 : 6)
         )
         .contentShape(islandShape)
         .padding(.top, fused ? 0 : 8)
@@ -237,12 +207,12 @@ struct DynamicIslandView: View {
     }
 
     private var notchCompactBar: some View {
-        let wing = IslandMetrics.notchWingWidth(for: coordinator)
+        let wing = IslandMetrics.notchWingWidth
         let mood = coordinator.activeMood
-        let barHeight = max(32, coordinator.notchHeight)
+        let barHeight = max(28, coordinator.notchHeight)
 
         return HStack(spacing: 0) {
-            // Left wing: dedicated animated pet playground (trots, hops, dances across the full wing!)
+            // Left wing (92pt): spacious animated pet playground symmetric with the right wing
             Button {
                 onTapExpand(.all)
             } label: {
@@ -250,11 +220,13 @@ struct DynamicIslandView: View {
                     theme: coordinator.theme,
                     mood: mood,
                     size: 27,
-                    stageWidth: wing - 4,
+                    stageWidth: 80,
                     isCompactStage: true,
                     pokeNonce: coordinator.pokeNonce,
                     staticTime: staticTime
                 )
+                .padding(.leading, 8)
+                .padding(.trailing, 4)
                 .frame(width: wing, height: barHeight, alignment: .center)
                 .contentShape(Rectangle())
             }
@@ -268,105 +240,57 @@ struct DynamicIslandView: View {
                     onTapExpand(.all)
                 }
 
-            // Right wing: ultra-clean minimal glowing micro-dots + crisp tiny digits
-            HStack(spacing: 0) {
-                compactStatusCluster(compact: true)
-            }
-            .frame(width: wing, height: barHeight, alignment: .center)
+            // Right wing (92pt): exact pixel match with upstream AITrafficLight
+            // (6pt leading from notch right edge + 71pt 3-light cluster + 15pt trailing = 92pt)
+            UpstreamTrafficLightsRow(
+                coordinator: coordinator,
+                compact: true,
+                staticTime: staticTime,
+                onTapLight: onTapExpand
+            )
+            .padding(.leading, 6)
+            .padding(.trailing, 15)
+            .frame(width: wing, height: barHeight, alignment: .leading)
         }
         .padding(.horizontal, IslandMetrics.topEarCompact)
     }
 
     private var pillCompactBar: some View {
         let mood = coordinator.activeMood
-        let height: CGFloat = coordinator.dockMode == .topIsland ? 34 : 38
+        let isTopIsland = (coordinator.dockMode == .topIsland)
+        let height: CGFloat = isTopIsland ? 34 : 36
 
-        return HStack(spacing: 6) {
+        return HStack(spacing: 8) {
             Button {
                 onTapExpand(.all)
             } label: {
-                HStack(spacing: 6) {
-                    CompanionRendererView(
-                        theme: coordinator.theme,
-                        mood: mood,
-                        size: 27,
-                        stageWidth: 50,
-                        isCompactStage: true,
-                        pokeNonce: coordinator.pokeNonce,
-                        staticTime: staticTime
-                    )
-                    if IslandMetrics.activeKindCount(for: coordinator) == 0 {
-                        Text(coordinator.theme.displayName)
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.86))
-                            .lineLimit(1)
-                    }
-                }
+                CompanionRendererView(
+                    theme: coordinator.theme,
+                    mood: mood,
+                    size: 27,
+                    stageWidth: 54,
+                    isCompactStage: true,
+                    pokeNonce: coordinator.pokeNonce,
+                    staticTime: staticTime
+                )
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
 
-            compactStatusCluster(compact: false)
+            UpstreamTrafficLightsRow(
+                coordinator: coordinator,
+                compact: isTopIsland,
+                staticTime: staticTime,
+                onTapLight: onTapExpand
+            )
         }
-        .padding(.horizontal, coordinator.isFusedToTop ? (IslandMetrics.topEarCompact + 8) : 10)
+        .padding(.horizontal, coordinator.isFusedToTop ? (IslandMetrics.topEarCompact + 10) : 10)
         .frame(height: height)
         .contentShape(Rectangle())
         .onTapGesture {
             onTapExpand(.all)
-        }
-    }
-
-    @ViewBuilder
-    private func compactStatusCluster(compact: Bool) -> some View {
-        let hasAny = coordinator.redCount > 0 || coordinator.yellowCount > 0 || coordinator.greenCount > 0
-        if !hasAny {
-            Button {
-                onTapExpand(.all)
-            } label: {
-                Circle()
-                    .fill(coordinator.theme.chipAccent.opacity(isHoveringIsland ? 0.95 : 0.62))
-                    .frame(width: 5.5, height: 5.5)
-                    .shadow(color: coordinator.theme.chipAccent.opacity(0.45), radius: 3)
-                    .padding(5)
-            }
-            .buttonStyle(.plain)
-            .help("点击展开 AI 灵动岛")
-        } else {
-            HStack(spacing: 4) {
-                if coordinator.redCount > 0 {
-                    IslandMicroDotCounter(
-                        count: coordinator.redCount,
-                        tint: IslandMood.attention.accentColor,
-                        pulse: true,
-                        helpText: "待处理 \(coordinator.redCount)（审批 / 选择 / 输入）"
-                    ) {
-                        onTapExpand(.red)
-                    }
-                }
-                if coordinator.yellowCount > 0 {
-                    IslandMicroDotCounter(
-                        count: coordinator.yellowCount,
-                        tint: IslandMood.working.accentColor,
-                        pulse: false,
-                        helpText: "进行中 \(coordinator.yellowCount)"
-                    ) {
-                        onTapExpand(.yellow)
-                    }
-                }
-                if coordinator.greenCount > 0 {
-                    IslandMicroDotCounter(
-                        count: coordinator.greenCount,
-                        tint: IslandMood.done.accentColor,
-                        pulse: false,
-                        helpText: "已完成未读 \(coordinator.greenCount)"
-                    ) {
-                        onTapExpand(.green)
-                    }
-                }
-            }
-            .padding(.horizontal, 4)
         }
     }
 
@@ -848,49 +772,141 @@ struct DynamicIslandView: View {
     }
 }
 
-// MARK: - Frosted Glass Subcomponents
+// MARK: - Upstream-Aligned Right-Side Traffic Lights
 
-private struct IslandMicroDotCounter: View {
+private struct UpstreamTrafficLightsRow: View {
+    @ObservedObject var coordinator: MonitorCoordinator
+    let compact: Bool
+    let staticTime: Double?
+    let onTapLight: (DrawerFilter) -> Void
+
+    @State private var redPulse = false
+    @State private var yellowBreathe = false
+    @State private var greenPulse = false
+
+    var body: some View {
+        let isPreview = (staticTime != nil)
+        HStack(spacing: compact ? 7 : 8) {
+            UpstreamLightPillButton(
+                color: Color(red: 1.0, green: 0.27, blue: 0.23),
+                numberColor: .white,
+                count: coordinator.redCount,
+                isActive: coordinator.redCount > 0,
+                isAnimating: (isPreview || redPulse) && coordinator.redCount > 0,
+                isSelected: coordinator.isDrawerOpen && coordinator.selectedFilter == .red,
+                compact: compact,
+                helpText: "待处理（待审批 / 待选择 / 待输入）"
+            ) {
+                onTapLight(.red)
+            }
+
+            UpstreamLightPillButton(
+                color: Color(red: 1.0, green: 0.84, blue: 0.04),
+                numberColor: Color.black.opacity(0.88),
+                count: coordinator.yellowCount,
+                isActive: coordinator.yellowCount > 0,
+                isAnimating: (isPreview || yellowBreathe) && coordinator.yellowCount > 0,
+                isSelected: coordinator.isDrawerOpen && coordinator.selectedFilter == .yellow,
+                compact: compact,
+                helpText: "进行中"
+            ) {
+                onTapLight(.yellow)
+            }
+
+            UpstreamLightPillButton(
+                color: Color(red: 0.19, green: 0.82, blue: 0.35),
+                numberColor: Color.black.opacity(0.88),
+                count: coordinator.greenCount,
+                isActive: coordinator.greenCount > 0,
+                isAnimating: (isPreview || greenPulse) && coordinator.greenCount > 0,
+                isSelected: coordinator.isDrawerOpen && coordinator.selectedFilter == .green,
+                compact: compact,
+                helpText: "已完成 · 未读"
+            ) {
+                onTapLight(.green)
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .onAppear {
+            guard staticTime == nil else { return }
+            withAnimation(.easeInOut(duration: 0.72).repeatForever(autoreverses: true)) {
+                redPulse = true
+            }
+            withAnimation(.easeInOut(duration: 1.35).repeatForever(autoreverses: true)) {
+                yellowBreathe = true
+            }
+            withAnimation(.easeInOut(duration: 0.82).repeatForever(autoreverses: true)) {
+                greenPulse = true
+            }
+        }
+    }
+}
+
+private struct UpstreamLightPillButton: View {
+    let color: Color
+    let numberColor: Color
     let count: Int
-    let tint: Color
-    let pulse: Bool
+    let isActive: Bool
+    let isAnimating: Bool
+    let isSelected: Bool
+    let compact: Bool
     let helpText: String
     let action: () -> Void
 
     @State private var isHovered = false
-    @State private var isPulsing = false
 
     var body: some View {
+        let dotSize: CGFloat = compact ? 17 : 19
+        let glowSize: CGFloat = compact ? 22 : 24
+
         Button(action: action) {
-            HStack(spacing: 2.5) {
+            ZStack {
+                if isActive {
+                    Circle()
+                        .fill(color.opacity(isAnimating ? 0.55 : 0.20))
+                        .frame(width: glowSize, height: glowSize)
+                        .blur(radius: isAnimating ? 3.2 : 1.5)
+                }
+
                 Circle()
-                    .fill(tint)
-                    .frame(width: 5.5, height: 5.5)
-                    .shadow(color: tint.opacity(pulse && isPulsing ? 0.95 : 0.60), radius: pulse && isPulsing ? 4 : 2.2)
-                    .scaleEffect(pulse && isPulsing ? 1.24 : 1.0)
-                Text(count > 99 ? "99" : "\(count)")
-                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .foregroundStyle(.white.opacity(0.92))
+                    .fill(isActive ? color : color.opacity(0.24))
+                    .frame(width: dotSize, height: dotSize)
+                    .overlay(
+                        Circle()
+                            .strokeBorder(
+                                isSelected
+                                    ? Color.white.opacity(0.85)
+                                    : Color.white.opacity(isActive ? 0.45 : 0.14),
+                                lineWidth: isSelected ? 1.5 : 0.8
+                            )
+                    )
+                    .overlay {
+                        if count > 0 {
+                            Text(count > 99 ? "99+" : "\(count)")
+                                .font(.system(size: compact ? 10.5 : 11.5, weight: .heavy, design: .rounded))
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
+                                .foregroundStyle(numberColor)
+                                .padding(.horizontal, 1.5)
+                        }
+                    }
+                    .scaleEffect(isAnimating ? 1.07 : 1.0)
             }
-            .padding(.horizontal, 2.5)
-            .padding(.vertical, 2)
+            .frame(width: dotSize + 2, height: dotSize + 2)
             .background(
-                Capsule()
-                    .fill(isHovered ? Color.white.opacity(0.14) : Color.clear)
+                Circle()
+                    .fill(
+                        isSelected
+                            ? Color.white.opacity(0.18)
+                            : (isHovered ? Color.white.opacity(0.10) : Color.clear)
+                    )
             )
         }
         .buttonStyle(.plain)
         .help(helpText)
-        .onHover { isHovered = $0 }
-        .onAppear {
-            if pulse {
-                withAnimation(.easeInOut(duration: 0.75).repeatForever(autoreverses: true)) {
-                    isPulsing = true
-                }
-            }
+        .onHover { hovering in
+            isHovered = hovering
         }
     }
 }

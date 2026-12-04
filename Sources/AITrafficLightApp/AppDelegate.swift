@@ -54,12 +54,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
            let auxLeft = screen.auxiliaryTopLeftArea,
            let auxRight = screen.auxiliaryTopRightArea {
             coordinator.hasNotchScreen = true
-            coordinator.notchPhysicalWidth = max(140, auxRight.minX - auxLeft.maxX)
-            coordinator.notchHeight = max(32, screen.safeAreaInsets.top)
+            coordinator.notchPhysicalWidth = max(120, auxRight.minX - auxLeft.maxX)
+            coordinator.notchHeight = max(28, screen.safeAreaInsets.top)
         } else {
             coordinator.hasNotchScreen = false
             coordinator.notchPhysicalWidth = 188
-            coordinator.notchHeight = 34
+            coordinator.notchHeight = 32
         }
     }
 
@@ -378,11 +378,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
            let screen = findNotchScreen(),
            let auxLeft = screen.auxiliaryTopLeftArea,
            let auxRight = screen.auxiliaryTopRightArea {
-            let notchCenterX = (auxLeft.maxX + auxRight.minX) * 0.5
             let panelW = compact.width
             let panelH = compact.height + 6
-            let x = round(notchCenterX - panelW * 0.5)
+            // Lock left/right wing edges directly to auxLeft.maxX and auxRight.minX with zero rounding drift
+            let x = auxLeft.maxX - IslandMetrics.notchWingWidth - IslandMetrics.topEarCompact
             let y = screen.frame.maxY - panelH
+            _ = auxRight
             return NSRect(x: x, y: y, width: panelW, height: panelH)
         }
 
