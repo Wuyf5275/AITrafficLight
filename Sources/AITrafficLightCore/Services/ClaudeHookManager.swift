@@ -25,6 +25,7 @@ public final class ClaudeHookManager {
     private static let hookEvents = [
         "UserPromptSubmit",
         "PermissionRequest",
+        "PostToolUse",
         "Notification",
         "Stop",
         "SessionEnd"
@@ -76,17 +77,18 @@ public final class ClaudeHookManager {
         }
         let marker = Self.reporterScriptName
         for eventName in Self.hookEvents {
-            guard let groups = hooks[eventName] as? [[String: Any]] else { continue }
-            for group in groups {
-                guard let innerHooks = group["hooks"] as? [[String: Any]] else { continue }
-                for item in innerHooks {
-                    if let cmd = item["command"] as? String, cmd.contains(marker) {
-                        return true
-                    }
-                }
+            guard let groups = hooks[eventName] as? [[String: Any]] else {
+                return false
+            }
+            let hasMarker = groups.contains { group in
+                let innerHooks = (group["hooks"] as? [[String: Any]]) ?? []
+                return innerHooks.contains { ($0["command"] as? String)?.contains(marker) == true }
+            }
+            if !hasMarker {
+                return false
             }
         }
-        return false
+        return true
     }
 
     public func install() throws {
@@ -187,6 +189,7 @@ public final class ClaudeHookManager {
                 try writeDataAtomically(rawData, to: backupSettingsURL, mode: 0o600)
             }
             try writeSettingsJSON(root, targetPermissions: loaded.permissions)
+            try? FileManager.default.removeItem(at: reporterScriptURL)
         }
     }
 
@@ -265,7 +268,7 @@ public final class ClaudeHookManager {
         set -u
         EVENTS_FILE='\(eventsPath)'
         mkdir -p "$(dirname "$EVENTS_FILE")"
-        /usr/bin/python3 -c '
+        /usr/bin/python3 -I -c '
         import json, os, sys, time
         raw = sys.stdin.read()
         if not raw.strip():

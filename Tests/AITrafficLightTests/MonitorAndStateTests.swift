@@ -757,4 +757,145 @@ struct MonitorAndStateTests {
         let createdPerms = (try FileManager.default.attributesOfItem(atPath: settingsURL.path)[.posixPermissions] as? NSNumber)?.intValue
         #expect(createdPerms == 0o600)
     }
+
+    @Test
+    func tailFileReaderHandlesSplitMultibyteUTF8AndByteBoundedCache() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // Put Chinese UTF-8 lines before and after the seek boundary so seeking splits mid-rune
+        let fileURL = tempDir.appendingPathComponent("utf8_split.jsonl")
+        let header = String(repeating: "中", count: 80) + "\n"
+        let tailLine = "中文测试标题不乱码\n"
+        // Construct ~500 bytes where tail window of 64 bytes lands inside a 3-byte Chinese rune
+        var body = String(repeating: "汉", count: 150) + "\n"
+        body += tailLine
+        try (header + body).write(to: fileURL, atomically: true, encoding: .utf8)
+
+        // Tail read across mid-UTF8 cut must NOT corrupt tailLine into Latin-1 mojibake
+        let smallReader = TailFileReader(maxCachedFiles: 4, maxCachedBytes: 2048)
+        let (tailLines, _) = smallReader.readTailLines(atPath: fileURL.path, maxBytes: 40)
+        #expect(tailLines.contains("中文测试标题不乱码"))
+
+        // Head read where maxBytes splits a Chinese rune must keep prior intact Chinese lines
+        let (headLines) = smallReader.readHeadLines(atPath: fileURL.path, maxBytes: 40)
+        #expect(headLines.isEmpty || headLines.allSatisfy { !$0.contains("ä¸") })
+
+        // Byte-bounded LRU cache must never exceed maxCachedBytes (2048)
+        for idx in 0..<6 {
+            let f = tempDir.appendingPathComponent("cache_\(idx).txt")
+            try (String(repeating: "A", count: 800) + "\n").write(to: f, atomically: true, encoding: .utf8)
+            _ = smallReader.readTailLines(atPath: f.path, maxBytes: 2048)
+        }
+        #expect(smallReader.currentCachedBytes <= 2048)
+    }
+
+    @Test
+    func claudeHookManagerUsesIsolatedPythonChecksAllEventsAndCleansUpScript() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let settingsURL = tempDir.appendingPathComponent("settings.json")
+        let supportDir = tempDir.appendingPathComponent("support", isDirectory: true)
+        let manager = ClaudeHookManager(settingsURL: settingsURL, supportDirectory: supportDir)
+
+        try manager.install()
+        #expect(manager.isInstalled())
+        #expect(FileManager.default.fileExists(atPath: manager.reporterScriptURL.path))
+
+        // Verify python3 -I -c isolated mode in generated script
+        let scriptText = try String(contentsOf: manager.reporterScriptURL, encoding: .utf8)
+        #expect(scriptText.contains("/usr/bin/python3 -I -c"))
+
+        // Partial hook entry (missing PostToolUse / PermissionRequest) must report NOT installed
+        let data = try Data(contentsOf: settingsURL)
+        var obj = (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        var hooks = (obj["hooks"] as? [String: Any]) ?? [:]
+        hooks.removeValue(forKey: "PostToolUse")
+        obj["hooks"] = hooks
+        try JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted]).write(to: settingsURL)
+        #expect(!manager.isInstalled())
+
+        // Uninstall must clean up reporter script as well
+        try manager.uninstall()
+        #expect(!manager.isInstalled())
+        #expect(!FileManager.default.fileExists(atPath: manager.reporterScriptURL.path))
+    }
+
+    @Test
+    func claudeMonitorIgnoresIdlePromptAndGenericNotifications() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // idle_prompt should NOT trigger Red
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        let idleEv = ClaudeHookEvent(ts: now.timeIntervalSince1970, event: "Notification", sessionId: "s-idle", cwd: "/tmp/p", notificationType: "idle_prompt", toolName: nil)
+        let idleStatus = ClaudeMonitor.statusFromHookEvent(idleEv)
+        if case .idle = idleStatus.status {} else {
+            Issue.record("Expected idle_prompt to resolve to idle, got \(idleStatus.status)")
+        }
+
+        // Generic Notification after Stop must NOT overwrite Stop (Green)
+        let eventsURL = tempDir.appendingPathComponent("claude-hook-events.jsonl")
+        let projectDir = tempDir.appendingPathComponent("projects/-tmp-p", isDirectory: true)
+        try FileManager.default.createDirectory(at: projectDir, withIntermediateDirectories: true)
+        let sessionURL = projectDir.appendingPathComponent("11111111-1111-1111-1111-111111111111.jsonl")
+        try #"{"type":"assistant","timestamp":"2026-12-04T05:00:00Z","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"Done"}]}}"#.appending("\n").write(to: sessionURL, atomically: true, encoding: .utf8)
+
+        let stopTs = now.timeIntervalSince1970 - 5
+        let notifTs = now.timeIntervalSince1970 - 2
+        let hookLines = """
+        {"ts":\(stopTs),"event":"Stop","session_id":"11111111-1111-1111-1111-111111111111","cwd":"/tmp/p","notification_type":"","tool_name":""}
+        {"ts":\(notifTs),"event":"Notification","session_id":"11111111-1111-1111-1111-111111111111","cwd":"/tmp/p","notification_type":"idle_prompt","tool_name":""}
+        """
+        try (hookLines + "\n").write(to: eventsURL, atomically: true, encoding: .utf8)
+
+        let observed = ClaudeMonitor(claudeDirectory: tempDir, hookEventsURL: eventsURL).poll(now: now)
+        #expect(observed.count == 1)
+        if case .completed = observed.first?.rawStatus {} else {
+            Issue.record("Expected completed (Stop) to survive generic idle_prompt Notification, got \(String(describing: observed.first?.rawStatus))")
+        }
+    }
+
+    @Test
+    func stateStorePruningAdvancesBaselineToPreventResurrection() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let storeURL = tempDir.appendingPathComponent("state.json")
+        let store = StateStore(storageURL: storeURL, initialNow: t0)
+
+        let oldStamp = t0.timeIntervalSince1970 + 100
+        let obsOld = ObservedConversation(
+            app: .codex,
+            conversationId: "old-read",
+            title: "Old Read",
+            subtitle: "",
+            rawStatus: .completed(stamp: oldStamp),
+            updatedAt: Date(timeIntervalSince1970: oldStamp)
+        )
+        let initialTasks = store.reconcile(observed: [obsOld])
+        #expect(initialTasks.count == 1)
+        store.markRead(task: initialTasks[0], now: Date(timeIntervalSince1970: oldStamp + 10))
+
+        // Trigger pruning 40 days later via another markRead -> old-read stamp is pruned,
+        // and baselineTimestamp advances to (40 days - 30 days) = t0 + 10 days > oldStamp
+        let fortyDaysLater = t0.addingTimeInterval(40 * 24 * 3600)
+        let obsNew = ObservedConversation(
+            app: .codex,
+            conversationId: "new-read",
+            title: "New Read",
+            subtitle: "",
+            rawStatus: .completed(stamp: fortyDaysLater.timeIntervalSince1970),
+            updatedAt: fortyDaysLater
+        )
+        let newTasks = store.reconcile(observed: [obsOld, obsNew])
+        #expect(newTasks.count == 1)
+        store.markRead(task: newTasks[0], now: fortyDaysLater)
+
+        // old-read MUST NOT resurrect as Green after its stamp was pruned!
+        let afterPrune = store.reconcile(observed: [obsOld])
+        #expect(afterPrune.isEmpty)
+    }
 }

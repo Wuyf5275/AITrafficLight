@@ -10,7 +10,14 @@
 
 ### 2026-12-04
 
-#### Security Hardening: Fail-Closed `~/.claude/settings.json` Hook Management
+#### Multi-Model Audit Hardening: Hook Isolation, UTF-8 Tail, Bounded Cache & Cache TTLs
+- **Problem**: Independent static code review surfaced several subtle edge cases: `python3 -c` in the Claude hook script could be module-hijacked by a `json.py` in `cwd`; `TailFileReader` decoded bytes before dropping a partial line (causing Latin-1 mojibake on mid-UTF-8 cuts) and buffered unbounded MBs before wiping; `Notification(idle_prompt)` triggered false Red alerts or wiped `Stop` Green alerts; `isInstalled` checked only 1 event and `uninstall` left the script file behind; DB/AX fallback caches had no TTL; 30-day stamp pruning could let old completed tasks turn Green again; and launching twice allowed dual instances to contend on `state.json`.
+- **Fix**:
+  - Switched hook reporter to `/usr/bin/python3 -I -c` (isolated mode), added `PostToolUse` event tracking, required all events in `isInstalled()`, cleaned up the script on `uninstall()`, and ignored non-actionable `Notification` types (including `idle_prompt`).
+  - Sliced incomplete boundary lines at byte level BEFORE UTF-8 decoding in `TailFileReader` and replaced wholesale clear with a 24 MB byte-bounded LRU cache.
+  - Added 30s TTLs on SQLite transient fallback caches (including Antigravity subagent queries), a 10m TTL + 24h map pruning + inner group traversal limit on Codex AX, advanced `baselineTimestamp` during 30-day `StateStore` pruning, and added single-instance guard in `main.swift`.
+
+#### Security Hardening: Fail-Closed `~/.claude/settings.json` Hook Management (`7971c03`)
 - **Problem**: When `ClaudeHookManager.install()` encountered an existing `~/.claude/settings.json` with a UTF-8 BOM, comments, trailing comma, invalid JSON, or read failure, `try?` swallowed the error and silently overwrote the file from an empty dictionary (wiping `permissions.deny`, `env`, and existing hooks) without backup, and `Data.write(.atomic)` could widen `0600` permissions to the default umask (`0644`).
 - **Fix**:
   - Made `install()` and `uninstall()` fail-closed (`ClaudeHookError`) whenever an existing `settings.json` cannot be read, contains invalid JSON, or has an unexpected `hooks` schema — never touching the original file.
@@ -87,7 +94,14 @@
 
 ### 2026-12-04
 
-#### 安全加固：修复开启 Claude Hook 时可能误覆盖 `~/.claude/settings.json` 与放宽权限的问题
+#### 全面修复三模型代码评审指出的安全、乱码、状态机与内存问题
+- **问题**：多模型交叉评审发现了几处潜在隐患：Hook 脚本里的 `python3 -c` 可能被当前目录同名 `json.py` 劫持；`TailFileReader` 在切割残行前就做 UTF-8 解码，遇到截断多字节中文会退回 Latin-1 乱码，且缓存只按条数不按字节上限导致大日志下内存波动；Claude Hook 的 `idle_prompt` 误报红灯、普通通知会覆盖刚结束的绿灯、`PostToolUse` 未注册且卸载未删除脚本；DB/AX 兜底缓存缺少 TTL；30 天已读记录清理后旧任务可能复绿；以及双开 App 会争用 `state.json`。
+- **修复**：
+  - 将 Hook 上报命令改为 `/usr/bin/python3 -I -c` 隔离模式、补充 `PostToolUse` 消除批准后红灯残留、`isInstalled()` 要求全部事件齐全、卸载同步清理脚本文件，并过滤 `idle_prompt` 等无效通知。
+  - 在 `TailFileReader` 中改为先按字节切割换行再 UTF-8 解码，彻底避免中文截断乱码，并引入 24 MB 有界 LRU 缓存。
+  - 为数据库与子 Agent 瞬时兜底缓存加上 30 秒 TTL、为 Codex AX 缓存加上 10 分钟 TTL 与 24 小时清理、为 `StateStore` 30 天清理同步推进基线防复绿，并增加单实例防双开保护。
+
+#### 安全加固：修复开启 Claude Hook 时可能误覆盖 `~/.claude/settings.json` 与放宽权限的问题（`7971c03`）
 - **问题**：此前开启 Claude 实时 Hook 时，若用户已有的 `~/.claude/settings.json` 带有 UTF-8 BOM、注释、尾逗号、语法损坏或读取失败，`try?` 会吞掉错误并从空字典覆写整份文件（导致 `permissions.deny` 拒绝规则、`env` 环境变量与已有 hooks 丢失），且原子写入可能把原本 `0600` 的敏感配置文件权限放宽为 `0644`。
 - **修复**：
   - 改为严格 **Fail-Closed**：现有 `settings.json` 只要不可读、非合法 JSON 或 `hooks` 结构异常，一律中止并抛出明确提示、绝不改动原文件（同时自动兼容剥离 UTF-8 BOM）。
