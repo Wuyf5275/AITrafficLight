@@ -95,7 +95,7 @@ open /Applications/AITrafficLight.app
 如果需要监控 **Codex 云端（`☁️`）** 对话状态，并在 **Codex 云端** 和 **Gemini (Antigravity)** 中点击直接切换到对应对话框：
 1. 打开 **系统设置 → 隐私与安全性 → 辅助功能**（也可以直接在弹窗右下角点击橙色按钮 **「● 开启云端检测」** 自动跳到该设置页）。
 2. 打开列表中 **`AITrafficLight`** 的开关（若列表里还没有，点击左下角 **`+`** 号从 `/Applications` 中添加 `AITrafficLight.app`）。
-3. **自行重新编译覆盖后的小提示**：本地 ad-hoc 签名在每次重编译后会变化，若更新后权限失效，选中旧条目点 **`-`** 删除，再点 **`+`** 重新添加一次 `/Applications/AITrafficLight.app` 即可恢复。
+3. **拉取更新重新编译覆盖后必须“先删后加”**：由于应用采用本地 ad-hoc 签名，每次 `git pull` 更新并重编译后二进制签名哈希都会变化，macOS 隐私授权仍绑定旧版本签名。此时**仅把开关关掉再打开是无效的**——请务必在辅助功能列表里选中旧的 `AITrafficLight`，点击左下角 **`-`** 彻底删除，再点击 **`+`** 重新添加 `/Applications/AITrafficLight.app` 并开启开关。
 
 ### 4. 命令行调试与单元测试
 ```bash

@@ -95,7 +95,7 @@ From the menu bar icon, you can toggle **Launch at Login** and switch between **
 If you want to monitor **Codex Cloud (`☁️`)** conversations and jump directly to exact sidebar conversations in **Codex Cloud** and **Gemini (Antigravity)**:
 1. Open **System Settings → Privacy & Security → Accessibility** (or click **「● 开启云端检测 / Enable Cloud Detection」** in the drawer footer to jump straight to this settings pane).
 2. Enable the toggle for **`AITrafficLight`** (if it is not listed yet, click **`+`** at the bottom-left and select `/Applications/AITrafficLight.app`).
-3. **After rebuilding/re-signing locally**: because ad-hoc code signatures change on rebuild, macOS may require refreshing the permission — select the old `AITrafficLight` entry, click **`-`** to remove it, and click **`+`** to re-add `/Applications/AITrafficLight.app`.
+3. **Updating (`git pull`) & rebuilding**: because ad-hoc code signatures change on every rebuild, macOS TCC stays bound to the old binary's signature hash. **Simply toggling the switch off and back on will NOT work** — you must select the old `AITrafficLight` entry, click **`-`** to remove it completely, and click **`+`** to re-add `/Applications/AITrafficLight.app`.
 
 ### 4. CLI Smoke Test & Unit Tests
 ```bash
