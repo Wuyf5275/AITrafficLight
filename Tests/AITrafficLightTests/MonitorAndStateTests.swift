@@ -670,4 +670,85 @@ struct MonitorAndStateTests {
             Issue.record("Expected parent conversation to bubble subagent approval as needsInput, got \(String(describing: observed.first?.rawStatus))")
         }
     }
+
+    @Test
+    func claudeHookManagerFailClosedOnMalformedJSONAndPreservesPermissions() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let settingsURL = tempDir.appendingPathComponent("settings.json")
+        let supportDir = tempDir.appendingPathComponent("support", isDirectory: true)
+        let manager = ClaudeHookManager(settingsURL: settingsURL, supportDirectory: supportDir)
+
+        // 1. Malformed JSON (comment + trailing comma): MUST throw invalidJSONFormat and leave file untouched
+        let malformed = "{ // comment\n  \"permissions\": {\"deny\": [\"Read(.env)\"]},\n}\n"
+        try malformed.write(to: settingsURL, atomically: true, encoding: .utf8)
+        let malformedDataBefore = try Data(contentsOf: settingsURL)
+
+        var threwInvalidJSON = false
+        do {
+            try manager.install()
+        } catch let err as ClaudeHookError {
+            threwInvalidJSON = (err == .invalidJSONFormat)
+        }
+        #expect(threwInvalidJSON)
+        #expect(try Data(contentsOf: settingsURL) == malformedDataBefore)
+
+        // 2. Non-object JSON or non-dictionary `hooks`: MUST throw and leave file untouched
+        try "[\"not-an-object\"]".write(to: settingsURL, atomically: true, encoding: .utf8)
+        let nonObjBefore = try Data(contentsOf: settingsURL)
+        #expect(throws: ClaudeHookError.self) {
+            try manager.install()
+        }
+        #expect(try Data(contentsOf: settingsURL) == nonObjBefore)
+
+        try #"{"hooks": "invalid", "permissions": {"deny": ["Read(.env)"]}}"#.write(to: settingsURL, atomically: true, encoding: .utf8)
+        let badHooksBefore = try Data(contentsOf: settingsURL)
+        #expect(throws: ClaudeHookError.self) {
+            try manager.install()
+        }
+        #expect(try Data(contentsOf: settingsURL) == badHooksBefore)
+
+        // 3. Valid JSON with UTF-8 BOM + 0600 permissions: MUST succeed, preserve permissions & deny rules, and create 0600 backup
+        let validJSON = """
+        {
+          "env": { "SECRET_KEY": "abc" },
+          "permissions": { "deny": ["Read(.env)"] }
+        }
+        """
+        var bomData = Data([0xEF, 0xBB, 0xBF])
+        bomData.append(Data(validJSON.utf8))
+        try bomData.write(to: settingsURL, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: settingsURL.path)
+
+        try manager.install()
+        #expect(manager.isInstalled())
+
+        let permsAfterInstall = (try FileManager.default.attributesOfItem(atPath: settingsURL.path)[.posixPermissions] as? NSNumber)?.intValue
+        #expect(permsAfterInstall == 0o600)
+
+        let installedObj = try JSONSerialization.jsonObject(with: Data(contentsOf: settingsURL)) as? [String: Any]
+        let permsObj = installedObj?["permissions"] as? [String: Any]
+        #expect((permsObj?["deny"] as? [String]) == ["Read(.env)"])
+        #expect((installedObj?["env"] as? [String: String])?["SECRET_KEY"] == "abc")
+
+        // Backup created with 0600
+        #expect(FileManager.default.fileExists(atPath: manager.backupSettingsURL.path))
+        let backupPerms = (try FileManager.default.attributesOfItem(atPath: manager.backupSettingsURL.path)[.posixPermissions] as? NSNumber)?.intValue
+        #expect(backupPerms == 0o600)
+
+        // Uninstall also keeps 0600 and existing keys
+        try manager.uninstall()
+        #expect(!manager.isInstalled())
+        let permsAfterUninstall = (try FileManager.default.attributesOfItem(atPath: settingsURL.path)[.posixPermissions] as? NSNumber)?.intValue
+        #expect(permsAfterUninstall == 0o600)
+        let uninstalledObj = try JSONSerialization.jsonObject(with: Data(contentsOf: settingsURL)) as? [String: Any]
+        #expect(((uninstalledObj?["permissions"] as? [String: Any])?["deny"] as? [String]) == ["Read(.env)"])
+
+        // 4. Non-existent settings.json defaults to 0600 on creation
+        try FileManager.default.removeItem(at: settingsURL)
+        try manager.install()
+        let createdPerms = (try FileManager.default.attributesOfItem(atPath: settingsURL.path)[.posixPermissions] as? NSNumber)?.intValue
+        #expect(createdPerms == 0o600)
+    }
 }

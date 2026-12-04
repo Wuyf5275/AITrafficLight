@@ -13,6 +13,10 @@ struct TaskDrawerView: View {
             Divider().overlay(Color.white.opacity(0.14))
             taskListArea
             Divider().overlay(Color.white.opacity(0.14))
+            if let hookError = coordinator.claudeHookErrorMessage, !hookError.isEmpty {
+                hookErrorBanner(hookError)
+                Divider().overlay(Color.white.opacity(0.14))
+            }
             footerBar
         }
         .frame(width: 424)
@@ -215,6 +219,22 @@ struct TaskDrawerView: View {
         case .green: return Color(red: 0.19, green: 0.82, blue: 0.35)
         case .yellow: return Color(red: 1.0, green: 0.84, blue: 0.04)
         }
+    }
+
+    private func hookErrorBanner(_ message: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(Color.orange)
+            Text(message)
+                .font(.system(size: 10.5))
+                .foregroundStyle(.white.opacity(0.92))
+                .lineLimit(2)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 6)
+        .background(Color.orange.opacity(0.16))
     }
 
     private var emptyStateText: String {
