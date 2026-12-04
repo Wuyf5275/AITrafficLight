@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 import Testing
 @testable import AITrafficLightCore
 
@@ -506,5 +507,78 @@ struct MonitorAndStateTests {
         #expect(CodexAccessibilityMonitor.titleMatches(candidate: "创建skill市场页面HTML原型", target: "创建skill市场页面HTML原型"))
         #expect(CodexAccessibilityMonitor.titleMatches(candidate: "创建skill市场页面HT…", target: "创建skill市场页面HTML原型"))
         #expect(!CodexAccessibilityMonitor.titleMatches(candidate: "ABC", target: "ABCDEFGH"))
+    }
+
+    @Test
+    func sqliteReaderReadsWALDatabaseAfterWriterClosesWithoutShm() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let dbPath = tempDir.appendingPathComponent("wal_test.db").path
+        var db: OpaquePointer?
+        let openRC = sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil)
+        #expect(openRC == SQLITE_OK)
+        guard let db else {
+            Issue.record("Failed to create test SQLite DB")
+            return
+        }
+
+        let setupSQL = """
+        PRAGMA journal_mode = WAL;
+        CREATE TABLE t (id TEXT);
+        INSERT INTO t VALUES ('ok');
+        PRAGMA wal_checkpoint(TRUNCATE);
+        """
+        let execRC = sqlite3_exec(db, setupSQL, nil, nil, nil)
+        #expect(execRC == SQLITE_OK)
+        let closeRC = sqlite3_close(db)
+        #expect(closeRC == SQLITE_OK)
+
+        // Ensure -shm and -wal are absent just like when Antigravity checkpoints & idles
+        let shmPath = dbPath + "-shm"
+        let walPath = dbPath + "-wal"
+        try? FileManager.default.removeItem(atPath: shmPath)
+        try? FileManager.default.removeItem(atPath: walPath)
+        #expect(!FileManager.default.fileExists(atPath: shmPath))
+        #expect(!FileManager.default.fileExists(atPath: walPath))
+
+        let rows = SQLiteReader().queryOptional(databasePath: dbPath, sql: "SELECT id FROM t")
+        #expect(rows?.count == 1)
+        #expect(rows?.first?["id"]?.stringValue == "ok")
+        #expect(!FileManager.default.fileExists(atPath: shmPath))
+    }
+
+    @Test
+    func codexAccessibilityRetainsLastSnapshotsWhenWindowUnavailable() {
+        let monitor = CodexAccessibilityMonitor()
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+
+        // Cloud task running at t0
+        let runningSnap = [
+            CodexAccessibilityMonitor.SidebarThreadSnapshot(title: "云端长任务", status: .running)
+        ]
+        _ = monitor.merge(existingCodexConversations: [], sidebarSnapshots: runningSnap, now: t0)
+
+        // Leaves running at t0 + 10 -> starts 3s settle window, settles into .completed at t0 + 14
+        let normalSnap = [
+            CodexAccessibilityMonitor.SidebarThreadSnapshot(title: "云端长任务", status: .normal),
+            CodexAccessibilityMonitor.SidebarThreadSnapshot(title: "云端待确认", status: .needsInput(reason: "需要用户输入"))
+        ]
+        _ = monitor.merge(existingCodexConversations: [], sidebarSnapshots: normalSnap, now: t0.addingTimeInterval(10))
+        let firstCompleted = monitor.merge(existingCodexConversations: [], sidebarSnapshots: normalSnap, now: t0.addingTimeInterval(14))
+        #expect(firstCompleted.count == 2)
+        if case .completed = firstCompleted.first(where: { $0.title == "云端长任务" })?.rawStatus {} else {
+            Issue.record("Expected Cloud task to become completed after 3s settle window")
+        }
+
+        // Later re-merging the cached snapshot (simulating Space switch where window isn't visible) keeps both states
+        let cachedMerged = monitor.merge(existingCodexConversations: [], sidebarSnapshots: normalSnap, now: t0.addingTimeInterval(60))
+        #expect(cachedMerged.count == 2)
+        if case .completed = cachedMerged.first(where: { $0.title == "云端长任务" })?.rawStatus {} else {
+            Issue.record("Expected Cloud completed state to persist across cached merges")
+        }
+        if case .needsInput = cachedMerged.first(where: { $0.title == "云端待确认" })?.rawStatus {} else {
+            Issue.record("Expected Cloud needsInput state to persist across cached merges")
+        }
     }
 }

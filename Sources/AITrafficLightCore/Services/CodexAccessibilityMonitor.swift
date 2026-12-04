@@ -24,6 +24,7 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
     private var activeNeedsInputStamps: [String: TimeInterval] = [:]
     private var runningSince: [String: TimeInterval] = [:]
     private var cloudFinishedStamps: [String: TimeInterval] = [:]
+    private var lastNonEmptySnapshots: [SidebarThreadSnapshot] = []
 
     public init() {}
 
@@ -74,10 +75,28 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
         guard Self.isTrusted() else {
             return existingCodexConversations
         }
-        guard let snapshots = readCodexSidebarSnapshots() else {
+        let isCodexRunning = NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == "com.openai.codex" }
+        guard isCodexRunning else {
+            lock.lock()
+            lastNonEmptySnapshots.removeAll()
+            lock.unlock()
             return existingCodexConversations
         }
-        return merge(existingCodexConversations: existingCodexConversations, sidebarSnapshots: snapshots, now: now)
+
+        if let snapshots = readCodexSidebarSnapshots(), !snapshots.isEmpty {
+            lock.lock()
+            lastNonEmptySnapshots = snapshots
+            lock.unlock()
+            return merge(existingCodexConversations: existingCodexConversations, sidebarSnapshots: snapshots, now: now)
+        }
+
+        lock.lock()
+        let cached = lastNonEmptySnapshots
+        lock.unlock()
+        guard !cached.isEmpty else {
+            return existingCodexConversations
+        }
+        return merge(existingCodexConversations: existingCodexConversations, sidebarSnapshots: cached, now: now)
     }
 
     public func merge(
