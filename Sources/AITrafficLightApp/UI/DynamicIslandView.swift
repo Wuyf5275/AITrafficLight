@@ -62,8 +62,8 @@ enum IslandMetrics {
         let notchClearance: CGFloat = coordinator.isNotchActive ? max(28, coordinator.notchHeight - 2) : 6
         let count = coordinator.filteredTasks.count
         let listHeight: CGFloat = count == 0 ? 86 : min(246, CGFloat(count) * 58 + 16)
-        let baseChrome: CGFloat = 186
-        let height = min(480, max(280, notchClearance + baseChrome + listHeight))
+        let baseChrome: CGFloat = 190
+        let height = min(484, max(284, notchClearance + baseChrome + listHeight))
         return CGSize(width: width, height: height)
     }
 }
@@ -100,44 +100,27 @@ struct DynamicIslandView: View {
         let expanded = coordinator.isDrawerOpen
 
         ZStack(alignment: .top) {
-            // Pitch-black Apple obsidian Dynamic Island body
-            islandShape
-                .fill(Color.black)
+            // Apple Frosted Glass (Liquid Glass + real macOS Vibrancy blur)
+            appleFrostedGlassSurface(mood: mood, fused: fused, expanded: expanded)
+                .clipShape(islandShape)
                 .overlay(
-                    // Subtle theme/mood ambient wash inside the expanded top edge
-                    islandShape
-                        .fill(
-                            RadialGradient(
-                                colors: [
-                                    (mood == .idle ? coordinator.theme.chipAccent.opacity(0.10) : mood.accentColor.opacity(expanded ? 0.16 : 0.14)),
-                                    Color.clear
-                                ],
-                                center: UnitPoint(x: 0.28, y: expanded ? 0.12 : 0.5),
-                                startRadius: 6,
-                                endRadius: expanded ? 240 : 90
-                            )
-                        )
-                )
-                .overlay(
+                    // Crisp Apple glass specular rim border
                     islandShape
                         .stroke(
                             LinearGradient(
                                 colors: [
-                                    fused ? Color.clear : Color.white.opacity(expanded ? 0.18 : 0.22),
-                                    mood == .idle ? Color.white.opacity(expanded ? 0.14 : 0.10) : mood.accentColor.opacity(expanded ? 0.32 : 0.36)
+                                    fused ? Color.white.opacity(expanded ? 0.14 : 0.10) : Color.white.opacity(expanded ? 0.44 : 0.46),
+                                    Color.white.opacity(expanded ? 0.16 : 0.14),
+                                    mood == .idle
+                                        ? Color.white.opacity(expanded ? 0.28 : 0.22)
+                                        : mood.accentColor.opacity(expanded ? 0.46 : 0.48)
                                 ],
                                 startPoint: .top,
                                 endPoint: .bottom
                             ),
-                            lineWidth: fused ? (expanded ? 1.2 : 0.8) : 1.2
+                            lineWidth: expanded ? 1.15 : 1.0
                         )
                         .clipShape(islandShape)
-                )
-                .shadow(
-                    color: Color.black.opacity(expanded ? 0.58 : (fused ? 0.22 : 0.45)),
-                    radius: expanded ? 18 : (fused ? 4 : 10),
-                    x: 0,
-                    y: expanded ? 10 : (fused ? 2 : 5)
                 )
 
             // Foreground content
@@ -151,6 +134,12 @@ struct DynamicIslandView: View {
         }
         .frame(width: size.width, height: size.height, alignment: .top)
         .clipShape(islandShape)
+        .shadow(
+            color: Color.black.opacity(expanded ? 0.48 : (fused ? 0.24 : 0.38)),
+            radius: expanded ? 20 : (fused ? 6 : 12),
+            x: 0,
+            y: expanded ? 11 : (fused ? 3 : 6)
+        )
         .contentShape(islandShape)
         .padding(.top, fused ? 0 : 8)
         .animation(.spring(response: 0.36, dampingFraction: 0.80), value: coordinator.isDrawerOpen)
@@ -162,6 +151,77 @@ struct DynamicIslandView: View {
         .onHover { hovering in
             isHoveringIsland = hovering
             onHoverChanged(hovering)
+        }
+    }
+
+    // MARK: - Apple Frosted Glass Backdrop Stack
+
+    @ViewBuilder
+    private func appleFrostedGlassSurface(mood: IslandMood, fused: Bool, expanded: Bool) -> some View {
+        let isCompactHardwareNotch = coordinator.isNotchActive && !expanded
+        ZStack {
+            // Layer 1: Live macOS NSVisualEffectView blur (with .ultraThinMaterial fallback for static snapshots)
+            if staticTime == nil {
+                VisualEffectView(
+                    material: .hudWindow,
+                    blendingMode: .behindWindow,
+                    emphasized: true
+                )
+            } else {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+            }
+
+            // Layer 2: Translucent smoky frosted tint (calibrated so live NSVisualEffectView stays airy and crisp)
+            let liveGlass = (staticTime == nil)
+            LinearGradient(
+                colors: isCompactHardwareNotch
+                    ? [
+                        Color(red: 0.05, green: 0.06, blue: 0.09).opacity(liveGlass ? 0.62 : 0.84),
+                        Color(red: 0.09, green: 0.11, blue: 0.16).opacity(liveGlass ? 0.46 : 0.68)
+                    ]
+                    : [
+                        Color(red: 0.16, green: 0.19, blue: 0.26).opacity(liveGlass ? (expanded ? 0.22 : 0.26) : (expanded ? 0.44 : 0.48)),
+                        Color(red: 0.08, green: 0.10, blue: 0.16).opacity(liveGlass ? (expanded ? 0.32 : 0.34) : (expanded ? 0.56 : 0.54))
+                    ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            // Layer 3: Subtle top camera-notch blend fade when expanded on notched MacBook
+            if coordinator.isNotchActive && expanded {
+                VStack(spacing: 0) {
+                    LinearGradient(
+                        colors: [Color.black.opacity(0.52), Color.clear],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: max(36, coordinator.notchHeight + 8))
+                    Spacer(minLength: 0)
+                }
+            }
+
+            // Layer 4: Soft diffused theme/mood luminescence inside the frosted crystal
+            RadialGradient(
+                colors: [
+                    (mood == .idle ? coordinator.theme.chipAccent.opacity(0.18) : mood.accentColor.opacity(expanded ? 0.22 : 0.20)),
+                    Color.clear
+                ],
+                center: UnitPoint(x: 0.24, y: expanded ? 0.14 : 0.45),
+                startRadius: 8,
+                endRadius: expanded ? 260 : 110
+            )
+
+            // Layer 5: Overhead glass light refraction sheen
+            LinearGradient(
+                colors: [
+                    Color.white.opacity(isCompactHardwareNotch ? 0.07 : (expanded ? 0.16 : 0.18)),
+                    Color.white.opacity(0.03),
+                    Color.clear
+                ],
+                startPoint: .top,
+                endPoint: UnitPoint(x: 0.5, y: 0.42)
+            )
         }
     }
 
@@ -181,7 +241,6 @@ struct DynamicIslandView: View {
         let mood = coordinator.activeMood
 
         return HStack(spacing: 0) {
-            // Left wing: animated Companion + optional short mood whisper when wing is wide
             Button {
                 onTapExpand(.all)
             } label: {
@@ -196,7 +255,7 @@ struct DynamicIslandView: View {
                     if wing >= 86 {
                         Text(mood.displayName)
                             .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                            .foregroundStyle(mood == .idle ? Color.white.opacity(0.65) : mood.accentColor)
+                            .foregroundStyle(mood == .idle ? Color.white.opacity(0.75) : mood.accentColor)
                             .lineLimit(1)
                     }
                 }
@@ -213,7 +272,6 @@ struct DynamicIslandView: View {
                     onTapExpand(.all)
                 }
 
-            // Right wing: sleek Apple Live Activity status pills
             HStack(spacing: 4) {
                 compactStatusCluster(compact: true)
             }
@@ -240,8 +298,8 @@ struct DynamicIslandView: View {
                     )
                     if IslandMetrics.activeKindCount(for: coordinator) == 0 {
                         Text(coordinator.theme.displayName)
-                            .font(.system(size: 11.5, weight: .medium, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.84))
+                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.92))
                             .lineLimit(1)
                     }
                 }
@@ -270,17 +328,20 @@ struct DynamicIslandView: View {
             } label: {
                 HStack(spacing: 4) {
                     Circle()
-                        .fill(coordinator.theme.chipAccent.opacity(isHoveringIsland ? 0.95 : 0.55))
+                        .fill(coordinator.theme.chipAccent.opacity(isHoveringIsland ? 1.0 : 0.78))
                         .frame(width: 5.5, height: 5.5)
                     if !compact {
                         Text("就绪")
                             .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.50))
+                            .foregroundStyle(.white.opacity(0.72))
                     }
                 }
-                .padding(.horizontal, compact ? 6 : 7)
+                .padding(.horizontal, compact ? 6 : 7.5)
                 .padding(.vertical, 3.5)
-                .background(Color.white.opacity(isHoveringIsland ? 0.12 : 0.06), in: Capsule())
+                .background(Color.white.opacity(isHoveringIsland ? 0.18 : 0.11), in: Capsule())
+                .overlay(
+                    Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.6)
+                )
             }
             .buttonStyle(.plain)
             .help("点击展开 AI 灵动岛")
@@ -348,14 +409,26 @@ struct DynamicIslandView: View {
                 .padding(.bottom, 8)
 
             Rectangle()
-                .fill(Color.white.opacity(0.08))
+                .fill(
+                    LinearGradient(
+                        colors: [.clear, Color.white.opacity(0.20), .clear],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
                 .frame(height: 0.75)
                 .padding(.horizontal, sideInset)
 
             taskListArea(sideInset: sideInset)
 
             Rectangle()
-                .fill(Color.white.opacity(0.08))
+                .fill(
+                    LinearGradient(
+                        colors: [.clear, Color.white.opacity(0.18), .clear],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
                 .frame(height: 0.75)
                 .padding(.horizontal, sideInset)
 
@@ -372,9 +445,10 @@ struct DynamicIslandView: View {
                 Circle()
                     .fill(coordinator.activeMood.accentColor)
                     .frame(width: 6, height: 6)
+                    .shadow(color: coordinator.activeMood.accentColor.opacity(0.7), radius: 3)
                 Text("AI 灵动岛")
                     .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.65))
+                    .foregroundStyle(.white.opacity(0.78))
             }
 
             Spacer()
@@ -385,16 +459,17 @@ struct DynamicIslandView: View {
                 } label: {
                     Text("退出试看")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Color(red: 1.0, green: 0.80, blue: 0.32))
-                        .padding(.horizontal, 7)
+                        .foregroundStyle(Color(red: 1.0, green: 0.84, blue: 0.42))
+                        .padding(.horizontal, 7.5)
                         .padding(.vertical, 2.5)
-                        .background(Color.orange.opacity(0.22), in: Capsule())
+                        .background(Color.orange.opacity(0.24), in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.orange.opacity(0.45), lineWidth: 0.65))
                 }
                 .buttonStyle(.plain)
             } else {
                 Text(coordinator.theme.displayName)
                     .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                    .foregroundStyle(coordinator.theme.chipAccent.opacity(0.85))
+                    .foregroundStyle(coordinator.theme.chipAccent.opacity(0.92))
             }
         }
     }
@@ -402,7 +477,7 @@ struct DynamicIslandView: View {
     private var heroCompanionHeader: some View {
         let mood = coordinator.activeMood
         return HStack(spacing: 12) {
-            // Interactive clickable companion stage
+            // Frosted glass hero stage
             Button {
                 coordinator.pokeCompanion()
             } label: {
@@ -411,8 +486,9 @@ struct DynamicIslandView: View {
                         .fill(
                             LinearGradient(
                                 colors: [
-                                    coordinator.theme.chipAccent.opacity(0.16),
-                                    Color.white.opacity(0.05)
+                                    Color.white.opacity(0.18),
+                                    coordinator.theme.chipAccent.opacity(0.14),
+                                    Color.white.opacity(0.06)
                                 ],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
@@ -420,7 +496,14 @@ struct DynamicIslandView: View {
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75)
+                                .strokeBorder(
+                                    LinearGradient(
+                                        colors: [Color.white.opacity(0.36), Color.white.opacity(0.10)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    ),
+                                    lineWidth: 0.85
+                                )
                         )
 
                     CompanionRendererView(
@@ -446,7 +529,7 @@ struct DynamicIslandView: View {
                     )
                 )
                 .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                .foregroundStyle(.white.opacity(0.96))
+                .foregroundStyle(.white.opacity(0.98))
                 .lineLimit(1)
 
                 if let pokeText = coordinator.pokeToastText {
@@ -465,7 +548,7 @@ struct DynamicIslandView: View {
                         )
                     )
                     .font(.system(size: 11, weight: .regular))
-                    .foregroundStyle(.white.opacity(0.56))
+                    .foregroundStyle(.white.opacity(0.68))
                     .lineLimit(1)
                 }
             }
@@ -476,7 +559,7 @@ struct DynamicIslandView: View {
                 Button(action: onClose) {
                     Image(systemName: "chevron.up.circle.fill")
                         .font(.system(size: 16))
-                        .foregroundStyle(.white.opacity(0.36))
+                        .foregroundStyle(.white.opacity(0.50))
                 }
                 .buttonStyle(.plain)
                 .help("收起灵动岛 (Esc)")
@@ -492,11 +575,11 @@ struct DynamicIslandView: View {
                                 .font(.system(size: 10.5, weight: .semibold))
                         }
                         .foregroundStyle(IslandMood.done.accentColor)
-                        .padding(.horizontal, 8)
+                        .padding(.horizontal, 8.5)
                         .padding(.vertical, 3.5)
-                        .background(IslandMood.done.accentColor.opacity(0.16), in: Capsule())
+                        .background(IslandMood.done.accentColor.opacity(0.20), in: Capsule())
                         .overlay(
-                            Capsule().strokeBorder(IslandMood.done.accentColor.opacity(0.38), lineWidth: 0.7)
+                            Capsule().strokeBorder(IslandMood.done.accentColor.opacity(0.48), lineWidth: 0.75)
                         )
                     }
                     .buttonStyle(.plain)
@@ -505,8 +588,9 @@ struct DynamicIslandView: View {
         }
     }
 
+    // Apple-style frosted glass segmented skin switcher tray
     private var themeSwitcherStrip: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 4) {
             ForEach(IslandTheme.allCases) { item in
                 let selected = coordinator.theme == item
                 Button {
@@ -516,29 +600,47 @@ struct DynamicIslandView: View {
                         Circle()
                             .fill(item.chipAccent)
                             .frame(width: 6, height: 6)
+                            .shadow(color: selected ? item.chipAccent.opacity(0.75) : .clear, radius: 3)
                         Text(item.displayName)
-                            .font(.system(size: 10.8, weight: selected ? .semibold : .medium, design: .rounded))
+                            .font(.system(size: 10.6, weight: selected ? .semibold : .medium, design: .rounded))
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: true)
                     }
-                    .foregroundStyle(selected ? .white : .white.opacity(0.62))
+                    .foregroundStyle(selected ? .white : .white.opacity(0.74))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 5.5)
                     .background(
                         Capsule()
-                            .fill(selected ? item.chipAccent.opacity(0.24) : Color.white.opacity(0.055))
+                            .fill(
+                                selected
+                                    ? LinearGradient(
+                                        colors: [item.chipAccent.opacity(0.36), Color.white.opacity(0.16)],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                    : LinearGradient(
+                                        colors: [Color.clear, Color.clear],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                            )
                     )
                     .overlay(
                         Capsule()
                             .strokeBorder(
-                                selected ? item.chipAccent.opacity(0.65) : Color.white.opacity(0.07),
-                                lineWidth: selected ? 0.9 : 0.6
+                                selected ? Color.white.opacity(0.36) : Color.clear,
+                                lineWidth: 0.75
                             )
                     )
                 }
                 .buttonStyle(.plain)
             }
         }
+        .padding(3)
+        .background(Color.white.opacity(0.08), in: Capsule())
+        .overlay(
+            Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.7)
+        )
     }
 
     private var filterBar: some View {
@@ -564,10 +666,10 @@ struct DynamicIslandView: View {
             VStack(spacing: 6) {
                 Image(systemName: coordinator.theme.symbolName)
                     .font(.system(size: 20))
-                    .foregroundStyle(coordinator.theme.chipAccent.opacity(0.55))
+                    .foregroundStyle(coordinator.theme.chipAccent.opacity(0.72))
                 Text(emptyStateText)
                     .font(.system(size: 11.5))
-                    .foregroundStyle(.white.opacity(0.48))
+                    .foregroundStyle(.white.opacity(0.62))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(.vertical, 10)
@@ -627,11 +729,12 @@ struct DynamicIslandView: View {
                         .font(.system(size: 10.2, weight: .medium))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: true)
-                        .foregroundStyle(.white.opacity(0.76))
+                        .foregroundStyle(.white.opacity(0.86))
                 }
-                .padding(.horizontal, 7)
+                .padding(.horizontal, 7.5)
                 .padding(.vertical, 3.5)
-                .background(Color.white.opacity(0.08), in: Capsule())
+                .background(Color.white.opacity(0.11), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.65))
             }
             .buttonStyle(.plain)
             .help("启用后 Claude Code 请求审批会即时提醒")
@@ -649,11 +752,12 @@ struct DynamicIslandView: View {
                         .font(.system(size: 10.2, weight: .medium))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: true)
-                        .foregroundStyle(.white.opacity(0.76))
+                        .foregroundStyle(.white.opacity(0.86))
                 }
-                .padding(.horizontal, 7)
+                .padding(.horizontal, 7.5)
                 .padding(.vertical, 3.5)
-                .background(Color.white.opacity(0.08), in: Capsule())
+                .background(Color.white.opacity(0.11), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.65))
             }
             .buttonStyle(.plain)
             .help("授予辅助功能权限后可监控 Codex 云端对话")
@@ -669,10 +773,11 @@ struct DynamicIslandView: View {
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: true)
                 }
-                .foregroundStyle(.white.opacity(0.80))
-                .padding(.horizontal, 7)
+                .foregroundStyle(.white.opacity(0.88))
+                .padding(.horizontal, 7.5)
                 .padding(.vertical, 3.5)
-                .background(Color.white.opacity(0.08), in: Capsule())
+                .background(Color.white.opacity(0.11), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.65))
             }
             .buttonStyle(.plain)
             .help("切换显示位置：刘海岛 / 顶置岛 / 悬浮岛")
@@ -682,9 +787,10 @@ struct DynamicIslandView: View {
             } label: {
                 Image(systemName: coordinator.hoverToExpand ? "cursorarrow.motionlines" : "cursorarrow")
                     .font(.system(size: 11.5))
-                    .foregroundStyle(coordinator.hoverToExpand ? coordinator.theme.chipAccent : .white.opacity(0.42))
-                    .padding(4)
-                    .background(Color.white.opacity(0.07), in: Circle())
+                    .foregroundStyle(coordinator.hoverToExpand ? coordinator.theme.chipAccent : .white.opacity(0.55))
+                    .padding(4.5)
+                    .background(Color.white.opacity(0.11), in: Circle())
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.65))
             }
             .buttonStyle(.plain)
             .help(coordinator.hoverToExpand ? "已开启鼠标滑入自动展开（点击关闭）" : "已关闭鼠标滑入展开（点击开启）")
@@ -693,9 +799,10 @@ struct DynamicIslandView: View {
                 Button(action: onResetPosition) {
                     Image(systemName: "arrow.up.to.line")
                         .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.65))
-                        .padding(4)
-                        .background(Color.white.opacity(0.07), in: Circle())
+                        .foregroundStyle(.white.opacity(0.75))
+                        .padding(4.5)
+                        .background(Color.white.opacity(0.11), in: Circle())
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.65))
                 }
                 .buttonStyle(.plain)
                 .help("重置悬浮位置到顶部居中")
@@ -706,9 +813,10 @@ struct DynamicIslandView: View {
             } label: {
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.65))
-                    .padding(4)
-                    .background(Color.white.opacity(0.07), in: Circle())
+                    .foregroundStyle(.white.opacity(0.75))
+                    .padding(4.5)
+                    .background(Color.white.opacity(0.11), in: Circle())
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.65))
             }
             .buttonStyle(.plain)
             .help("立即刷新状态")
@@ -751,7 +859,7 @@ struct DynamicIslandView: View {
     }
 }
 
-// MARK: - Subcomponents
+// MARK: - Frosted Glass Subcomponents
 
 private struct IslandMicroBadge: View {
     let symbol: String
@@ -771,17 +879,17 @@ private struct IslandMicroBadge: View {
                 Text(count > 99 ? "99+" : "\(count)")
                     .font(.system(size: 10.5, weight: .bold, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.95))
+                    .foregroundStyle(.white.opacity(0.96))
             }
             .padding(.horizontal, 5.5)
             .padding(.vertical, 3)
             .background(
                 Capsule()
-                    .fill(tint.opacity(isHovered ? 0.34 : 0.20))
+                    .fill(tint.opacity(isHovered ? 0.36 : 0.24))
             )
             .overlay(
                 Capsule()
-                    .strokeBorder(tint.opacity(0.45), lineWidth: 0.7)
+                    .strokeBorder(tint.opacity(0.55), lineWidth: 0.75)
             )
         }
         .buttonStyle(.plain)
@@ -806,16 +914,32 @@ private struct IslandFilterPill: View {
                         .frame(width: 5.5, height: 5.5)
                 }
                 Text(count > 0 ? "\(title) \(count)" : title)
-                    .font(.system(size: 11, weight: isSelected ? .semibold : .regular, design: .rounded))
+                    .font(.system(size: 11, weight: isSelected ? .semibold : .medium, design: .rounded))
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: true)
-                    .foregroundStyle(.white.opacity(isSelected ? 0.96 : 0.68))
+                    .foregroundStyle(.white.opacity(isSelected ? 0.98 : 0.76))
             }
-            .padding(.horizontal, 9)
+            .padding(.horizontal, 9.5)
             .padding(.vertical, 4.5)
             .background(
                 Capsule()
-                    .fill(isSelected ? Color.white.opacity(0.17) : Color.white.opacity(0.06))
+                    .fill(
+                        isSelected
+                            ? LinearGradient(
+                                colors: [Color.white.opacity(0.28), Color.white.opacity(0.16)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            : LinearGradient(
+                                colors: [Color.white.opacity(0.10), Color.white.opacity(0.06)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                    )
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(Color.white.opacity(isSelected ? 0.32 : 0.14), lineWidth: 0.7)
             )
         }
         .buttonStyle(.plain)
@@ -834,37 +958,40 @@ private struct IslandTaskRow: View {
         HStack(spacing: 10) {
             Button(action: onJump) {
                 HStack(spacing: 9) {
-                    // Refined vertical status accent bar instead of traffic-light dot
                     RoundedRectangle(cornerRadius: 2, style: .continuous)
                         .fill(stateColor)
                         .frame(width: 3.5, height: 30)
-                        .shadow(color: stateColor.opacity(0.55), radius: 3)
+                        .shadow(color: stateColor.opacity(0.65), radius: 3.5)
 
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
                             Text(task.app.shortTag)
                                 .font(.system(size: 9.8, weight: .semibold, design: .rounded))
                                 .foregroundStyle(appTint)
-                                .padding(.horizontal, 5)
+                                .padding(.horizontal, 5.5)
                                 .padding(.vertical, 1.5)
-                                .background(appTint.opacity(0.18), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                .background(appTint.opacity(0.22), in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                        .strokeBorder(appTint.opacity(0.32), lineWidth: 0.5)
+                                )
 
                             Text(task.title)
                                 .font(.system(size: 12.2, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.95))
+                                .foregroundStyle(.white.opacity(0.97))
                                 .lineLimit(1)
                         }
 
                         HStack(spacing: 6) {
                             Text(justJumped ? "已打开对应应用" : task.subtitle)
                                 .font(.system(size: 10.8))
-                                .foregroundStyle(justJumped ? IslandMood.done.accentColor : .white.opacity(0.66))
+                                .foregroundStyle(justJumped ? IslandMood.done.accentColor : .white.opacity(0.74))
                                 .lineLimit(1)
 
                             if let project = task.projectName, !project.isEmpty {
                                 Text("· \(project)")
                                     .font(.system(size: 10.2))
-                                    .foregroundStyle(.white.opacity(0.48))
+                                    .foregroundStyle(.white.opacity(0.56))
                                     .lineLimit(1)
                             }
 
@@ -872,7 +999,7 @@ private struct IslandTaskRow: View {
 
                             Text(relativeTimeString(from: task.updatedAt))
                                 .font(.system(size: 10.2, design: .rounded))
-                                .foregroundStyle(.white.opacity(0.54))
+                                .foregroundStyle(.white.opacity(0.62))
                         }
                     }
                 }
@@ -887,9 +1014,9 @@ private struct IslandTaskRow: View {
                         .foregroundStyle(IslandMood.done.accentColor)
                         .padding(.horizontal, 8.5)
                         .padding(.vertical, 4)
-                        .background(IslandMood.done.accentColor.opacity(0.18), in: Capsule())
+                        .background(IslandMood.done.accentColor.opacity(0.22), in: Capsule())
                         .overlay(
-                            Capsule().strokeBorder(IslandMood.done.accentColor.opacity(0.42), lineWidth: 0.7)
+                            Capsule().strokeBorder(IslandMood.done.accentColor.opacity(0.50), lineWidth: 0.75)
                         )
                 }
                 .buttonStyle(.plain)
@@ -897,26 +1024,44 @@ private struct IslandTaskRow: View {
             } else if task.state == .red {
                 Button(action: onMarkRead) {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 14))
-                        .foregroundStyle(.white.opacity(0.45))
+                        .font(.system(size: 14.5))
+                        .foregroundStyle(.white.opacity(0.56))
                 }
                 .buttonStyle(.plain)
                 .help("暂时忽略这条待处理提醒")
             } else {
                 Image(systemName: "arrow.up.forward.app")
                     .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.36))
+                    .foregroundStyle(.white.opacity(0.46))
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 10.5)
         .padding(.vertical, 8)
         .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(isHovered ? Color.white.opacity(0.115) : Color.white.opacity(0.055))
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: isHovered
+                            ? [Color.white.opacity(0.20), Color.white.opacity(0.12)]
+                            : [Color.white.opacity(0.13), Color.white.opacity(0.07)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(Color.white.opacity(isHovered ? 0.14 : 0.06), lineWidth: 0.6)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(isHovered ? 0.34 : 0.22),
+                            Color.white.opacity(isHovered ? 0.14 : 0.08)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.75
+                )
         )
         .onHover { isHovered = $0 }
     }
@@ -931,9 +1076,9 @@ private struct IslandTaskRow: View {
 
     private var appTint: Color {
         switch task.app {
-        case .antigravity: return Color(red: 0.48, green: 0.68, blue: 1.0)
-        case .codex: return Color(red: 0.30, green: 0.90, blue: 0.84)
-        case .claude: return Color(red: 1.0, green: 0.68, blue: 0.42)
+        case .antigravity: return Color(red: 0.56, green: 0.76, blue: 1.0)
+        case .codex: return Color(red: 0.34, green: 0.94, blue: 0.88)
+        case .claude: return Color(red: 1.0, green: 0.72, blue: 0.48)
         }
     }
 

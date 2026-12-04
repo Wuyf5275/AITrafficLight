@@ -178,11 +178,33 @@ enum SnapshotPreviewRenderer {
 
         let size = IslandMetrics.expandedIslandSize(for: coord)
         return ZStack(alignment: .top) {
-            LinearGradient(
-                colors: [Color(red: 0.16, green: 0.22, blue: 0.38), Color(red: 0.08, green: 0.10, blue: 0.17)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
+            // Vibrant macOS desktop wallpaper backdrop to showcase real frosted glass translucency
+            ZStack {
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.16, green: 0.28, blue: 0.58),
+                        Color(red: 0.42, green: 0.22, blue: 0.56),
+                        Color(red: 0.14, green: 0.36, blue: 0.52)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                Circle()
+                    .fill(Color(red: 0.98, green: 0.48, blue: 0.62).opacity(0.55))
+                    .frame(width: 260, height: 260)
+                    .blur(radius: 46)
+                    .offset(x: -120, y: -60)
+                Circle()
+                    .fill(Color(red: 0.28, green: 0.78, blue: 0.98).opacity(0.55))
+                    .frame(width: 280, height: 280)
+                    .blur(radius: 48)
+                    .offset(x: 130, y: 80)
+                Circle()
+                    .fill(Color(red: 0.98, green: 0.76, blue: 0.36).opacity(0.40))
+                    .frame(width: 200, height: 200)
+                    .blur(radius: 42)
+                    .offset(x: -40, y: 150)
+            }
 
             DynamicIslandView(
                 coordinator: coord,
