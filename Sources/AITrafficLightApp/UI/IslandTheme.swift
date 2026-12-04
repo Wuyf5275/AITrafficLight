@@ -55,7 +55,7 @@ public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .minimalCat: return "布偶小猫"
         case .pixelPet: return "像素萌宠"
-        case .mochiGhost: return "软萌团子"
+        case .mochiGhost: return "爱心小鸡"
         case .appleAura: return "苹果光效"
         case .deepseekWhale: return "大肥鱼"
         }
@@ -65,7 +65,7 @@ public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .minimalCat: return "海双布偶猫"
         case .pixelPet: return "复古像素柴犬"
-        case .mochiGhost: return "软萌小团子"
+        case .mochiGhost: return "元气爱心小鸡"
         case .appleAura: return "苹果极简光效"
         case .deepseekWhale: return "DeepSeek 大肥鱼"
         }
@@ -75,7 +75,7 @@ public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .minimalCat: return "cat.fill"
         case .pixelPet: return "pawprint.fill"
-        case .mochiGhost: return "sparkles"
+        case .mochiGhost: return "bird.fill"
         case .appleAura: return "waveform.circle.fill"
         case .deepseekWhale: return "water.waves"
         }
@@ -85,7 +85,7 @@ public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .minimalCat: return Color(red: 0.92, green: 0.78, blue: 0.64)
         case .pixelPet: return Color(red: 0.96, green: 0.66, blue: 0.28)
-        case .mochiGhost: return Color(red: 0.78, green: 0.70, blue: 1.0)
+        case .mochiGhost: return Color(red: 1.0, green: 0.34, blue: 0.28)
         case .appleAura: return Color(red: 0.42, green: 0.68, blue: 1.0)
         case .deepseekWhale: return Color(red: 0.30, green: 0.44, blue: 1.0)
         }
@@ -112,13 +112,13 @@ public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
             return "像素柴犬蹲在刘海边发呆"
 
         case (.mochiGhost, .attention):
-            return red > 0 ? "小团子举手：\(red) 条等你确认" : "哎呀！小团子举手找你啦"
+            return red > 0 ? "啾啾！小鸡催你：\(red) 条等你拍板" : "啾啾！小鸡扇翅膀找你啦"
         case (.mochiGhost, .working):
-            return yellow > 0 ? "小团子正忙着推 \(yellow) 个任务" : "小团子转着圈圈努力干活"
+            return yellow > 0 ? "小鸡正迈着小碎步推 \(yellow) 个任务" : "小鸡正扑棱翅膀努力干活"
         case (.mochiGhost, .done):
-            return green > 0 ? "耶！\(green) 个任务亮晶晶完成" : "耶！任务亮晶晶完成啦"
+            return green > 0 ? "咯咯～\(green) 个已完工，送你爱心 ♥" : "咯咯～任务做完啦，送你大爱心 ♥"
         case (.mochiGhost, .idle):
-            return "小团子漂浮在刘海里放空"
+            return "小鸡抱着爱心打盹中 zZz"
 
         case (.appleAura, .attention):
             return red > 0 ? "\(red) 个 AI 会话等待你的确认" : "有 AI 会话等待你的确认"
@@ -151,7 +151,7 @@ public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .minimalCat: return "点我摸摸头 · 支持 Gemini / Codex / Claude"
         case .pixelPet: return "点我丢飞盘 · 支持 Gemini / Codex / Claude"
-        case .mochiGhost: return "点我戳一戳 · 支持 Gemini / Codex / Claude"
+        case .mochiGhost: return "点我收爱心 · 支持 Gemini / Codex / Claude"
         case .appleAura: return "实时监听 Gemini / Codex / Claude 会话"
         case .deepseekWhale: return "点我戳呆毛 · 支持 Gemini / Codex / Claude"
         }
@@ -165,7 +165,7 @@ public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
         case .pixelPet:
             pool = ["摇尾巴！心情值 +10 ★", "汪！随时准备帮你提醒！", "转了个圈圈，状态满格！"]
         case .mochiGhost:
-            pool = ["duang～被戳得弹起来啦！", "嘻嘻，我帮你守着刘海呢！", "软乎乎～能量补满啦！"]
+            pool = ["啾啾～送你一颗大爱心 ♥", "鸡冠晃一晃，元气补满啦！", "咯咯～正帮你盯着进度呢！"]
         case .appleAura:
             pool = ["状态波段已同步 · 一切正常", "正在静默守候你的 AI 会话", "流畅运行中"]
         case .deepseekWhale:

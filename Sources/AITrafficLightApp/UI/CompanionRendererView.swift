@@ -668,150 +668,349 @@ struct CompanionRendererView: View {
         }
     }
 
-    // MARK: - 3. 软萌团子 (Chibi Mochi Ghost)
+    // MARK: - 3. 元气爱心小鸡 (60fps Multi-Part Rigged Heart Chick)
 
     private func drawMochiGhost(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, mood: IslandMood, poke: Double) {
         let m = computePetMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke)
         let cx = w * 0.50 + m.offsetX
-        let cy = s * 0.52 + m.offsetY
+        let cy = s * 0.55 + m.offsetY
 
-        // Squash & stretch on active bounce or poke
-        let squash: CGFloat = (mood == .done || mood == .working || poke > 0.1) ? CGFloat(sin(t * 8.5)) * 0.055 : 0
-        let halfW = s * 0.30 * (1.0 + squash)
-        let topY = cy - s * 0.32 * (1.0 - squash)
-        let hemY = cy + s * 0.25
+        // Palette matched directly to the user's heart-chick reference
+        let chickYellow = Color(red: 1.0, green: 0.82, blue: 0.35)
+        let chickGoldLight = Color(red: 1.0, green: 0.89, blue: 0.54)
+        let orangeStroke = Color(red: 0.82, green: 0.48, blue: 0.10)
+        let tailOrange = Color(red: 1.0, green: 0.61, blue: 0.14)
+        let heartRed = Color(red: 0.88, green: 0.19, blue: 0.12)
+        let heartDarkStroke = Color(red: 0.64, green: 0.11, blue: 0.06)
+        let feetBrown = Color(red: 0.48, green: 0.33, blue: 0.22)
+        let feetOutline = Color(red: 0.31, green: 0.20, blue: 0.13)
+        let beakOrange = Color(red: 1.0, green: 0.63, blue: 0.12)
+        let darkInk = Color(red: 0.09, green: 0.08, blue: 0.08)
+        let strokeW = max(0.85, s * 0.028)
 
-        // Soft ambient glow
+        // Soft warm ambient halo following the chick
         let glowColor: Color
         switch mood {
-        case .idle: glowColor = Color(red: 0.76, green: 0.68, blue: 1.0).opacity(0.24)
-        case .working: glowColor = Color(red: 0.42, green: 0.80, blue: 1.0).opacity(0.32)
-        case .attention: glowColor = Color(red: 1.0, green: 0.36, blue: 0.42).opacity(0.36)
-        case .done: glowColor = Color(red: 0.26, green: 0.90, blue: 0.62).opacity(0.34)
+        case .idle: glowColor = Color(red: 1.0, green: 0.78, blue: 0.30).opacity(0.18)
+        case .working: glowColor = Color(red: 1.0, green: 0.72, blue: 0.22).opacity(0.32)
+        case .attention: glowColor = Color(red: 1.0, green: 0.32, blue: 0.28).opacity(0.36)
+        case .done: glowColor = Color(red: 1.0, green: 0.44, blue: 0.46).opacity(0.34)
         }
+        let glowR = s * 0.48
         ctx.fill(
-            Path(ellipseIn: CGRect(x: cx - s * 0.42, y: cy - s * 0.40, width: s * 0.84, height: s * 0.80)),
-            with: .radialGradient(Gradient(colors: [glowColor, .clear]), center: CGPoint(x: cx, y: cy), startRadius: s * 0.04, endRadius: s * 0.42)
+            Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
+            with: .radialGradient(Gradient(colors: [glowColor, .clear]), center: CGPoint(x: cx, y: cy), startRadius: s * 0.04, endRadius: glowR)
         )
 
-        // Cute stubby arms (raised on attention/done/poke!)
-        let armLift: CGFloat = (mood == .attention || mood == .done || poke > 0.2) ? -s * 0.11 : CGFloat(sin(t * 4.0)) * s * 0.025
-        for sign: CGFloat in [-1, 1] {
-            let armRect = CGRect(
-                x: cx + sign * (halfW + s * 0.01) - s * 0.06,
-                y: cy + s * 0.02 + armLift,
-                width: s * 0.12,
-                height: s * 0.09
+        // Attention radar ripple ring
+        if mood == .attention {
+            let rp = CGFloat(t.truncatingRemainder(dividingBy: 1.05) / 1.05)
+            let rr = s * (0.28 + rp * 0.28)
+            ctx.stroke(
+                Path(ellipseIn: CGRect(x: cx - rr, y: cy - rr, width: rr * 2, height: rr * 2)),
+                with: .color(IslandMood.attention.accentColor.opacity(Double(1.0 - rp) * 0.65)),
+                lineWidth: max(0.9, s * 0.03)
             )
-            ctx.fill(Path(ellipseIn: armRect), with: .color(Color(red: 0.95, green: 0.94, blue: 1.0)))
         }
 
-        // Marshmallow dome + animated wavy 3-scallop bottom hem
-        let waveSpeed = mood == .working ? 7.5 : 3.4
-        let w1 = CGFloat(sin(t * waveSpeed)) * s * 0.04
-        let w2 = CGFloat(sin(t * waveSpeed + 2.1)) * s * 0.04
-        let w3 = CGFloat(sin(t * waveSpeed + 4.2)) * s * 0.04
+        // Trailing golden sparks / mini hearts when trotting in .working
+        if mood == .working {
+            drawMotionTrail(ctx: &ctx, cx: cx, cy: cy, s: s, facing: m.facing, t: t, color: Color(red: 1.0, green: 0.80, blue: 0.28), isBubbles: false)
+        }
 
-        var body = Path()
-        body.move(to: CGPoint(x: cx - halfW, y: hemY))
-        body.addLine(to: CGPoint(x: cx - halfW, y: cy - s * 0.04))
-        body.addCurve(
-            to: CGPoint(x: cx + halfW, y: cy - s * 0.04),
-            control1: CGPoint(x: cx - halfW, y: topY - s * 0.05),
-            control2: CGPoint(x: cx + halfW, y: topY - s * 0.05)
-        )
-        body.addLine(to: CGPoint(x: cx + halfW, y: hemY))
-        // 3 scalloped waves from right to left
-        let segW = (halfW * 2) / 3.0
-        body.addQuadCurve(
-            to: CGPoint(x: cx + halfW - segW, y: hemY),
-            control: CGPoint(x: cx + halfW - segW * 0.5, y: hemY + s * 0.095 + w1)
-        )
-        body.addQuadCurve(
-            to: CGPoint(x: cx + halfW - segW * 2, y: hemY),
-            control: CGPoint(x: cx + halfW - segW * 1.5, y: hemY + s * 0.095 + w2)
-        )
-        body.addQuadCurve(
-            to: CGPoint(x: cx - halfW, y: hemY),
-            control: CGPoint(x: cx - halfW + segW * 0.5, y: hemY + s * 0.095 + w3)
-        )
-        body.closeSubpath()
+        // Secondary animated physics parameters for independent body parts!
+        let heartBeatCycle = t.truncatingRemainder(dividingBy: mood == .done ? 0.85 : (mood == .working ? 1.1 : 1.55))
+        let lubDub: CGFloat = (heartBeatCycle < 0.16)
+            ? CGFloat(sin(heartBeatCycle / 0.16 * .pi)) * 0.12
+            : ((heartBeatCycle >= 0.20 && heartBeatCycle < 0.34) ? CGFloat(sin((heartBeatCycle - 0.20) / 0.14 * .pi)) * 0.08 : 0)
+        let combBounce = Double(sin(t * (mood == .working ? 10.0 : (mood == .attention ? 12.0 : 3.6)) - 0.65)) * (mood == .idle ? 0.06 : 0.16)
+        let tailWag = Double(sin(t * (mood == .working ? 11.0 : (mood == .done ? 9.5 : 3.2)))) * (mood == .idle ? 0.08 : 0.20)
 
-        let bodyGrad = Gradient(colors: [
-            Color.white,
-            mood == .attention
-                ? Color(red: 1.0, green: 0.88, blue: 0.90)
-                : Color(red: 0.90, green: 0.88, blue: 1.0)
-        ])
-        ctx.fill(body, with: .linearGradient(bodyGrad, startPoint: CGPoint(x: cx, y: topY), endPoint: CGPoint(x: cx, y: hemY + s * 0.08)))
-
-        // Rosy blush cheeks
-        let blush = Color(red: 1.0, green: 0.56, blue: 0.72).opacity(0.65)
-        ctx.fill(Path(ellipseIn: CGRect(x: cx - s * 0.21, y: cy + s * 0.02, width: s * 0.10, height: s * 0.06)), with: .color(blush))
-        ctx.fill(Path(ellipseIn: CGRect(x: cx + s * 0.11, y: cy + s * 0.02, width: s * 0.10, height: s * 0.06)), with: .color(blush))
-
-        // Kawaii face
-        let dark = Color(red: 0.14, green: 0.13, blue: 0.22)
-        let eyeY = cy - s * 0.045
-        let eyeSep = s * 0.11
-
-        if mood == .idle && poke <= 0.1 {
-            // Sleepy soft dashes
-            for sign: CGFloat in [-1, 1] {
-                var dash = Path()
-                let ex = cx + sign * eyeSep
-                dash.move(to: CGPoint(x: ex - s * 0.045, y: eyeY))
-                dash.addQuadCurve(to: CGPoint(x: ex + s * 0.045, y: eyeY), control: CGPoint(x: ex, y: eyeY + s * 0.032))
-                ctx.stroke(dash, with: .color(dark), style: StrokeStyle(lineWidth: max(1.2, s * 0.045), lineCap: .round))
-            }
-            drawSleepingZ(ctx: &ctx, origin: CGPoint(x: cx + s * 0.28, y: topY + s * 0.04), s: s, t: t)
-        } else if mood == .done || poke > 0.25 {
-            for sign: CGFloat in [-1, 1] {
-                var happy = Path()
-                let ex = cx + sign * eyeSep
-                happy.move(to: CGPoint(x: ex - s * 0.05, y: eyeY + s * 0.015))
-                happy.addQuadCurve(to: CGPoint(x: ex + s * 0.05, y: eyeY + s * 0.015), control: CGPoint(x: ex, y: eyeY - s * 0.058))
-                ctx.stroke(happy, with: .color(dark), style: StrokeStyle(lineWidth: max(1.3, s * 0.048), lineCap: .round))
-            }
-            // Cute open happy smile
-            var smile = Path()
-            smile.move(to: CGPoint(x: cx - s * 0.05, y: cy + s * 0.045))
-            smile.addQuadCurve(to: CGPoint(x: cx + s * 0.05, y: cy + s * 0.045), control: CGPoint(x: cx, y: cy + s * 0.115))
-            ctx.stroke(smile, with: .color(dark), style: StrokeStyle(lineWidth: max(1.1, s * 0.038), lineCap: .round))
-
-            if mood == .done {
-                drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.34, y: topY + s * 0.06), radius: s * 0.08, color: Color(red: 0.35, green: 0.94, blue: 0.68), t: t)
-                drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + s * 0.34, y: topY + s * 0.02), radius: s * 0.09, color: Color(red: 1.0, green: 0.86, blue: 0.34), t: t + 0.9)
-            }
+        let leftFootLift: CGFloat
+        let rightFootLift: CGFloat
+        if mood == .working {
+            leftFootLift = CGFloat(max(0, sin(t * 14.0))) * s * 0.085
+            rightFootLift = CGFloat(max(0, sin(t * 14.0 + .pi))) * s * 0.085
+        } else if mood == .attention || mood == .done {
+            let kick = CGFloat(abs(sin(t * 10.0))) * s * 0.045
+            leftFootLift = kick
+            rightFootLift = kick
         } else {
-            // Big glossy eyes
-            let r = mood == .attention ? s * 0.058 : s * 0.052
-            for sign: CGFloat in [-1, 1] {
-                let ex = cx + sign * eyeSep
-                ctx.fill(Path(ellipseIn: CGRect(x: ex - r, y: eyeY - r, width: r * 2, height: r * 2)), with: .color(dark))
-                ctx.fill(Path(ellipseIn: CGRect(x: ex - r * 0.55, y: eyeY - r * 0.65, width: r * 0.72, height: r * 0.72)), with: .color(.white))
-            }
-            if mood == .attention {
-                // Cute startled 'o' mouth
-                ctx.fill(Path(ellipseIn: CGRect(x: cx - s * 0.036, y: cy + s * 0.045, width: s * 0.072, height: s * 0.072)), with: .color(Color(red: 0.96, green: 0.36, blue: 0.44)))
-                drawAlertBadge(ctx: &ctx, center: CGPoint(x: cx + s * 0.32, y: topY + s * 0.06), radius: s * 0.125, t: t)
-            } else {
-                // Gentle smile + orbiting work sparkles
-                var smile = Path()
-                smile.move(to: CGPoint(x: cx - s * 0.04, y: cy + s * 0.055))
-                smile.addQuadCurve(to: CGPoint(x: cx + s * 0.04, y: cy + s * 0.055), control: CGPoint(x: cx, y: cy + s * 0.09))
-                ctx.stroke(smile, with: .color(dark), style: StrokeStyle(lineWidth: max(1.0, s * 0.032), lineCap: .round))
+            leftFootLift = 0
+            rightFootLift = 0
+        }
 
-                // Orbiting work light orbs circling cleanly above the crown (never blocking face)
-                for idx in 0..<2 {
-                    let angle = t * 4.2 + Double(idx) * .pi
-                    let ox = cx + CGFloat(cos(angle)) * s * 0.36
-                    let oy = topY + s * 0.06 + CGFloat(sin(angle)) * s * 0.05
-                    let orbColor = idx == 0 ? Color(red: 0.35, green: 0.85, blue: 1.0) : Color(red: 1.0, green: 0.82, blue: 0.28)
-                    ctx.fill(Path(ellipseIn: CGRect(x: ox - s * 0.045, y: oy - s * 0.045, width: s * 0.09, height: s * 0.09)), with: .color(orbColor))
+        // Draw multi-part rigged chick in local space centered at (cx, cy)
+        ctx.drawLayer { layerCtx in
+            layerCtx.translateBy(x: cx, y: cy)
+            layerCtx.rotate(by: Angle(radians: m.tiltRad * 0.85))
+            layerCtx.scaleBy(x: m.scaleX * m.facing, y: m.scaleY)
+
+            // 1. Two cute brown 3-toed feet (with alternating running kicks!)
+            drawChickFoot(ctx: &layerCtx, x: -s * 0.10, y: s * 0.34 - leftFootLift, s: s, fill: feetBrown, stroke: feetOutline, lw: strokeW * 0.85)
+            drawChickFoot(ctx: &layerCtx, x: s * 0.10, y: s * 0.34 - rightFootLift, s: s, fill: feetBrown, stroke: feetOutline, lw: strokeW * 0.85)
+
+            // 2. Three fan-shaped orange tail feathers peeking out on the left (independently wagging!)
+            layerCtx.drawLayer { tailCtx in
+                tailCtx.translateBy(x: -s * 0.22, y: s * 0.06)
+                tailCtx.rotate(by: Angle(radians: tailWag))
+                let featherSpecs: [(angle: Double, length: CGFloat, width: CGFloat)] = [
+                    (-1.95, s * 0.25, s * 0.105),
+                    (-2.45, s * 0.23, s * 0.10),
+                    (-2.98, s * 0.17, s * 0.09)
+                ]
+                for f in featherSpecs {
+                    tailCtx.drawLayer { fCtx in
+                        fCtx.rotate(by: Angle(radians: f.angle))
+                        let pill = Path(roundedRect: CGRect(x: -f.width * 0.5, y: -f.length, width: f.width, height: f.length), cornerRadius: f.width * 0.5)
+                        fCtx.fill(pill, with: .color(tailOrange))
+                        fCtx.stroke(pill, with: .color(orangeStroke), lineWidth: strokeW * 0.9)
+                    }
                 }
             }
+
+            // 3. Big tilted Red Heart-Shaped Comb on upper-left of head (secondary spring wiggle!)
+            layerCtx.drawLayer { combCtx in
+                combCtx.translateBy(x: -s * 0.06, y: -s * 0.28)
+                combCtx.rotate(by: Angle(radians: -0.58 + combBounce))
+                let combPath = makeHeartPath(center: CGPoint(x: 0, y: -s * 0.11), width: s * 0.34, height: s * 0.30)
+                combCtx.fill(combPath, with: .color(heartRed))
+                combCtx.stroke(combPath, with: .color(heartDarkStroke), lineWidth: strokeW * 0.95)
+            }
+
+            // 4. Plump egg-shaped golden chick body
+            var body = Path()
+            body.move(to: CGPoint(x: 0, y: -s * 0.31))
+            body.addCurve(
+                to: CGPoint(x: s * 0.29, y: s * 0.06),
+                control1: CGPoint(x: s * 0.19, y: -s * 0.31),
+                control2: CGPoint(x: s * 0.29, y: -s * 0.12)
+            )
+            body.addCurve(
+                to: CGPoint(x: 0, y: s * 0.34),
+                control1: CGPoint(x: s * 0.29, y: s * 0.24),
+                control2: CGPoint(x: s * 0.16, y: s * 0.34)
+            )
+            body.addCurve(
+                to: CGPoint(x: -s * 0.29, y: s * 0.06),
+                control1: CGPoint(x: -s * 0.16, y: s * 0.34),
+                control2: CGPoint(x: -s * 0.29, y: s * 0.24)
+            )
+            body.addCurve(
+                to: CGPoint(x: 0, y: -s * 0.31),
+                control1: CGPoint(x: -s * 0.29, y: -s * 0.12),
+                control2: CGPoint(x: -s * 0.19, y: -s * 0.31)
+            )
+            body.closeSubpath()
+
+            layerCtx.fill(
+                body,
+                with: .linearGradient(
+                    Gradient(colors: [chickGoldLight, chickYellow]),
+                    startPoint: CGPoint(x: 0, y: -s * 0.30),
+                    endPoint: CGPoint(x: 0, y: s * 0.34)
+                )
+            )
+            layerCtx.stroke(body, with: .color(orangeStroke), lineWidth: strokeW)
+
+            // 5. Soft warm peach-orange blush cheeks
+            let blushOpacity: Double = (mood == .done || poke > 0.2) ? 0.85 : 0.65
+            for sign: CGFloat in [-1, 1] {
+                let bx = sign * s * 0.145
+                let by = -s * 0.10
+                let br = s * 0.095
+                layerCtx.fill(
+                    Path(ellipseIn: CGRect(x: bx - br, y: by - br * 0.65, width: br * 2, height: br * 1.3)),
+                    with: .radialGradient(
+                        Gradient(colors: [Color(red: 1.0, green: 0.48, blue: 0.14).opacity(blushOpacity), .clear]),
+                        center: CGPoint(x: bx, y: by),
+                        startRadius: 0,
+                        endRadius: br
+                    )
+                )
+            }
+
+            // 6. Expressive Eyes (natural blink, sleeping arcs, happy ^ ^, wide alert!)
+            let eyeY = -s * 0.175
+            let eyeSep = s * 0.082
+            let blinkCycle = t.truncatingRemainder(dividingBy: 3.5)
+            let isBlinking = (mood == .working) && blinkCycle > 3.34
+
+            if mood == .idle && poke <= 0.1 {
+                for sign: CGFloat in [-1, 1] {
+                    var arc = Path()
+                    let ex = sign * eyeSep
+                    arc.move(to: CGPoint(x: ex - s * 0.042, y: eyeY))
+                    arc.addQuadCurve(to: CGPoint(x: ex + s * 0.042, y: eyeY), control: CGPoint(x: ex, y: eyeY + s * 0.048))
+                    layerCtx.stroke(arc, with: .color(darkInk), style: StrokeStyle(lineWidth: max(1.1, s * 0.040), lineCap: .round))
+                }
+            } else if mood == .done || poke > 0.22 {
+                for sign: CGFloat in [-1, 1] {
+                    var happy = Path()
+                    let ex = sign * eyeSep
+                    happy.move(to: CGPoint(x: ex - s * 0.044, y: eyeY + s * 0.015))
+                    happy.addQuadCurve(to: CGPoint(x: ex + s * 0.044, y: eyeY + s * 0.015), control: CGPoint(x: ex, y: eyeY - s * 0.055))
+                    layerCtx.stroke(happy, with: .color(darkInk), style: StrokeStyle(lineWidth: max(1.2, s * 0.044), lineCap: .round))
+                }
+            } else {
+                let eyeW = s * 0.068
+                let eyeH = isBlinking ? s * 0.018 : (mood == .attention ? s * 0.105 : s * 0.092)
+                for sign: CGFloat in [-1, 1] {
+                    let ex = sign * eyeSep
+                    layerCtx.fill(
+                        Path(ellipseIn: CGRect(x: ex - eyeW * 0.5, y: eyeY - eyeH * 0.5, width: eyeW, height: eyeH)),
+                        with: .color(darkInk)
+                    )
+                    if !isBlinking && s >= 30 {
+                        let gr = s * 0.018
+                        layerCtx.fill(
+                            Path(ellipseIn: CGRect(x: ex - eyeW * 0.20, y: eyeY - eyeH * 0.30, width: gr * 1.4, height: gr * 1.4)),
+                            with: .color(.white.opacity(0.92))
+                        )
+                    }
+                }
+            }
+
+            // 7. Golden-orange Diamond Beak (opens and chirps during attention!)
+            let beakY = -s * 0.10
+            let chirpOpen: CGFloat = (mood == .attention) ? CGFloat(abs(sin(t * 14.0))) * s * 0.032 : 0
+            var beak = Path()
+            beak.move(to: CGPoint(x: 0, y: beakY - s * 0.045 - chirpOpen * 0.35))
+            beak.addLine(to: CGPoint(x: s * 0.058, y: beakY))
+            beak.addLine(to: CGPoint(x: 0, y: beakY + s * 0.048 + chirpOpen))
+            beak.addLine(to: CGPoint(x: -s * 0.058, y: beakY))
+            beak.closeSubpath()
+            layerCtx.fill(beak, with: .color(beakOrange))
+            layerCtx.stroke(beak, with: .color(orangeStroke), lineWidth: strokeW * 0.78)
+            if chirpOpen > s * 0.01 {
+                layerCtx.fill(
+                    Path(ellipseIn: CGRect(x: -s * 0.025, y: beakY - chirpOpen * 0.15, width: s * 0.05, height: chirpOpen * 0.9)),
+                    with: .color(heartRed)
+                )
+            }
+
+            // 8. Big Plump Red Heart hugged on its chest (beating with genuine lub-dub pulse!)
+            let heartScale = 1.0 + lubDub + CGFloat(poke) * 0.12
+            let heartCenter = CGPoint(x: 0, y: s * 0.115)
+            layerCtx.drawLayer { hCtx in
+                hCtx.translateBy(x: heartCenter.x, y: heartCenter.y)
+                hCtx.scaleBy(x: heartScale, y: heartScale)
+                let bigHeart = makeHeartPath(center: .zero, width: s * 0.46, height: s * 0.40)
+                hCtx.fill(bigHeart, with: .color(heartRed))
+                hCtx.stroke(bigHeart, with: .color(heartDarkStroke), lineWidth: strokeW * 0.95)
+            }
+
+            // 9. Two Chubby Yellow Wings (hugging tight in idle/done, flapping lively in working/attention!)
+            let wingFlap: Double
+            switch mood {
+            case .idle:
+                wingFlap = Double(sin(t * 2.1)) * 0.05
+            case .working:
+                wingFlap = Double(sin(t * 14.0)) * 0.36
+            case .attention:
+                wingFlap = -0.45 + Double(sin(t * 18.0)) * 0.46
+            case .done:
+                wingFlap = Double(sin(t * 8.0)) * 0.16 - Double(lubDub) * 0.8
+            }
+            let pokeFlap = -poke * 0.42
+
+            for sign: CGFloat in [-1, 1] {
+                layerCtx.drawLayer { wCtx in
+                    wCtx.translateBy(x: sign * s * 0.25, y: s * 0.06)
+                    wCtx.rotate(by: Angle(radians: Double(sign) * (wingFlap + pokeFlap)))
+                    let wingRect = CGRect(
+                        x: sign < 0 ? -s * 0.08 : -s * 0.16,
+                        y: -s * 0.075,
+                        width: s * 0.24,
+                        height: s * 0.155
+                    )
+                    let wingPath = Path(roundedRect: wingRect, cornerRadius: s * 0.078)
+                    wCtx.fill(wingPath, with: .color(chickYellow))
+                    wCtx.stroke(wingPath, with: .color(orangeStroke), lineWidth: strokeW * 0.9)
+                }
+            }
+
+            // 10. Signature twin little orange wiggle/heartbeat arcs beside the right side of the heart!
+            if mood == .done || lubDub > 0.03 || poke > 0.1 {
+                let arcAlpha = mood == .done ? 0.95 : Double(min(1.0, lubDub * 9.0 + poke))
+                let arcStyle = StrokeStyle(lineWidth: max(0.95, s * 0.032), lineCap: .round)
+                var a1 = Path()
+                a1.move(to: CGPoint(x: s * 0.26, y: -s * 0.045))
+                a1.addQuadCurve(to: CGPoint(x: s * 0.30, y: -s * 0.005), control: CGPoint(x: s * 0.295, y: -s * 0.035))
+                var a2 = Path()
+                a2.move(to: CGPoint(x: s * 0.29, y: -s * 0.08))
+                a2.addQuadCurve(to: CGPoint(x: s * 0.345, y: -s * 0.025), control: CGPoint(x: s * 0.34, y: -s * 0.065))
+                layerCtx.stroke(a1, with: .color(tailOrange.opacity(arcAlpha)), style: arcStyle)
+                layerCtx.stroke(a2, with: .color(tailOrange.opacity(arcAlpha)), style: arcStyle)
+            }
         }
+
+        // Floating mood overlays anchored dynamically to the moving chick
+        switch mood {
+        case .idle:
+            drawSleepingZ(ctx: &ctx, origin: CGPoint(x: cx + s * 0.32, y: cy - s * 0.28), s: s, t: t)
+            drawSleepingZ(ctx: &ctx, origin: CGPoint(x: cx + s * 0.40, y: cy - s * 0.35), s: s * 0.80, t: t + 1.35)
+
+        case .working:
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + m.facing * s * 0.34, y: cy - s * 0.30), radius: s * 0.065, color: Color(red: 1.0, green: 0.86, blue: 0.30), t: t * 1.3)
+
+        case .attention:
+            drawAlertBadge(ctx: &ctx, center: CGPoint(x: cx + s * 0.35, y: cy - s * 0.32), radius: s * 0.125, t: t)
+
+        case .done:
+            // Rising mini floating red hearts + golden celebration sparkles!
+            let hp = CGFloat(t.truncatingRemainder(dividingBy: 1.6) / 1.6)
+            let heartRise = makeHeartPath(
+                center: CGPoint(x: cx + s * 0.33 + CGFloat(sin(t * 5.0)) * s * 0.03, y: cy - s * 0.22 - hp * s * 0.24),
+                width: s * 0.14,
+                height: s * 0.12
+            )
+            ctx.fill(heartRise, with: .color(heartRed.opacity(Double(sin(Double(hp) * .pi)) * 0.95)))
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.35, y: cy - s * 0.26), radius: s * 0.085, color: Color(red: 1.0, green: 0.86, blue: 0.30), t: t)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + s * 0.36, y: cy - s * 0.32), radius: s * 0.075, color: Color(red: 0.34, green: 0.94, blue: 0.65), t: t + 0.9)
+        }
+    }
+
+    private func makeHeartPath(center: CGPoint, width: CGFloat, height: CGFloat) -> Path {
+        let x = center.x
+        let y = center.y
+        let hw = width * 0.5
+        let hh = height * 0.5
+        var p = Path()
+        p.move(to: CGPoint(x: x, y: y + hh))
+        p.addCurve(
+            to: CGPoint(x: x - hw, y: y - hh * 0.22),
+            control1: CGPoint(x: x - hw * 0.95, y: y + hh * 0.45),
+            control2: CGPoint(x: x - hw * 1.05, y: y - hh * 0.05)
+        )
+        p.addCurve(
+            to: CGPoint(x: x, y: y - hh * 0.44),
+            control1: CGPoint(x: x - hw * 0.95, y: y - hh * 1.05),
+            control2: CGPoint(x: x - hw * 0.15, y: y - hh * 1.02)
+        )
+        p.addCurve(
+            to: CGPoint(x: x + hw, y: y - hh * 0.22),
+            control1: CGPoint(x: x + hw * 0.15, y: y - hh * 1.02),
+            control2: CGPoint(x: x + hw * 0.95, y: y - hh * 1.05)
+        )
+        p.addCurve(
+            to: CGPoint(x: x, y: y + hh),
+            control1: CGPoint(x: x + hw * 1.05, y: y - hh * 0.05),
+            control2: CGPoint(x: x + hw * 0.95, y: y + hh * 0.45)
+        )
+        p.closeSubpath()
+        return p
+    }
+
+    private func drawChickFoot(ctx: inout GraphicsContext, x: CGFloat, y: CGFloat, s: CGFloat, fill: Color, stroke: Color, lw: CGFloat) {
+        let stem = Path(roundedRect: CGRect(x: x - s * 0.028, y: y - s * 0.06, width: s * 0.056, height: s * 0.095), cornerRadius: s * 0.02)
+        ctx.fill(stem, with: .color(fill))
+        let toeBar = Path(roundedRect: CGRect(x: x - s * 0.082, y: y + s * 0.005, width: s * 0.164, height: s * 0.052), cornerRadius: s * 0.026)
+        ctx.fill(toeBar, with: .color(fill))
+        ctx.stroke(toeBar, with: .color(stroke), lineWidth: lw)
+        let midToe = Path(ellipseIn: CGRect(x: x - s * 0.032, y: y + s * 0.022, width: s * 0.064, height: s * 0.065))
+        ctx.fill(midToe, with: .color(fill))
+        ctx.stroke(midToe, with: .color(stroke), lineWidth: lw)
     }
 
     // MARK: - 4. 苹果光效 (Apple Intelligence Liquid Aura)

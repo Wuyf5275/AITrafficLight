@@ -14,7 +14,7 @@ Switch instantly from the expanded island strip or menu bar. Every companion ani
 
 1. **Bicolor Ragdoll Cat (`海双布偶猫`)** — Custom fluffy seal-bicolor Ragdoll cat with cozy loaf nap, signature serious `"盯"` stare, paw-tap attention alert, and smiling celebration.
 2. **Retro Pixel Shiba (`复古像素柴犬`)** — Razor-sharp pixel-art Shiba Inu with cream eyebrow dots, red bandana, trotting animation, and wagging tail.
-3. **Chibi Mochi Ghost (`软萌小团子`)** — Floating marshmallow ghost with animated scalloped hem, orbiting work sparkles, and raised-arm alerts.
+3. **Heart Chick (`元气爱心小鸡`)** — 60fps multi-part rigged sunny chick with tilted red heart comb, wagging 3 orange tail feathers, flapping chubby wings, pitter-patter running feet, chirping beak, and a beating big red heart.
 4. **Apple Aura (`苹果极简光效`)** — Pure Apple Intelligence iridescent aurora ring + Live Activity equalizer bars (no pet).
 5. **DeepSeek Whale Maid (`DeepSeek 大肥鱼`)** — Blue-haired chibi whale-maid girl with frilly apron, whale-fin ears, and long tail across sleepy idle, focused working, flustered sweatdrop alerts, and cheerful celebration.
 

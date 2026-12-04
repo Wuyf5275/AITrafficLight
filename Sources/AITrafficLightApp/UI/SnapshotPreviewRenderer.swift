@@ -45,9 +45,10 @@ enum SnapshotPreviewRenderer {
                 .foregroundStyle(.white)
 
             filmstripRow(title: "布偶猫 · 进行中（左右弹跳巡逻 + 转身 + 星光拖尾）", theme: .minimalCat, mood: .working, times: frames)
-            filmstripRow(title: "布偶猫 · 待处理（双连跳 + 抬爪挥手提醒）", theme: .minimalCat, mood: .attention, times: [0.08, 0.18, 0.50, 0.82, 1.10])
+            filmstripRow(title: "爱心小鸡 · 进行中（小脚交替碎步跑 + 扇翅膀 + 鸡冠晃动）", theme: .mochiGhost, mood: .working, times: frames)
+            filmstripRow(title: "爱心小鸡 · 待处理（双连跳 + 狂扇翅膀 + 张嘴啾啾喊你）", theme: .mochiGhost, mood: .attention, times: [0.08, 0.18, 0.50, 0.82, 1.10])
+            filmstripRow(title: "爱心小鸡 · 已完成（抱跳动大爱心 + 冒小红心礼花）", theme: .mochiGhost, mood: .done, times: frames)
             filmstripRow(title: "大肥鱼 · 进行中（左右蹦跳转身 + 蓝色泡泡拖尾）", theme: .deepseekWhale, mood: .working, times: frames)
-            filmstripRow(title: "大肥鱼 · 已完成（欢呼雀跃 + 三色星光）", theme: .deepseekWhale, mood: .done, times: frames)
         }
         .padding(22)
         .background(Color(red: 0.09, green: 0.11, blue: 0.16))
@@ -95,7 +96,7 @@ enum SnapshotPreviewRenderer {
                 Text("AI 灵动岛 · 5 款皮肤 × 4 种动态表情")
                     .font(.system(size: 20, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
-                Text("海双布偶猫 · 复古像素柴犬 · 软萌团子 · 苹果极简光效 · DeepSeek 大肥鱼")
+                Text("海双布偶猫 · 复古像素柴犬 · 元气爱心小鸡 · 苹果极简光效 · DeepSeek 大肥鱼")
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.60))
             }
@@ -166,7 +167,7 @@ enum SnapshotPreviewRenderer {
             notchBarDemoRow(label: "海双布偶猫 · 空闲打盹（刘海双耳）", theme: .minimalCat, mood: .idle, mode: .notch)
             notchBarDemoRow(label: "复古像素柴犬 · 进行中（刘海双耳）", theme: .pixelPet, mood: .working, mode: .notch)
             notchBarDemoRow(label: "DeepSeek 大肥鱼 · 待处理+进行中+已完成（刘海双耳）", theme: .deepseekWhale, mood: .attention, mode: .notch)
-            notchBarDemoRow(label: "软萌团子 · 已完成庆祝（顶置灵动岛）", theme: .mochiGhost, mood: .done, mode: .topIsland)
+            notchBarDemoRow(label: "元气爱心小鸡 · 已完成庆祝（顶置灵动岛）", theme: .mochiGhost, mood: .done, mode: .topIsland)
             notchBarDemoRow(label: "苹果极简光效 · 多状态并行（自由悬浮胶囊）", theme: .appleAura, mood: .attention, mode: .floating)
         }
         .padding(26)
