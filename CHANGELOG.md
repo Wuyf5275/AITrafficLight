@@ -10,7 +10,11 @@
 
 ### 2026-12-04
 
-#### Detect Antigravity Tool Approvals & Subagent Waiting Prompts via `raw_summary`
+#### Add `community` Experimental Branch & PR Guidelines
+- **Problem**: Community Pull Requests targeting `main` directly risk introducing experimental or conflicting changes into the stable default branch.
+- **Fix**: Created the `community` experimental branch on GitHub, added bilingual `CONTRIBUTING.md` and `.github/pull_request_template.md` instructing contributors to target `community`, documented the dual-branch workflow in `README.md` and `README.zh-CN.md`, and redirected open PRs `#1`, `#2`, and `#3` to `community`.
+
+#### Detect Antigravity Tool Approvals & Subagent Waiting Prompts via `raw_summary` (`e5dc3c1`)
 - **Problem**: When Gemini (Antigravity) paused for tool/browser/command approval—especially inside a child subagent such as `webview_browser`—the pending approval prompt was not logged to `transcript.jsonl` yet and only lived in `CascadeTrajectorySummary.waiting_steps` (protobuf field 8 of `raw_summary`) on the active conversation or child subagent row, leaving AITrafficLight showing Yellow instead of Red.
 - **Fix**: Added `SQLITE_BLOB` support in `SQLiteReader` and decoded protobuf field 8 (`waiting_steps`) in `AntigravityMonitor` for both top-level conversations and active child subagents (bubbling subagent approvals up to their root conversation), turning the traffic light Red immediately with clear approval reasons.
 
@@ -77,7 +81,11 @@
 
 ### 2026-12-04
 
-#### 修复 Gemini (Antigravity) 与子 Agent 等待审批操作时不亮红灯的问题
+#### 新增 `community` 社区实验分支与 PR 引导规范
+- **问题**：社区贡献者的实验性 PR 直接指向 `main`，容易对稳定主线造成侵入或冲突。
+- **修复**：在 GitHub 建立 `community` 社区实验分支，新增中英文双语 `CONTRIBUTING.md` 与 `.github/pull_request_template.md` 引导后续 PR 默认提交到 `community`，同步更新中英文 README，并将现有开放 PR `#1`、`#2`、`#3` 的目标分支统一切换至 `community`（完全不影响 `main`）。
+
+#### 修复 Gemini (Antigravity) 与子 Agent 等待审批操作时不亮红灯的问题（`e5dc3c1`）
 - **问题**：当 Antigravity 在主对话或子 Agent（例如 `webview_browser` 浏览器操作、`run_command` 终端命令）中暂停等待用户审批时，待审批状态尚未写入 `transcript.jsonl`，而是保存在 `conversation_summaries.raw_summary`（`CascadeTrajectorySummary` protobuf 的第 8 号字段 `waiting_steps`），甚至只记录在子 Agent 这一行上，导致外层只显示黄灯不亮红灯。
 - **修复**：在 `SQLiteReader` 新增 `SQLITE_BLOB` 读取支持，并在 `AntigravityMonitor` 解析 `raw_summary` 第 8 号字段 `waiting_steps`，同时将活跃子 Agent 的待审批状态向上汇总到所属主对话，实现秒级精准亮红灯。
 

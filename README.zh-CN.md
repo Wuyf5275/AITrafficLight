@@ -153,6 +153,13 @@ AITrafficLight/
 
 ---
 
+## 🤝 参与贡献与社区实验分支（`community`）
+
+- **`main`**：纯净稳定主分支，确保所有用户拉取即稳定可用。
+- **`community`**：社区实验分支，专门接收大家提交的新特性、个性化皮肤与更多 AI 客户端集成；欢迎直接向 **`community`** 分支发起 Pull Request，详见 [CONTRIBUTING.md](./CONTRIBUTING.md#简体中文)。
+
+---
+
 ## 📄 License
 
 [MIT License](./LICENSE)

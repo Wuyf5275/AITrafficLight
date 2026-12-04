@@ -155,6 +155,13 @@ AITrafficLight/
 
 ---
 
+## 🤝 Contributing & Experimental Branch (`community`)
+
+- **`main`**: Clean, stable release branch maintained by the repository owner.
+- **`community`**: Open experimental branch for community features, themes/skins, and additional AI app integrations. Please target **`community`** when opening a Pull Request — see [CONTRIBUTING.md](./CONTRIBUTING.md#english) for details.
+
+---
+
 ## 📄 License
 
 [MIT License](./LICENSE)
