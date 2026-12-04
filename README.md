@@ -55,6 +55,19 @@ When you run several long-running AI conversations across different desktop apps
 
 ---
 
+## 🆕 Recent Updates & Bug Fixes
+
+- **Fixed lights going dark when AI apps idle or across Space switches**: Added read-only `?mode=ro&immutable=1` fallback when SQLite WAL checkpoints remove `-shm`/`-wal` (preventing `SQLITE_CANTOPEN`), retained the last good DB snapshot on transient read errors, and preserved Codex Cloud (`☁️`) snapshots when switching macOS Spaces.
+- **Fixed clicking tasks not jumping to the exact conversation**: Added `AntigravityAccessibilityJumper` to click matching sidebar `AXLink` (`/c/<id>`) items in Antigravity, fixed Claude Code CLI UUID routing (`claude://resume?session=<uuid>`), and hardened Codex multi-window & truncated-title sidebar clicking.
+- **Fixed background polling pauses (macOS App Nap)**: Disabled App Nap (`NSAppSleepDisabled` + `beginActivity`), added `250ms` AX IPC timeouts, and added instant refresh when switching apps or Spaces.
+- **Fixed washed-out drawer over white/light screens**: Forced `.darkAqua` smoked-glass styling and higher-contrast labels/badges.
+- **Added Codex Cloud (`☁️`) support & async prompt tracking**: Added Codex sidebar Accessibility detection for Cloud tasks, fixed `request_user_input_async` clearing Red too early, and renamed the Red filter to **待处理**.
+- **Clarified Accessibility refresh on updates**: After pulling updates (`git pull`) and rebuilding, users must remove (`-`) and re-add (`+`) the app in Accessibility settings rather than toggling the switch off and on.
+
+> Full version history: [CHANGELOG.md](./CHANGELOG.md#english)
+
+---
+
 ## 🏗️ Architecture
 
 ```mermaid
