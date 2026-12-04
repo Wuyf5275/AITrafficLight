@@ -1,8 +1,24 @@
 import AppKit
 import SwiftUI
 
-private enum CompanionSpriteStore {
+enum DuoduoActionKey: String {
+    case run = "duoduo_run"
+    case lick = "duoduo_lick"
+    case jump = "duoduo_jump"
+    case cute = "duoduo_cute"
+}
+
+enum CompanionSpriteStore {
     static let duoduoSprites: [IslandMood: NSImage] = loadSet(prefix: "duoduo")
+    static let duoduoActions: [DuoduoActionKey: NSImage] = {
+        var map: [DuoduoActionKey: NSImage] = [:]
+        for key in [DuoduoActionKey.run, .lick, .jump, .cute] {
+            if let img = loadImage(named: key.rawValue) {
+                map[key] = img
+            }
+        }
+        return map
+    }()
     static let laoxiangChickSprites: [IslandMood: NSImage] = loadSet(prefix: "laoxiang_heart_chick")
     static let claudeSprites: [IslandMood: NSImage] = loadSet(prefix: "claude")
     static let whaleSprites: [IslandMood: NSImage] = loadSet(prefix: "whale")
@@ -53,6 +69,7 @@ struct CompanionRendererView: View {
     let size: CGFloat
     var stageWidth: CGFloat? = nil
     var isCompactStage: Bool = false
+    var showCatNestOnly: Bool = false
     var pokeNonce: Int = 0
     var staticTime: Double? = nil
 
@@ -86,7 +103,11 @@ struct CompanionRendererView: View {
 
             switch theme {
             case .minimalCat:
-                drawMinimalCat(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: time, mood: mood, poke: pokeBoost)
+                if showCatNestOnly {
+                    drawDuoduoCozyNest(ctx: &ctx, w: w, s: s, t: time, mood: mood, poke: pokeBoost)
+                } else {
+                    drawMinimalCat(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: time, mood: mood, poke: pokeBoost)
+                }
             case .pixelPet:
                 drawPixelShiba(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: time, mood: mood, poke: pokeBoost)
             case .mochiGhost:
@@ -209,43 +230,155 @@ struct CompanionRendererView: View {
         }
     }
 
-    // MARK: - 1. 多多 (Ultra-Kawaii Multi-Frame Animated Ragdoll Cat)
+    // MARK: - 1. 多多 (Ultra-Kawaii Multi-Action Ragdoll Cat + Cozy Left-Wing Nest)
+
+    /// Cute miniature yarn ball & glowing pink paw emblem inside the left wing while Duoduo roams the full island catwalk.
+    private func drawDuoduoCozyNest(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, t: Double, mood: IslandMood, poke: Double) {
+        let cx = w * 0.5
+        let cy = s * 0.54
+        let bob = CGFloat(sin(t * 2.4)) * 1.1 - CGFloat(sin(poke * .pi)) * 3.0
+        let roll = sin(t * (mood == .working ? 3.8 : 1.8)) * 0.22
+
+        // Soft warm sakura-cream ambient aura
+        let auraColor: Color = switch mood {
+        case .idle: Color(red: 1.0, green: 0.78, blue: 0.84)
+        case .working: Color(red: 1.0, green: 0.82, blue: 0.46)
+        case .attention: Color(red: 1.0, green: 0.36, blue: 0.42)
+        case .done: Color(red: 0.36, green: 0.94, blue: 0.70)
+        }
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: cx - s * 0.65, y: cy - s * 0.45, width: s * 1.30, height: s * 0.92)),
+            with: .radialGradient(
+                Gradient(colors: [auraColor.opacity(mood == .idle ? 0.22 : 0.34), Color.clear]),
+                center: CGPoint(x: cx, y: cy),
+                startRadius: 2,
+                endRadius: s * 0.68
+            )
+        )
+
+        // Trailing curly yarn thread leading toward the right catwalk
+        var thread = Path()
+        thread.move(to: CGPoint(x: cx + 2, y: cy + 5))
+        thread.addCurve(
+            to: CGPoint(x: cx + 19, y: cy + 4 + CGFloat(sin(t * 3.2)) * 1.6),
+            control1: CGPoint(x: cx + 8, y: cy + 9),
+            control2: CGPoint(x: cx + 13, y: cy + 1)
+        )
+        ctx.stroke(
+            thread,
+            with: .color(Color(red: 1.0, green: 0.70, blue: 0.79).opacity(0.82)),
+            style: StrokeStyle(lineWidth: 1.4, lineCap: .round)
+        )
+
+        // Adorable pastel-pink yarn ball gently rocking
+        let yarnCenter = CGPoint(x: cx - 5, y: cy + bob)
+        let r: CGFloat = s * 0.30
+        ctx.drawLayer { yCtx in
+            yCtx.translateBy(x: yarnCenter.x, y: yarnCenter.y)
+            yCtx.rotate(by: .radians(roll))
+            let ballRect = CGRect(x: -r, y: -r, width: r * 2, height: r * 2)
+            let ball = Path(ellipseIn: ballRect)
+            yCtx.fill(
+                ball,
+                with: .radialGradient(
+                    Gradient(colors: [
+                        Color(red: 1.0, green: 0.86, blue: 0.90),
+                        Color(red: 0.98, green: 0.62, blue: 0.74),
+                        Color(red: 0.88, green: 0.44, blue: 0.58)
+                    ]),
+                    center: CGPoint(x: -r * 0.3, y: -r * 0.35),
+                    startRadius: 1,
+                    endRadius: r * 1.1
+                )
+            )
+            yCtx.clip(to: ball)
+            // Crisscrossing yarn strands
+            let strandColor = Color.white.opacity(0.45)
+            for idx in -1...1 {
+                let off = CGFloat(idx) * r * 0.46
+                var s1 = Path()
+                s1.move(to: CGPoint(x: -r, y: off - r * 0.3))
+                s1.addQuadCurve(to: CGPoint(x: r, y: off + r * 0.35), control: CGPoint(x: 0, y: off - r * 0.45))
+                yCtx.stroke(s1, with: .color(strandColor), lineWidth: 1.0)
+
+                var s2 = Path()
+                s2.move(to: CGPoint(x: off - r * 0.35, y: -r))
+                s2.addQuadCurve(to: CGPoint(x: off + r * 0.35, y: r), control: CGPoint(x: off + r * 0.35, y: 0))
+                yCtx.stroke(s2, with: .color(Color(red: 0.78, green: 0.32, blue: 0.46).opacity(0.42)), lineWidth: 0.9)
+            }
+        }
+        ctx.stroke(
+            Path(ellipseIn: CGRect(x: yarnCenter.x - r, y: yarnCenter.y - r, width: r * 2, height: r * 2)),
+            with: .color(Color.white.opacity(0.55)),
+            lineWidth: 0.75
+        )
+
+        // Tiny glowing pastel cat paw-print icon beside the yarn ball
+        let pawCenter = CGPoint(x: cx + 11, y: cy - 3.5 + CGFloat(sin(t * 2.8 + 1.0)) * 1.2)
+        let pawAlpha = 0.68 + 0.26 * sin(t * 3.0)
+        let pawColor = Color(red: 1.0, green: 0.78, blue: 0.85).opacity(pawAlpha)
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: pawCenter.x - 3.0, y: pawCenter.y - 1.5, width: 6.0, height: 4.5)),
+            with: .color(pawColor)
+        )
+        for toe in [(-3.0, -3.5), (0.0, -4.6), (3.0, -3.5)] {
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: pawCenter.x + CGFloat(toe.0) - 1.2, y: pawCenter.y + CGFloat(toe.1) - 1.2, width: 2.4, height: 2.4)),
+                with: .color(pawColor)
+            )
+        }
+    }
 
     private func drawMinimalCat(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, mood: IslandMood, poke: Double) {
         if let baseSprite = CompanionSpriteStore.duoduoSprites[mood] {
             let motion = computePetMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke)
             let activeSprite: NSImage
             if poke > 0.15 {
-                // Ecstatic open-mouth laugh when petted!
-                activeSprite = CompanionSpriteStore.duoduoSprites[.done] ?? baseSprite
+                // Joyful high jump when petted!
+                activeSprite = CompanionSpriteStore.duoduoActions[.jump]
+                    ?? CompanionSpriteStore.duoduoSprites[.done]
+                    ?? baseSprite
             } else {
                 switch mood {
                 case .idle:
-                    // Cozy sleeping loaf that briefly opens her starry blue eyes every ~6.2s to peek at you!
-                    let peekCycle = t.truncatingRemainder(dividingBy: 6.2)
-                    if peekCycle > 5.35 && peekCycle < 6.05, let peekSprite = CompanionSpriteStore.duoduoSprites[.working] {
-                        activeSprite = peekSprite
+                    // Cozy nap punctuated by cute paw-licking and shy UwU peeks!
+                    let cycle = t.truncatingRemainder(dividingBy: 9.0)
+                    if cycle > 5.0 && cycle < 7.2, let lickSprite = CompanionSpriteStore.duoduoActions[.lick] {
+                        activeSprite = lickSprite
+                    } else if cycle >= 7.2 && cycle < 8.4, let cuteSprite = CompanionSpriteStore.duoduoActions[.cute] {
+                        activeSprite = cuteSprite
                     } else {
                         activeSprite = baseSprite
                     }
                 case .working:
-                    // Smooth bouncy trot with periodic happy smile glint on turnarounds
-                    let smileCycle = t.truncatingRemainder(dividingBy: 4.8)
-                    if smileCycle > 4.25, let happySprite = CompanionSpriteStore.duoduoSprites[.done] {
-                        activeSprite = happySprite
+                    // Lively multi-action cycle: running gallop -> jump -> lick -> act cute!
+                    let cycle = t.truncatingRemainder(dividingBy: 8.8)
+                    if cycle < 3.0 {
+                        let stride = Int(floor(t * 6.0)) % 2 == 0
+                        activeSprite = stride
+                            ? (CompanionSpriteStore.duoduoActions[.run] ?? baseSprite)
+                            : baseSprite
+                    } else if cycle < 4.5, let jumpSprite = CompanionSpriteStore.duoduoActions[.jump] {
+                        activeSprite = jumpSprite
+                    } else if cycle < 6.6, let lickSprite = CompanionSpriteStore.duoduoActions[.lick] {
+                        activeSprite = lickSprite
+                    } else if let cuteSprite = CompanionSpriteStore.duoduoActions[.cute] {
+                        activeSprite = cuteSprite
                     } else {
                         activeSprite = baseSprite
                     }
                 case .attention:
-                    // True 2-frame paw-waving & meowing alert!
+                    // Urgent paw-waving & begging UwU cuteness to get your approval!
                     activeSprite = motion.isSecondaryBeat
                         ? baseSprite
-                        : (CompanionSpriteStore.duoduoSprites[.working] ?? baseSprite)
+                        : (CompanionSpriteStore.duoduoActions[.cute] ?? CompanionSpriteStore.duoduoSprites[.working] ?? baseSprite)
                 case .done:
-                    // Joyful open-mouth laugh bouncing with celebratory paw waves!
-                    let cheerCycle = t.truncatingRemainder(dividingBy: 2.2)
-                    if cheerCycle > 1.72, let waveSprite = CompanionSpriteStore.duoduoSprites[.attention] {
-                        activeSprite = waveSprite
+                    // Celebratory joyful jumping & adorable UwU heart pose!
+                    let cheerCycle = t.truncatingRemainder(dividingBy: 3.2)
+                    if cheerCycle < 1.5, let jumpSprite = CompanionSpriteStore.duoduoActions[.jump] {
+                        activeSprite = jumpSprite
+                    } else if cheerCycle > 2.2, let cuteSprite = CompanionSpriteStore.duoduoActions[.cute] {
+                        activeSprite = cuteSprite
                     } else {
                         activeSprite = baseSprite
                     }

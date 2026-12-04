@@ -158,7 +158,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func syncPerimeterOverlay(display: Bool = true) {
         guard perimeterOverlayPanel != nil, islandPanel != nil else { return }
-        let shouldShow = (coordinator.theme == .deepseekWhale) && islandPanel.isVisible
+        let hasPerimeterFX = (coordinator.theme == .deepseekWhale || coordinator.theme == .minimalCat)
+        let shouldShow = hasPerimeterFX && islandPanel.isVisible
         if shouldShow {
             perimeterOverlayPanel.level = NSWindow.Level(rawValue: islandPanel.level.rawValue + 1)
             let target = perimeterOverlayFrame(for: islandPanel.frame)

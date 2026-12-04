@@ -4,7 +4,7 @@ import SwiftUI
 
 enum IslandPerimeterMetrics {
     static let sideMargin: CGFloat = 26
-    static let bottomMargin: CGFloat = 24
+    static let bottomMargin: CGFloat = 40
 }
 
 /// 100% click-through transparent NSPanel hovering directly over DynamicIslandPanel
@@ -65,7 +65,7 @@ struct WhalePerimeterOverlayView: View {
         let expanded = coordinator.isDrawerOpen
 
         Group {
-            if coordinator.theme == .deepseekWhale {
+            if coordinator.theme == .deepseekWhale || coordinator.theme == .minimalCat {
                 AnimatableWhalePerimeterCanvas(
                     islandWidth: size.width,
                     islandHeight: size.height,
@@ -73,6 +73,7 @@ struct WhalePerimeterOverlayView: View {
                     bottomRadius: bottomRadius,
                     fusedToTop: fused,
                     isExpanded: expanded,
+                    theme: coordinator.theme,
                     mood: mood,
                     lastPokeTime: lastPokeTime,
                     staticTime: staticTime
@@ -101,6 +102,7 @@ private struct AnimatableWhalePerimeterCanvas: View, Animatable {
     var bottomRadius: CGFloat
     let fusedToTop: Bool
     let isExpanded: Bool
+    let theme: IslandTheme
     let mood: IslandMood
     let lastPokeTime: TimeInterval
     let staticTime: Double?
@@ -150,14 +152,29 @@ private struct AnimatableWhalePerimeterCanvas: View, Animatable {
             guard sampler.totalLength > 20 else { return }
 
             let pokeBoost = (pokeAge >= 0 && pokeAge < 1.1) ? (1.0 - pokeAge / 1.1) : 0.0
-            drawWhalePerimeterScene(
-                ctx: &ctx,
-                sampler: sampler,
-                t: time,
-                mood: mood,
-                isExpanded: isExpanded,
-                poke: pokeBoost
-            )
+            switch theme {
+            case .deepseekWhale:
+                drawWhalePerimeterScene(
+                    ctx: &ctx,
+                    sampler: sampler,
+                    t: time,
+                    mood: mood,
+                    isExpanded: isExpanded,
+                    poke: pokeBoost
+                )
+            case .minimalCat:
+                drawDuoduoCatwalkScene(
+                    ctx: &ctx,
+                    sampler: sampler,
+                    islandRect: islandRect,
+                    t: time,
+                    mood: mood,
+                    isExpanded: isExpanded,
+                    poke: pokeBoost
+                )
+            default:
+                break
+            }
         }
     }
 }
@@ -919,4 +936,483 @@ private func drawChubbyDeepSeekWhale(
             )
         }
     }
+}
+
+
+// MARK: - Full-Island Duoduo ("多多") Playful Catwalk Choreography (Run / Lick / Jump / Cute)
+
+private enum DuoduoCatwalkState {
+    case run(progress: Double)      // 2-frame gallop + pink paw prints + chasing fluttering butterfly
+    case jump(progress: Double)     // anticipation crouch -> high parabolic pounce -> sparkle burst -> elastic land
+    case lick(progress: Double)     // seated paw-grooming bob + cleanliness sparkles
+    case cute(progress: Double)     // head-tilted UwU begging + floating pink hearts & golden stars
+    case nap(progress: Double)      // cozy curled loaf nap + floating zZz (idle only)
+    case alert(progress: Double)    // urgent jump-wave begging + "盯" + glowing red "!" (attention only)
+}
+
+private struct DuoduoCatwalkFrame {
+    let normX: CGFloat          // 0...1 along bottom catwalk
+    let facing: CGFloat         // +1 right, -1 left
+    let state: DuoduoCatwalkState
+    let showButterfly: Bool
+    let butterflyNormX: CGFloat
+    let butterflyLift: CGFloat
+}
+
+private func smoothStep(_ x: Double) -> Double {
+    let c = min(max(x, 0.0), 1.0)
+    return c * c * (3.0 - 2.0 * c)
+}
+
+private func sampleDuoduoCatwalk(t: Double, mood: IslandMood) -> DuoduoCatwalkFrame {
+    switch mood {
+    case .attention:
+        // Urgent energetic dash & excited double-jump + begging cuteness so you notice immediately!
+        let cycle = t.truncatingRemainder(dividingBy: 5.6)
+        if cycle < 1.2 {
+            let p = cycle / 1.2
+            let x = 0.24 + CGFloat(smoothStep(p)) * 0.52
+            return DuoduoCatwalkFrame(normX: x, facing: 1, state: .run(progress: p), showButterfly: false, butterflyNormX: x, butterflyLift: 0)
+        } else if cycle < 2.8 {
+            let p = (cycle - 1.2) / 1.6
+            return DuoduoCatwalkFrame(normX: 0.76, facing: 1, state: .alert(progress: p), showButterfly: false, butterflyNormX: 0.76, butterflyLift: 0)
+        } else if cycle < 4.0 {
+            let p = (cycle - 2.8) / 1.2
+            let x = 0.76 - CGFloat(smoothStep(p)) * 0.52
+            return DuoduoCatwalkFrame(normX: x, facing: -1, state: .run(progress: p), showButterfly: false, butterflyNormX: x, butterflyLift: 0)
+        } else {
+            let p = (cycle - 4.0) / 1.6
+            return DuoduoCatwalkFrame(normX: 0.24, facing: -1, state: .alert(progress: p), showButterfly: false, butterflyNormX: 0.24, butterflyLift: 0)
+        }
+
+    case .idle:
+        // Relaxed, super cute 20s cycle: cozy nap -> wake & lick paw -> playful stroll & mini jump -> act cute -> stroll back!
+        let cycle = t.truncatingRemainder(dividingBy: 20.0)
+        if cycle < 3.6 {
+            return DuoduoCatwalkFrame(normX: 0.16, facing: 1, state: .nap(progress: cycle / 3.6), showButterfly: false, butterflyNormX: 0.25, butterflyLift: 0)
+        } else if cycle < 6.4 {
+            return DuoduoCatwalkFrame(normX: 0.16, facing: 1, state: .lick(progress: (cycle - 3.6) / 2.8), showButterfly: false, butterflyNormX: 0.25, butterflyLift: 0)
+        } else if cycle < 9.4 {
+            let p = (cycle - 6.4) / 3.0
+            let x = 0.16 + CGFloat(smoothStep(p)) * 0.56
+            return DuoduoCatwalkFrame(normX: x, facing: 1, state: .run(progress: p), showButterfly: true, butterflyNormX: min(0.92, x + 0.11), butterflyLift: 6 + CGFloat(sin(t * 7.0)) * 3.5)
+        } else if cycle < 11.1 {
+            let p = (cycle - 9.4) / 1.7
+            let x = 0.72 + CGFloat(smoothStep(p)) * 0.08
+            return DuoduoCatwalkFrame(normX: x, facing: 1, state: .jump(progress: p), showButterfly: p < 0.52, butterflyNormX: x + 0.03, butterflyLift: 13 + CGFloat(p) * 6)
+        } else if cycle < 14.3 {
+            return DuoduoCatwalkFrame(normX: 0.80, facing: 1, state: .cute(progress: (cycle - 11.1) / 3.2), showButterfly: false, butterflyNormX: 0.80, butterflyLift: 0)
+        } else if cycle < 17.5 {
+            let p = (cycle - 14.3) / 3.2
+            let x = 0.80 - CGFloat(smoothStep(p)) * 0.64
+            return DuoduoCatwalkFrame(normX: x, facing: -1, state: .run(progress: p), showButterfly: true, butterflyNormX: max(0.06, x - 0.11), butterflyLift: 6 + CGFloat(sin(t * 7.2)) * 3.5)
+        } else {
+            return DuoduoCatwalkFrame(normX: 0.16, facing: 1, state: .cute(progress: (cycle - 17.5) / 2.5), showButterfly: false, butterflyNormX: 0.16, butterflyLift: 0)
+        }
+
+    case .working, .done:
+        // Energetic full 16.8s desktop-pet show cycling smoothly across Run -> Jump -> Cute -> Run Back -> Lick -> Jump -> Cute!
+        let speedScale = (mood == .done) ? 1.12 : 1.0
+        let cycle = (t * speedScale).truncatingRemainder(dividingBy: 16.8)
+        if cycle < 2.8 {
+            // 1. Joyful gallop left -> right chasing a fluttering golden-pink butterfly
+            let p = cycle / 2.8
+            let x = 0.10 + CGFloat(smoothStep(p)) * 0.62
+            return DuoduoCatwalkFrame(normX: x, facing: 1, state: .run(progress: p), showButterfly: true, butterflyNormX: min(0.94, x + 0.11), butterflyLift: 7 + CGFloat(sin(t * 8.2)) * 3.8)
+        } else if cycle < 4.5 {
+            // 2. High parabolic pounce jump to bat the butterfly into sparkles!
+            let p = (cycle - 2.8) / 1.7
+            let x = 0.72 + CGFloat(smoothStep(p)) * 0.10
+            return DuoduoCatwalkFrame(normX: x, facing: 1, state: .jump(progress: p), showButterfly: p < 0.52, butterflyNormX: x + 0.02, butterflyLift: 13 + CGFloat(p) * 5)
+        } else if cycle < 7.5 {
+            // 3. Irresistible head-tilted UwU begging (卖萌) with rising pink hearts!
+            let p = (cycle - 4.5) / 3.0
+            return DuoduoCatwalkFrame(normX: 0.82, facing: 1, state: .cute(progress: p), showButterfly: false, butterflyNormX: 0.82, butterflyLift: 0)
+        } else if cycle < 10.5 {
+            // 4. Turn around & gallop right -> left across the entire island!
+            let p = (cycle - 7.5) / 3.0
+            let x = 0.82 - CGFloat(smoothStep(p)) * 0.68
+            return DuoduoCatwalkFrame(normX: x, facing: -1, state: .run(progress: p), showButterfly: true, butterflyNormX: max(0.05, x - 0.11), butterflyLift: 7 + CGFloat(sin(t * 8.2)) * 3.8)
+        } else if cycle < 13.5 {
+            // 5. Sit down happily & groom/lick her fluffy white paw (舔毛)!
+            let p = (cycle - 10.5) / 3.0
+            return DuoduoCatwalkFrame(normX: 0.14, facing: -1, state: .lick(progress: p), showButterfly: false, butterflyNormX: 0.14, butterflyLift: 0)
+        } else if cycle < 15.1 {
+            // 6. Playful celebratory spring jump near left-center!
+            let p = (cycle - 13.5) / 1.6
+            let x = 0.14 + CGFloat(smoothStep(p)) * 0.14
+            return DuoduoCatwalkFrame(normX: x, facing: 1, state: .jump(progress: p), showButterfly: p < 0.52, butterflyNormX: x + 0.04, butterflyLift: 12 + CGFloat(p) * 5)
+        } else {
+            // 7. Quick sweet dash back to start seamlessly
+            let p = (cycle - 15.1) / 1.7
+            let x = 0.28 - CGFloat(smoothStep(p)) * 0.18
+            return DuoduoCatwalkFrame(normX: x, facing: -1, state: .run(progress: p), showButterfly: false, butterflyNormX: x, butterflyLift: 0)
+        }
+    }
+}
+
+private func drawDuoduoCatwalkScene(
+    ctx: inout GraphicsContext,
+    sampler: IslandPerimeterSampler,
+    islandRect: CGRect,
+    t: Double,
+    mood: IslandMood,
+    isExpanded: Bool,
+    poke: Double
+) {
+    let xMin = sampler.xLeft + max(10, sampler.radius * 0.65)
+    let xMax = sampler.xRight - max(10, sampler.radius * 0.65)
+    let span = max(40, xMax - xMin)
+    let catSize: CGFloat = isExpanded ? 35 : 31
+    // Keep Duoduo's ears kissing the bottom rim of the physical notch (yBottom) so 100% of her face & ears stay visible!
+    let groundY = sampler.yBottom + (isExpanded ? 32.0 : 29.5)
+
+    let frame = sampleDuoduoCatwalk(t: t, mood: mood)
+    let cx = xMin + frame.normX * span
+
+    // Determine exact sprite, jump lift, squash/stretch, tilt, and facing flip
+    let sprite: NSImage?
+    var liftY: CGFloat = 0
+    var scaleX: CGFloat = 1.0
+    var scaleY: CGFloat = 1.0
+    var tiltRad: Double = 0
+    var spriteFlipX: CGFloat = 1.0
+
+    let pokeJump = CGFloat(sin(poke * .pi)) * 10.5
+    if poke > 0.12 {
+        sprite = CompanionSpriteStore.duoduoActions[.jump] ?? CompanionSpriteStore.duoduoSprites[.done]
+        liftY = pokeJump
+        scaleX = 1.0 + CGFloat(sin(poke * .pi)) * 0.08
+        scaleY = 1.0 + CGFloat(sin(poke * .pi)) * 0.10
+        tiltRad = sin(poke * .pi * 2) * 0.12
+        spriteFlipX = frame.facing
+    } else {
+        switch frame.state {
+        case .run:
+            // True 2-frame fluffy gallop alternating outstretched run & tucked stride!
+            let stridePhase = t * 6.8
+            let strideBeat = stridePhase.truncatingRemainder(dividingBy: 1.0)
+            let useRunPose = strideBeat < 0.64
+            if useRunPose {
+                sprite = CompanionSpriteStore.duoduoActions[.run] ?? CompanionSpriteStore.duoduoSprites[.working]
+                // duoduo_run naturally faces RIGHT (+1)
+                spriteFlipX = frame.facing
+            } else {
+                sprite = CompanionSpriteStore.duoduoSprites[.working] ?? CompanionSpriteStore.duoduoActions[.run]
+                // duoduo_working naturally faces slightly LEFT (-1), so invert to match travel direction
+                spriteFlipX = -frame.facing
+            }
+            let hop = CGFloat(abs(sin(stridePhase * .pi)))
+            liftY = hop * 4.2
+            scaleX = 1.0 + (1.0 - hop) * 0.07 - hop * 0.04
+            scaleY = 1.0 - (1.0 - hop) * 0.06 + hop * 0.07
+            tiltRad = Double(frame.facing) * (0.04 + Double(sin(stridePhase * .pi * 2)) * 0.06)
+
+        case .jump(let p):
+            if p < 0.18 {
+                // Anticipation crouch before leaping!
+                let c = CGFloat(sin((p / 0.18) * .pi * 0.5))
+                sprite = CompanionSpriteStore.duoduoSprites[.working] ?? CompanionSpriteStore.duoduoActions[.jump]
+                spriteFlipX = -frame.facing
+                scaleX = 1.0 + c * 0.15
+                scaleY = 1.0 - c * 0.18
+                liftY = -c * 1.4
+            } else if p < 0.78 {
+                // Joyful mid-air parabolic spring jump!
+                let jp = (p - 0.18) / 0.60
+                let arc = CGFloat(sin(jp * .pi))
+                sprite = CompanionSpriteStore.duoduoActions[.jump] ?? CompanionSpriteStore.duoduoSprites[.done]
+                spriteFlipX = frame.facing
+                liftY = arc * (isExpanded ? 11.5 : 8.5)
+                scaleX = 1.0 - arc * 0.05
+                scaleY = 1.0 + arc * 0.09
+                tiltRad = Double(frame.facing) * Double(cos(jp * .pi)) * 0.14
+            } else {
+                // Soft bouncy landing squash
+                let lp = (p - 0.78) / 0.22
+                let bounce = CGFloat(sin(lp * .pi))
+                sprite = CompanionSpriteStore.duoduoActions[.cute] ?? CompanionSpriteStore.duoduoSprites[.done]
+                spriteFlipX = 1.0
+                scaleX = 1.0 + bounce * 0.14
+                scaleY = 1.0 - bounce * 0.14
+                liftY = -bounce * 1.0
+            }
+
+        case .lick:
+            // Seated cozy paw-grooming with cute rhythmic head-dip licking motion!
+            sprite = CompanionSpriteStore.duoduoActions[.lick] ?? CompanionSpriteStore.duoduoSprites[.idle]
+            spriteFlipX = frame.facing
+            let lickCycle = sin(t * 7.6)
+            let dip = CGFloat(max(0, lickCycle))
+            scaleX = 1.0 + dip * 0.055
+            scaleY = 1.0 - dip * 0.055
+            tiltRad = Double(frame.facing) * Double(dip) * 0.11
+
+        case .cute:
+            // Maximum kawaiiness: front-facing paws-under-chin with adorable rhythmic head-tilt!
+            sprite = CompanionSpriteStore.duoduoActions[.cute] ?? CompanionSpriteStore.duoduoSprites[.done]
+            spriteFlipX = 1.0
+            let sway = sin(t * 3.8)
+            let knead = CGFloat(abs(sin(t * 5.6)))
+            liftY = knead * 1.6
+            scaleX = 1.0 + (1.0 - knead) * 0.04
+            scaleY = 1.0 + knead * 0.045
+            tiltRad = sway * 0.16
+
+        case .nap:
+            sprite = CompanionSpriteStore.duoduoSprites[.idle]
+            spriteFlipX = 1.0
+            let breath = CGFloat(sin(t * 2.1))
+            scaleX = 1.0 + breath * 0.05
+            scaleY = 1.0 - breath * 0.045
+            tiltRad = sin(t * 1.2) * 0.04
+
+        case .alert(let p):
+            // Urgent playful double-jump + eager UwU begging paw-wave!
+            let beat = (p * 4.0).truncatingRemainder(dividingBy: 1.0)
+            let isJumping = Int(floor(p * 4.0)) % 2 == 0
+            if isJumping {
+                sprite = CompanionSpriteStore.duoduoActions[.jump] ?? CompanionSpriteStore.duoduoSprites[.attention]
+                let arc = CGFloat(sin(beat * .pi))
+                liftY = arc * 7.5
+                scaleX = 1.0 - arc * 0.04
+                scaleY = 1.0 + arc * 0.08
+                tiltRad = sin(beat * .pi * 2) * 0.10
+                spriteFlipX = frame.facing
+            } else {
+                sprite = (beat < 0.5)
+                    ? (CompanionSpriteStore.duoduoSprites[.attention] ?? CompanionSpriteStore.duoduoActions[.cute])
+                    : (CompanionSpriteStore.duoduoActions[.cute] ?? CompanionSpriteStore.duoduoSprites[.attention])
+                liftY = CGFloat(abs(sin(beat * .pi * 2))) * 2.5
+                tiltRad = sin(beat * .pi * 4) * 0.12
+                spriteFlipX = 1.0
+            }
+        }
+    }
+
+    // 1. Subtle warm sakura-gold rim shimmer along the bottom edge right above Duoduo
+    let shimmerColor: Color = switch mood {
+    case .idle: Color(red: 1.0, green: 0.78, blue: 0.85)
+    case .working: Color(red: 1.0, green: 0.82, blue: 0.52)
+    case .attention: Color(red: 1.0, green: 0.36, blue: 0.44)
+    case .done: Color(red: 0.42, green: 0.96, blue: 0.74)
+    }
+    let rimStart = max(sampler.xLeft + sampler.radius, cx - 44)
+    let rimEnd = min(sampler.xRight - sampler.radius, cx + 44)
+    if rimEnd > rimStart {
+        var rim = Path()
+        rim.move(to: CGPoint(x: rimStart, y: sampler.yBottom + 0.5))
+        rim.addLine(to: CGPoint(x: rimEnd, y: sampler.yBottom + 0.5))
+        ctx.stroke(
+            rim,
+            with: .linearGradient(
+                Gradient(colors: [.clear, shimmerColor.opacity(0.68), .clear]),
+                startPoint: CGPoint(x: rimStart, y: sampler.yBottom),
+                endPoint: CGPoint(x: rimEnd, y: sampler.yBottom)
+            ),
+            style: StrokeStyle(lineWidth: 2.2, lineCap: .round)
+        )
+    }
+
+    // 2. Soft grounding paw shadow directly below Duoduo (shrinks slightly when she jumps!)
+    let shadowScale = max(0.45, 1.0 - liftY / 20.0)
+    let shadowW = catSize * 0.62 * shadowScale
+    let shadowH = 3.6 * shadowScale
+    ctx.fill(
+        Path(ellipseIn: CGRect(x: cx - shadowW * 0.5, y: groundY - shadowH * 0.5, width: shadowW, height: shadowH)),
+        with: .color(Color.black.opacity(0.26 * Double(shadowScale)))
+    )
+
+    // 3. Trailing tiny pastel pink paw prints & dust puffs while running!
+    if case .run = frame.state {
+        for idx in 1...4 {
+            let lag = CGFloat(idx) * 14.0
+            let px = cx - frame.facing * lag
+            guard px >= xMin - 4 && px <= xMax + 4 else { continue }
+            let py = groundY - 2.0 + (idx % 2 == 0 ? 1.2 : -1.2)
+            let fade = Double(1.0 - CGFloat(idx) / 5.2) * 0.85
+            let pawCol = Color(red: 1.0, green: 0.62, blue: 0.74).opacity(fade)
+            ctx.fill(Path(ellipseIn: CGRect(x: px - 2.2, y: py - 1.2, width: 4.4, height: 3.2)), with: .color(pawCol))
+            for toe in [(-2.0, -2.5), (0.0, -3.2), (2.0, -2.5)] {
+                ctx.fill(
+                    Path(ellipseIn: CGRect(x: px + CGFloat(toe.0) - 0.9, y: py + CGFloat(toe.1) - 0.9, width: 1.8, height: 1.8)),
+                    with: .color(pawCol)
+                )
+            }
+        }
+        // Soft miniature white dust puffs behind hind paws
+        for dIdx in 0..<2 {
+            let phase = (t * 4.5 + Double(dIdx) * 0.5).truncatingRemainder(dividingBy: 1.0)
+            let dx = cx - frame.facing * (10 + CGFloat(phase) * 14)
+            let dy = groundY - 3 - CGFloat(phase) * 5
+            let dr = 2.0 + CGFloat(phase) * 2.2
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: dx - dr, y: dy - dr, width: dr * 2, height: dr * 2)),
+                with: .color(Color.white.opacity((1.0 - phase) * 0.62))
+            )
+        }
+    }
+
+    // 4. Fluttering pastel butterfly / golden sparkle Duoduo chases during Run & Jump!
+    if frame.showButterfly {
+        let bx = xMin + frame.butterflyNormX * span
+        let by = groundY - 12 - frame.butterflyLift
+        let wingBeat = abs(sin(t * 16.0))
+        let wingW = CGFloat(2.2 + wingBeat * 3.0)
+        let bColor = Color(red: 1.0, green: 0.78, blue: 0.42)
+        let bPink = Color(red: 1.0, green: 0.58, blue: 0.78)
+        // Soft glow
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: bx - 7, y: by - 6, width: 14, height: 12)),
+            with: .radialGradient(
+                Gradient(colors: [bColor.opacity(0.45), .clear]),
+                center: CGPoint(x: bx, y: by),
+                startRadius: 1,
+                endRadius: 7
+            )
+        )
+        // Twin fluttering butterfly wings
+        ctx.fill(Path(ellipseIn: CGRect(x: bx - wingW, y: by - 3.0, width: wingW, height: 4.2)), with: .color(bPink.opacity(0.95)))
+        ctx.fill(Path(ellipseIn: CGRect(x: bx, y: by - 3.0, width: wingW, height: 4.2)), with: .color(bColor.opacity(0.95)))
+        ctx.fill(Path(ellipseIn: CGRect(x: bx - 0.8, y: by - 2.5, width: 1.6, height: 5.0)), with: .color(.white))
+    }
+
+    // 5. Render Duoduo crisp die-cut sprite!
+    let spriteCenterY = groundY - catSize * 0.48 - liftY
+    if let img = sprite {
+        let resolved = ctx.resolve(Image(nsImage: img))
+        ctx.drawLayer { layer in
+            layer.translateBy(x: cx, y: spriteCenterY)
+            layer.rotate(by: .radians(tiltRad))
+            layer.scaleBy(x: spriteFlipX * scaleX, y: scaleY)
+            layer.draw(resolved, in: CGRect(x: -catSize * 0.5, y: -catSize * 0.5, width: catSize, height: catSize))
+        }
+    }
+
+    // 6. Action-specific adorable foreground VFX!
+    switch frame.state {
+    case .jump(let p) where p >= 0.42 && p <= 0.85:
+        // Golden & pink star burst right where Duoduo bats the butterfly!
+        let bp = CGFloat((p - 0.42) / 0.43)
+        let burstCenter = CGPoint(x: cx + frame.facing * 8, y: spriteCenterY - catSize * 0.36)
+        for i in 0..<5 {
+            let ang = Double(i) * (.pi * 2.0 / 5.0) + 0.3
+            let dist = 4.0 + bp * 11.0
+            let sx = burstCenter.x + CGFloat(cos(ang)) * dist
+            let sy = burstCenter.y + CGFloat(sin(ang)) * dist
+            let sr: CGFloat = (1.0 - bp * 0.45) * 3.0
+            let col = i % 2 == 0 ? Color(red: 1.0, green: 0.82, blue: 0.34) : Color(red: 1.0, green: 0.56, blue: 0.76)
+            drawMiniCatSparkle(ctx: &ctx, center: CGPoint(x: sx, y: sy), radius: sr, color: col.opacity(Double(1.0 - bp)))
+        }
+
+    case .lick:
+        // Twinkling cleanliness sparkles popping gently near her raised paw!
+        for i in 0..<3 {
+            let phase = (t * 1.4 + Double(i) * 0.33).truncatingRemainder(dividingBy: 1.0)
+            let sx = cx + frame.facing * (7 + CGFloat(i) * 3.5) + CGFloat(sin(phase * .pi * 2)) * 2.5
+            let sy = spriteCenterY - 2 - CGFloat(phase) * 11
+            let alpha = sin(phase * .pi) * 0.95
+            let col = i == 1 ? Color(red: 1.0, green: 0.64, blue: 0.78) : Color(red: 1.0, green: 0.92, blue: 0.58)
+            drawMiniCatSparkle(ctx: &ctx, center: CGPoint(x: sx, y: sy), radius: 2.6, color: col.opacity(alpha))
+        }
+
+    case .cute:
+        // Floating pastel-pink hearts & sparkles rising around her tilted head!
+        for i in 0..<3 {
+            let phase = (t * 1.15 + Double(i) * 0.34).truncatingRemainder(dividingBy: 1.0)
+            let offsetX = CGFloat(i - 1) * 11.0 + CGFloat(sin(phase * .pi * 2 + Double(i))) * 2.2
+            let hx = cx + offsetX
+            let hy = spriteCenterY - catSize * 0.32 - CGFloat(phase) * 10.0
+            let alpha = sin(phase * .pi) * 0.95
+            if i == 1 {
+                drawMiniCatSparkle(ctx: &ctx, center: CGPoint(x: hx, y: hy), radius: 2.9, color: Color(red: 1.0, green: 0.86, blue: 0.42).opacity(alpha))
+            } else {
+                drawMiniPinkHeart(ctx: &ctx, center: CGPoint(x: hx, y: hy), size: 5.5, color: Color(red: 1.0, green: 0.44, blue: 0.66).opacity(alpha))
+            }
+        }
+
+    case .nap:
+        // Soft floating zZz above napping Duoduo
+        for i in 0..<2 {
+            let phase = (t * 0.55 + Double(i) * 0.5).truncatingRemainder(dividingBy: 1.0)
+            let zx = cx + 11 + CGFloat(phase) * 7
+            let zy = spriteCenterY - 4 - CGFloat(phase) * 10
+            let zText = Text("z")
+                .font(.system(size: 7.5 + CGFloat(i) * 1.6, weight: .bold, design: .rounded))
+                .foregroundStyle(Color(red: 0.86, green: 0.90, blue: 1.0).opacity(sin(phase * .pi) * 0.88))
+            ctx.draw(zText, at: CGPoint(x: zx, y: zy))
+        }
+
+    case .alert:
+        // Pulsing coral attention ring + Duoduo's signature "盯" & red "!" badge!
+        let p = CGFloat((t * 1.8).truncatingRemainder(dividingBy: 1.0))
+        let r = 11 + p * 12
+        ctx.stroke(
+            Path(ellipseIn: CGRect(x: cx - r, y: spriteCenterY - r * 0.8, width: r * 2, height: r * 1.6)),
+            with: .color(Color(red: 1.0, green: 0.34, blue: 0.42).opacity(Double(1.0 - p) * 0.72)),
+            lineWidth: 1.35
+        )
+        // Red "!" badge at top-right of her ear
+        let bx = cx + catSize * 0.44
+        let by = spriteCenterY - catSize * 0.34
+        let br: CGFloat = 5.2
+        ctx.fill(Path(ellipseIn: CGRect(x: bx - br, y: by - br, width: br * 2, height: br * 2)), with: .color(Color(red: 1.0, green: 0.28, blue: 0.34)))
+        ctx.stroke(Path(ellipseIn: CGRect(x: bx - br, y: by - br, width: br * 2, height: br * 2)), with: .color(.white), lineWidth: 1.0)
+        ctx.draw(
+            Text("!").font(.system(size: 7.5, weight: .black, design: .rounded)).foregroundStyle(.white),
+            at: CGPoint(x: bx, y: by)
+        )
+
+    default:
+        break
+    }
+
+    // Extra celebratory hearts when Done or Poked!
+    if mood == .done || poke > 0.08 {
+        let count = poke > 0.08 ? 4 : 2
+        for i in 0..<count {
+            let phase = (t * 1.45 + Double(i) * (1.0 / Double(count))).truncatingRemainder(dividingBy: 1.0)
+            let hx = cx + CGFloat(sin(Double(i) * 2.1 + t * 2.0)) * 13.0
+            let hy = spriteCenterY - catSize * 0.25 - CGFloat(phase) * 12.0
+            drawMiniPinkHeart(
+                ctx: &ctx,
+                center: CGPoint(x: hx, y: hy),
+                size: 5.2,
+                color: Color(red: 1.0, green: 0.46, blue: 0.68).opacity(sin(phase * .pi) * 0.90)
+            )
+        }
+    }
+    _ = islandRect
+}
+
+private func drawMiniCatSparkle(ctx: inout GraphicsContext, center: CGPoint, radius r: CGFloat, color: Color) {
+    var star = Path()
+    star.move(to: CGPoint(x: center.x, y: center.y - r))
+    star.addQuadCurve(to: CGPoint(x: center.x + r, y: center.y), control: center)
+    star.addQuadCurve(to: CGPoint(x: center.x, y: center.y + r), control: center)
+    star.addQuadCurve(to: CGPoint(x: center.x - r, y: center.y), control: center)
+    star.addQuadCurve(to: CGPoint(x: center.x, y: center.y - r), control: center)
+    star.closeSubpath()
+    ctx.fill(star, with: .color(color))
+}
+
+private func drawMiniPinkHeart(ctx: inout GraphicsContext, center: CGPoint, size s: CGFloat, color: Color) {
+    let x = center.x
+    let y = center.y
+    var h = Path()
+    h.move(to: CGPoint(x: x, y: y + s * 0.45))
+    h.addCurve(
+        to: CGPoint(x: x - s * 0.55, y: y - s * 0.15),
+        control1: CGPoint(x: x - s * 0.48, y: y + s * 0.20),
+        control2: CGPoint(x: x - s * 0.62, y: y - s * 0.02)
+    )
+    h.addArc(center: CGPoint(x: x - s * 0.27, y: y - s * 0.18), radius: s * 0.28, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: false)
+    h.addArc(center: CGPoint(x: x + s * 0.27, y: y - s * 0.18), radius: s * 0.28, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: false)
+    h.addCurve(
+        to: CGPoint(x: x, y: y + s * 0.45),
+        control1: CGPoint(x: x + s * 0.62, y: y - s * 0.02),
+        control2: CGPoint(x: x + s * 0.48, y: y + s * 0.20)
+    )
+    h.closeSubpath()
+    ctx.fill(h, with: .color(color))
 }

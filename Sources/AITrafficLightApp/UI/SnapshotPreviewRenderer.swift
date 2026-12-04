@@ -41,6 +41,97 @@ enum SnapshotPreviewRenderer {
             view: whalePerimeterSwimShowcaseView,
             to: outputDir.appendingPathComponent("06_whale_island_swim.png")
         )
+
+        // 7. Full-island playful Duoduo ("多多") desktop-pet showcase (Run / Jump / Cute / Lick / Alert)
+        try savePNG(
+            view: duoduoCatwalkShowcaseView,
+            to: outputDir.appendingPathComponent("07_duoduo_island_play.png")
+        )
+    }
+
+    private static var duoduoCatwalkShowcaseView: some View {
+        let frames: [(String, IslandMood, Double)] = [
+            ("1. 撒欢奔跑 · 追着小蝴蝶冲过刘海底边（带粉色小脚印）", .working, 1.35),
+            ("2. 腾空跳跃 · 举起粉肉垫扑向小蝴蝶（爆出金粉星光）", .working, 3.65),
+            ("3. 歪头卖萌 · 揣起小爪爪水汪汪放电（飘起粉红爱心）", .working, 5.60),
+            ("4. 坐下舔毛 · 眯眼吐小粉舌舔爪子（冒闪亮星星）", .working, 11.80),
+            ("5. 待处理提醒 · 原地连跳卖萌招手 + 红色感叹号", .attention, 1.85)
+        ]
+
+        return VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("多多 · 全灵动岛漫步 4 大招宠动效")
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                Text("左侧留毛线球小窝，多多沿整个灵动岛底边自由来回跑、跳、舔毛、卖萌切换（完全点击穿透）")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.white.opacity(0.68))
+            }
+
+            ForEach(Array(frames.enumerated()), id: \.offset) { _, item in
+                duoduoNotchPlayRow(label: item.0, mood: item.1, time: item.2)
+            }
+        }
+        .padding(24)
+        .background(
+            LinearGradient(
+                colors: [Color(red: 0.16, green: 0.15, blue: 0.24), Color(red: 0.10, green: 0.10, blue: 0.17)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        )
+        .preferredColorScheme(.dark)
+    }
+
+    private static func duoduoNotchPlayRow(label: String, mood: IslandMood, time: Double) -> some View {
+        let coord = MonitorCoordinator()
+        coord.theme = .minimalCat
+        coord.hasNotchScreen = true
+        coord.dockMode = .notch
+        coord.notchPhysicalWidth = 176
+        coord.notchHeight = 32
+        coord.previewMoodOverride = mood
+        coord.isDrawerOpen = false
+
+        let size = IslandMetrics.compactIslandSize(for: coord)
+        let overlayW = size.width + IslandPerimeterMetrics.sideMargin * 2
+        let overlayH = size.height + IslandPerimeterMetrics.bottomMargin + 6
+
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(label)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.white.opacity(0.78))
+
+            ZStack(alignment: .top) {
+                VStack(spacing: 0) {
+                    LinearGradient(
+                        colors: [Color(red: 0.56, green: 0.84, blue: 0.92), Color(red: 0.66, green: 0.88, blue: 0.95)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(height: 32)
+                    Color(red: 0.78, green: 0.92, blue: 0.96)
+                        .frame(height: 40)
+                }
+                .frame(width: 560, height: 72)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                DynamicIslandView(
+                    coordinator: coord,
+                    onTapExpand: { _ in },
+                    onHoverChanged: { _ in },
+                    onCycleDockMode: {},
+                    onResetPosition: {},
+                    onClose: {},
+                    staticTime: time
+                )
+                .frame(width: size.width, height: size.height + 6, alignment: .top)
+
+                WhalePerimeterOverlayView(coordinator: coord, staticTime: time)
+                    .frame(width: overlayW, height: overlayH, alignment: .top)
+            }
+            .frame(width: 560, height: 72, alignment: .top)
+        }
     }
 
     private static var whalePerimeterSwimShowcaseView: some View {
@@ -312,8 +403,8 @@ enum SnapshotPreviewRenderer {
                 )
                 .frame(width: size.width + 20, height: size.height + 16, alignment: .top)
 
-                if theme == .deepseekWhale {
-                    WhalePerimeterOverlayView(coordinator: coord, staticTime: 1.85)
+                if theme == .deepseekWhale || theme == .minimalCat {
+                    WhalePerimeterOverlayView(coordinator: coord, staticTime: theme == .minimalCat ? 5.60 : 1.85)
                         .frame(
                             width: size.width + IslandPerimeterMetrics.sideMargin * 2,
                             height: size.height + IslandPerimeterMetrics.bottomMargin + 6,
@@ -321,7 +412,7 @@ enum SnapshotPreviewRenderer {
                         )
                 }
             }
-            .frame(width: 560, height: mode == .floating ? 62 : 56, alignment: .top)
+            .frame(width: 560, height: mode == .floating ? 66 : 64, alignment: .top)
         }
     }
 
@@ -376,8 +467,8 @@ enum SnapshotPreviewRenderer {
             )
             .frame(width: size.width + 36, height: size.height + 32, alignment: .top)
 
-            if theme == .deepseekWhale {
-                WhalePerimeterOverlayView(coordinator: coord, staticTime: 1.85)
+            if theme == .deepseekWhale || theme == .minimalCat {
+                WhalePerimeterOverlayView(coordinator: coord, staticTime: theme == .minimalCat ? 5.60 : 1.85)
                     .frame(
                         width: size.width + 36 + IslandPerimeterMetrics.sideMargin * 2,
                         height: size.height + 32 + IslandPerimeterMetrics.bottomMargin,
@@ -385,7 +476,7 @@ enum SnapshotPreviewRenderer {
                     )
             }
         }
-        .frame(width: size.width + 76, height: size.height + 54, alignment: .top)
+        .frame(width: size.width + 76, height: size.height + 64, alignment: .top)
         .preferredColorScheme(.dark)
     }
 
