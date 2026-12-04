@@ -151,6 +151,12 @@ public final class ClaudeMonitor: @unchecked Sendable {
                   ev.ts >= cutoff else {
                 continue
             }
+            if ev.event == "Notification" {
+                let nType = ev.notificationType ?? ""
+                guard nType == "permission_prompt" || nType == "elicitation_dialog" else {
+                    continue
+                }
+            }
             if let existing = map[ev.sessionId] {
                 if ev.ts >= existing.ts {
                     map[ev.sessionId] = ev
@@ -170,13 +176,12 @@ public final class ClaudeMonitor: @unchecked Sendable {
             return (.needsInput(reason: reason, stamp: hook.ts), reason)
         case "Notification":
             let nType = hook.notificationType ?? ""
-            if nType == "permission_prompt" || nType == "elicitation_dialog" || nType == "idle_prompt" {
-                let reason: String
-                switch nType {
-                case "permission_prompt": reason = "等待权限审批"
-                case "elicitation_dialog": reason = "等待你选择/输入"
-                default: reason = "等待你的输入"
-                }
+            if nType == "permission_prompt" {
+                let reason = "等待权限审批"
+                return (.needsInput(reason: reason, stamp: hook.ts), reason)
+            }
+            if nType == "elicitation_dialog" {
+                let reason = "等待你选择/输入"
                 return (.needsInput(reason: reason, stamp: hook.ts), reason)
             }
             return (.idle(stamp: hook.ts), "")

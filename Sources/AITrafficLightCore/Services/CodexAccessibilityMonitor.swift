@@ -25,6 +25,8 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
     private var runningSince: [String: TimeInterval] = [:]
     private var cloudFinishedStamps: [String: TimeInterval] = [:]
     private var lastNonEmptySnapshots: [SidebarThreadSnapshot] = []
+    private var lastNonEmptySnapshotsAt: Date?
+    private let snapshotCacheTTL: TimeInterval = 600.0
 
     public init() {}
 
@@ -79,6 +81,7 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
         guard isCodexRunning else {
             lock.lock()
             lastNonEmptySnapshots.removeAll()
+            lastNonEmptySnapshotsAt = nil
             lock.unlock()
             return existingCodexConversations
         }
@@ -86,12 +89,14 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
         if let snapshots = readCodexSidebarSnapshots(), !snapshots.isEmpty {
             lock.lock()
             lastNonEmptySnapshots = snapshots
+            lastNonEmptySnapshotsAt = now
             lock.unlock()
             return merge(existingCodexConversations: existingCodexConversations, sidebarSnapshots: snapshots, now: now)
         }
 
         lock.lock()
-        let cached = lastNonEmptySnapshots
+        let isFresh = lastNonEmptySnapshotsAt.map { now.timeIntervalSince($0) <= snapshotCacheTTL } ?? false
+        let cached = isFresh ? lastNonEmptySnapshots : []
         lock.unlock()
         guard !cached.isEmpty else {
             return existingCodexConversations
@@ -250,10 +255,13 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
             }
         }
 
-        // Clean up active trackers for items no longer in the sidebar
+        // Clean up active trackers for items no longer in the sidebar and stale 24h entries
         for key in Array(activeNeedsInputStamps.keys) where !seenTitles.contains(key) {
             activeNeedsInputStamps.removeValue(forKey: key)
         }
+        let expiryCutoff = nowTs - 24 * 3600
+        cloudFinishedStamps = cloudFinishedStamps.filter { $0.value > expiryCutoff }
+        runningSince = runningSince.filter { $0.value > expiryCutoff }
 
         return merged
     }
@@ -354,7 +362,7 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
             visited += 1
 
             if Self.attrString(el, kAXSubroleAttribute) == "AXApplicationGroup" {
-                if let snap = Self.parseSidebarGroup(el) {
+                if let snap = Self.parseSidebarGroup(el, deadline: deadline) {
                     snapshots.append(snap)
                 }
                 return
@@ -414,15 +422,18 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
         return candidates
     }
 
-    private static func parseSidebarGroup(_ group: AXUIElement) -> SidebarThreadSnapshot? {
+    private static func parseSidebarGroup(_ group: AXUIElement, deadline: Date) -> SidebarThreadSnapshot? {
         let actionButtons: Set<String> = [
             "置顶聊天", "取消置顶聊天", "归档聊天",
             "Pin chat", "Unpin chat", "Archive chat", "Unarchive chat"
         ]
         var titleCandidate = attrString(group, kAXTitleAttribute)
         var statusLabels: [String] = []
+        var visited = 0
 
         func collect(_ el: AXUIElement) {
+            guard visited < 64, Date() < deadline else { return }
+            visited += 1
             let role = attrString(el, kAXRoleAttribute)
             let title = attrString(el, kAXTitleAttribute)
             let value = attrString(el, kAXValueAttribute)
@@ -440,6 +451,7 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
             }
 
             for child in childrenOf(el) {
+                guard visited < 64, Date() < deadline else { break }
                 collect(child)
             }
         }

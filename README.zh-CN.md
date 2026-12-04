@@ -60,6 +60,7 @@
 
 ## 🆕 最近更新与修复记录
 
+- **多模型评审专项加固（防脚本劫持、UTF-8 截断乱码、有界内存与缓存 TTL）**：将 Claude Hook 改为 `python3 -I` 隔离运行、修复 `idle_prompt` 误报红灯与普通通知覆盖绿灯、补全 `PostToolUse` 与卸载删脚本、修复大日志跨中文字符切割乱码并改用 24 MB 有界 LRU 缓存、补充缓存 TTL 与单实例防双开保护。
 - **安全加固 Claude 实时 Hook 写入逻辑**：`~/.claude/settings.json` 读取失败、非合法 JSON 或 `hooks` 结构异常时立即安全中止且绝不覆盖原文件（保留 `permissions.deny` 与 `env`）；自动兼容 UTF-8 BOM、写入前保留 `0600` 备份，并严格保持原文件 `0600` 权限与界面错误提示。
 - **修复 Gemini (Antigravity) 与子 Agent 审批操作不亮红灯**：解析 `raw_summary` protobuf 的 `waiting_steps`（第 8 号字段），支持将浏览器/命令审批及子 Agent 的待审批状态实时汇总到主对话并立即亮红灯。
 - **新增刘海屏内嵌胶囊灯槽边框**：在纯黑刘海翼片内部为三颗圆灯加上克制的 `0.75pt` 细描边胶囊槽，全灭灯或深色壁纸下依然精致清晰。

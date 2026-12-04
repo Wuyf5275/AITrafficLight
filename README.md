@@ -62,6 +62,7 @@ As **multi-agent workflows** and **parallel AI coding sessions** become part of 
 
 ## 🆕 Recent Updates & Bug Fixes
 
+- **Code review hardening (Hook isolation, UTF-8 tail, LRU memory & TTLs)**: Switched Claude Hook script to `python3 -I` isolated mode, fixed `idle_prompt`/generic notification overwrites, added `PostToolUse` + script cleanup on uninstall, fixed mid-UTF-8 Chinese truncation mojibake in `TailFileReader`, enforced a 24 MB LRU tail cache, added cache TTLs and single-instance launch protection.
 - **Security hardening for Claude Hook (`~/.claude/settings.json`)**: Made `ClaudeHookManager` strictly fail-closed on malformed JSON or read errors (never silently overwriting `permissions.deny` or `env`), added UTF-8 BOM support, automatic `0600` backup, advisory file locking, POSIX `0600`/original permission preservation, and UI error feedback.
 - **Fixed missing Red alert on Antigravity (Gemini) approvals & subagents**: Decoded `CascadeTrajectorySummary.waiting_steps` (protobuf field 8 in `raw_summary`) for both root conversations and active subagents (such as `webview_browser` / `run_command` approvals), so approvals immediately show Red.
 - **Added subtle inner capsule housing in Notch mode**: Wrapped the 3 lights inside a refined `0.75pt` recessed capsule frame inside the matte-black notch wing for crisp visibility even when all lights are off or over dark menu bars.

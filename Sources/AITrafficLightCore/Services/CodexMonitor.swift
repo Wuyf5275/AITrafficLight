@@ -6,6 +6,8 @@ public final class CodexMonitor: @unchecked Sendable {
     private let tailReader: TailFileReader
     private let cacheLock = NSLock()
     private var lastSuccessfulResults: [ObservedConversation] = []
+    private var lastSuccessfulAt: Date?
+    private let cacheTTL: TimeInterval = 30.0
 
     public init(
         baseDirectory: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex", isDirectory: true),
@@ -39,7 +41,8 @@ public final class CodexMonitor: @unchecked Sendable {
         """
         guard let rows = sqliteReader.queryOptional(databasePath: dbPath, sql: sql) else {
             cacheLock.lock()
-            let cached = lastSuccessfulResults
+            let isFresh = lastSuccessfulAt.map { now.timeIntervalSince($0) <= cacheTTL } ?? false
+            let cached = isFresh ? lastSuccessfulResults : []
             cacheLock.unlock()
             return cached
         }
@@ -98,6 +101,7 @@ public final class CodexMonitor: @unchecked Sendable {
 
         cacheLock.lock()
         lastSuccessfulResults = results
+        lastSuccessfulAt = now
         cacheLock.unlock()
         return results
     }

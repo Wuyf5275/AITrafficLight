@@ -29,6 +29,14 @@ if CommandLine.arguments.contains("--dump-once") {
 
 @MainActor
 func startGUIApp() {
+    if let bundleId = Bundle.main.bundleIdentifier {
+        let currentPID = ProcessInfo.processInfo.processIdentifier
+        let existing = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId)
+            .filter { $0.processIdentifier != currentPID && !$0.isTerminated }
+        if !existing.isEmpty {
+            exit(0)
+        }
+    }
     let app = NSApplication.shared
     let delegate = AppDelegate()
     app.delegate = delegate

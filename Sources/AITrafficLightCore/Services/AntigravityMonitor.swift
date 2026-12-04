@@ -6,6 +6,10 @@ public final class AntigravityMonitor: @unchecked Sendable {
     private let tailReader: TailFileReader
     private let cacheLock = NSLock()
     private var lastSuccessfulResults: [ObservedConversation] = []
+    private var lastSuccessfulAt: Date?
+    private var lastSubagentWaitingByRoot: [String: (reason: String, stamp: TimeInterval)] = [:]
+    private var lastSubagentQueryAt: Date?
+    private let cacheTTL: TimeInterval = 30.0
 
     public init(
         baseDirectory: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/antigravity", isDirectory: true),
@@ -30,7 +34,8 @@ public final class AntigravityMonitor: @unchecked Sendable {
         """
         guard let rows = sqliteReader.queryOptional(databasePath: dbPath, sql: sql) else {
             cacheLock.lock()
-            let cached = lastSuccessfulResults
+            let isFresh = lastSuccessfulAt.map { now.timeIntervalSince($0) <= cacheTTL } ?? false
+            let cached = isFresh ? lastSuccessfulResults : []
             cacheLock.unlock()
             return cached
         }
@@ -45,38 +50,50 @@ public final class AntigravityMonitor: @unchecked Sendable {
         ORDER BY last_modified_time DESC
         LIMIT 50
         """
-        let subagentRows = sqliteReader.queryOptional(databasePath: dbPath, sql: subagentSQL) ?? []
-        var parentByChild: [String: String] = [:]
-        parentByChild.reserveCapacity(subagentRows.count)
-        for subRow in subagentRows {
-            if let childId = subRow["conversation_id"]?.stringValue, !childId.isEmpty,
-               let parentId = subRow["parent_conversation_id"]?.stringValue, !parentId.isEmpty {
-                parentByChild[childId] = parentId
-            }
-        }
-
         var subagentWaitingByRoot: [String: (reason: String, stamp: TimeInterval)] = [:]
-        for subRow in subagentRows {
-            guard let parentId = subRow["parent_conversation_id"]?.stringValue, !parentId.isEmpty,
-                  let reason = Self.waitingReasonFromRawSummary(subRow["raw_summary"]?.dataValue) else {
-                continue
-            }
-            var rootId = parentId
-            for _ in 0..<8 {
-                if let nextParent = parentByChild[rootId], !nextParent.isEmpty, nextParent != rootId {
-                    rootId = nextParent
-                } else {
-                    break
+        if let subagentRows = sqliteReader.queryOptional(databasePath: dbPath, sql: subagentSQL) {
+            var parentByChild: [String: String] = [:]
+            parentByChild.reserveCapacity(subagentRows.count)
+            for subRow in subagentRows {
+                if let childId = subRow["conversation_id"]?.stringValue, !childId.isEmpty,
+                   let parentId = subRow["parent_conversation_id"]?.stringValue, !parentId.isEmpty {
+                    parentByChild[childId] = parentId
                 }
             }
-            let subStamp = (DateParsing.parse(subRow["last_modified_time"]?.stringValue) ?? now).timeIntervalSince1970
-            if let existing = subagentWaitingByRoot[rootId] {
-                if subStamp > existing.stamp {
+
+            for subRow in subagentRows {
+                guard let parentId = subRow["parent_conversation_id"]?.stringValue, !parentId.isEmpty,
+                      let reason = Self.waitingReasonFromRawSummary(subRow["raw_summary"]?.dataValue) else {
+                    continue
+                }
+                var rootId = parentId
+                for _ in 0..<8 {
+                    if let nextParent = parentByChild[rootId], !nextParent.isEmpty, nextParent != rootId {
+                        rootId = nextParent
+                    } else {
+                        break
+                    }
+                }
+                let subStamp = (DateParsing.parse(subRow["last_modified_time"]?.stringValue) ?? now).timeIntervalSince1970
+                if let existing = subagentWaitingByRoot[rootId] {
+                    if subStamp > existing.stamp {
+                        subagentWaitingByRoot[rootId] = (reason, subStamp)
+                    }
+                } else {
                     subagentWaitingByRoot[rootId] = (reason, subStamp)
                 }
-            } else {
-                subagentWaitingByRoot[rootId] = (reason, subStamp)
             }
+            cacheLock.lock()
+            lastSubagentWaitingByRoot = subagentWaitingByRoot
+            lastSubagentQueryAt = now
+            cacheLock.unlock()
+        } else {
+            cacheLock.lock()
+            let isSubFresh = lastSubagentQueryAt.map { now.timeIntervalSince($0) <= cacheTTL } ?? false
+            if isSubFresh {
+                subagentWaitingByRoot = lastSubagentWaitingByRoot
+            }
+            cacheLock.unlock()
         }
 
         var results: [ObservedConversation] = []
@@ -158,6 +175,7 @@ public final class AntigravityMonitor: @unchecked Sendable {
 
         cacheLock.lock()
         lastSuccessfulResults = results
+        lastSuccessfulAt = now
         cacheLock.unlock()
         return results
     }
