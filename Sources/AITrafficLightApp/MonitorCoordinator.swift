@@ -45,7 +45,8 @@ public final class MonitorCoordinator: ObservableObject {
     private let hookManager: ClaudeHookManager
 
     private let pollQueue = DispatchQueue(label: "com.aitrafficlight.poll", qos: .utility)
-    private var timer: Timer?
+    private var pollTimer: DispatchSourceTimer?
+    private var activityToken: NSObjectProtocol?
     private var isPolling = false
 
     public init(
@@ -87,18 +88,33 @@ public final class MonitorCoordinator: ObservableObject {
     }
 
     public func start() {
+        if activityToken == nil {
+            activityToken = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiatedAllowingIdleSystemSleep],
+                reason: "Monitor AI desktop conversation states in real time"
+            )
+        }
         refreshNow()
-        timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+
+        pollTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: pollQueue)
+        timer.schedule(deadline: .now() + 1.5, repeating: 1.5, leeway: .milliseconds(250))
+        timer.setEventHandler { [weak self] in
             Task { @MainActor [weak self] in
                 self?.refreshNow()
             }
         }
+        pollTimer = timer
+        timer.resume()
     }
 
     public func stop() {
-        timer?.invalidate()
-        timer = nil
+        pollTimer?.cancel()
+        pollTimer = nil
+        if let token = activityToken {
+            ProcessInfo.processInfo.endActivity(token)
+            activityToken = nil
+        }
     }
 
     public func refreshNow() {

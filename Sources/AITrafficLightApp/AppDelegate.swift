@@ -37,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setupStatusBar()
         bindCoordinator()
         observeScreenChanges()
+        observeWorkspaceChanges()
 
         applyCapsuleLayout()
         coordinator.start()
@@ -236,6 +237,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.applyCapsuleLayout()
                 if self.coordinator.isDrawerOpen {
                     self.positionDrawerRelativeToCapsule()
+                }
+            }
+            .store(in: &cancellables)
+    }
+
+    private func observeWorkspaceChanges() {
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        wsCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)
+            .merge(with: wsCenter.publisher(for: NSWorkspace.activeSpaceDidChangeNotification))
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.coordinator.refreshNow()
+                if self.capsulePanel.isVisible {
+                    self.capsulePanel.orderFrontRegardless()
                 }
             }
             .store(in: &cancellables)

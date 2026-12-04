@@ -288,14 +288,18 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
         lock.unlock()
 
         guard let mainWin = Self.resolveMainWindow(for: pid, enableManualAX: shouldEnableAX) else {
+            lock.lock()
+            enabledManualAXPids.remove(pid)
+            lock.unlock()
             return nil
         }
 
         var snapshots: [SidebarThreadSnapshot] = []
         var visited = 0
+        let deadline = Date().addingTimeInterval(0.40)
 
         func walk(_ el: AXUIElement, depth: Int) {
-            if depth > 36 || visited > 4000 { return }
+            if depth > 36 || visited > 4000 || Date() >= deadline { return }
             visited += 1
 
             if Self.attrString(el, kAXSubroleAttribute) == "AXApplicationGroup" {
@@ -306,16 +310,23 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
             }
 
             for child in Self.childrenOf(el) {
+                if Date() >= deadline { break }
                 walk(child, depth: depth + 1)
             }
         }
 
         walk(mainWin, depth: 0)
+        if snapshots.isEmpty {
+            lock.lock()
+            enabledManualAXPids.remove(pid)
+            lock.unlock()
+        }
         return snapshots
     }
 
     private static func resolveMainWindow(for pid: pid_t, enableManualAX: Bool) -> AXUIElement? {
         let axApp = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(axApp, 0.25)
         if enableManualAX {
             AXUIElementSetAttributeValue(axApp, "AXManualAccessibility" as CFString, kCFBooleanTrue)
             AXUIElementSetAttributeValue(axApp, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
