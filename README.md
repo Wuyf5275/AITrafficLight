@@ -2,19 +2,21 @@
 
 # 🚦 AITrafficLight
 
-> A native macOS cross-app AI conversation status monitor — turn your background **Gemini (Antigravity)**, **Codex**, and **Claude Code** sessions into an always-visible traffic light beside your MacBook notch.
+> A native macOS **multi-agent conversation manager, progress monitor & notification widget** (MacBook Notch & Menu Bar) — orchestrate parallel **Claude Code**, **Codex** (local & Cloud), and **Gemini (Antigravity)** sessions through an always-visible traffic light.
+>
+> 面向 macOS 的 **多 Agent 对话管理、并行状态监控与审批/完成通知提醒工具**（MacBook 刘海屏 / 菜单栏悬浮红绿灯）。
 
 ---
 
 ## ✨ Why AITrafficLight?
 
-When you run several long-running AI conversations across different desktop apps at once, it is easy to lose track:
+As **multi-agent workflows** and **parallel AI coding sessions** become part of daily engineering, running multiple long-running conversations across different desktop apps makes tracking progress hard:
 
-- You switch to another task and forget which background session finished, which is still running, and which is blocked waiting for approval or user input;
-- Switching windows one by one to check progress breaks focus;
+- You switch to another task and lose track of which background agent finished, which is still running, and which is blocked waiting for approval or user input;
+- Flipping through windows to manage **multi-agent collaboration** breaks focus;
 - Clicking into a finished chat once and getting pulled away often makes you forget to review the result.
 
-**AITrafficLight** gives you an instant, zero-clutter traffic-light overview:
+**AITrafficLight** gives you an instant, zero-clutter **multi-agent status & notification overview** right beside your MacBook notch or floating above your menu bar:
 
 - 🔴 **Red (Needs Attention)**: An agent is waiting for command permission, plan confirmation, multi-choice selection, or user input (blinking alert with embedded count).
 - 🟡 **Yellow (In Progress)**: Conversations actively thinking or running tools in the background (breathing glow with embedded count).

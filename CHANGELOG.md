@@ -10,7 +10,11 @@
 
 ### 2026-12-04
 
-#### Document Why Only Claude Code Uses an Optional Real-Time Hook
+#### Optimize GitHub Discoverability, Description, Topics & Bilingual README Keywords
+- **Problem**: The repository had no GitHub Topics set and its description/README lacked common search terms for multi-agent conversation management, collaboration, and notifications.
+- **Fix**: Updated the GitHub repository description (bilingual EN/ZH) and added 16 discoverability topics (`multi-agent`, `ai-agents`, `agent-monitor`, `claude-code`, `codex`, `gemini`, `antigravity`, `ai-workflow`, `notifications`, `macos`, `macos-notch`, `menubar-app`, `swiftui`, `developer-tools`, `productivity`, `vibe-coding`); refined `README.md` and `README.zh-CN.md` introductions to naturally surface key search terms.
+
+#### Document Why Only Claude Code Uses an Optional Real-Time Hook (`01e62a8`)
 - **Problem**: Users may wonder why only Claude Code offers an optional Real-Time Hook toggle while Gemini (Antigravity) and Codex do not.
 - **Fix**: Added a clear explanation in `README.md` and `README.zh-CN.md`: Gemini and local Codex persist approval/input states directly to local DB/JSONL logs (and Codex Cloud uses Accessibility), whereas Claude Code does not flush `PermissionRequest` confirmation dialogs to JSONL until clicked; AITrafficLight therefore leverages Claude's official Hooks API as a purely local, reversible, opt-in toggle without silently editing `~/.claude/settings.json`.
 
@@ -69,7 +73,11 @@
 
 ### 2026-12-04
 
-#### 补充说明「为什么只有 Claude Code 需要开启实时审批 Hook」
+#### 优化 GitHub 仓库简介、Topics 标签与中英文搜索关键词
+- **问题**：GitHub 仓库此前未配置 Topics 标签，简介和 README 首页也缺少用户常搜的「多 Agent 对话管理 / 协作 / 通知」等中英文关键词，不利于被自然搜索发现。
+- **修复**：更新了中英文双语仓库简介，添加 16 个精准 GitHub Topics 标签（`multi-agent`、`ai-agents`、`agent-monitor`、`claude-code`、`codex`、`gemini`、`antigravity`、`macos-notch` 等），并在中英文 README 开头自然融入多 Agent 对话管理、并行状态监控与通知提醒等高频检索词。
+
+#### 补充说明「为什么只有 Claude Code 需要开启实时审批 Hook」（`01e62a8`）
 - **问题**：用户容易疑惑为什么只有 Claude Code 提供「开启 Claude 实时 Hook」按钮，而 Gemini (Antigravity) 与 Codex 没有。
 - **修复**：在 `README.md` 与 `README.zh-CN.md` 补充说明原因：Gemini 与本地 Codex 会把审批/提问状态直接写入本地数据库或 JSONL 日志（Codex 云端通过辅助功能读取），而 Claude Code 的 `PermissionRequest` 权限弹窗在点击前不会落盘日志；因此通过 Claude 官方 Hooks 接口做成纯本地、可逆、按需开启的开关，避免静默修改 `~/.claude/settings.json`。
 
