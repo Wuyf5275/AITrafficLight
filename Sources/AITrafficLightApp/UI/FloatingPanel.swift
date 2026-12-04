@@ -1,10 +1,12 @@
 import AppKit
 import SwiftUI
 
-final class FloatingCapsulePanel: NSPanel {
+final class DynamicIslandPanel: NSPanel {
     var onDragMoved: ((NSPoint) -> Void)?
     var onDragEnded: ((NSPoint) -> Void)?
-    var isDragEnabled: Bool = true
+    var onEscapePressed: (() -> Void)?
+    var isDragEnabled: Bool = false
+    var allowKeyWindow: Bool = false
 
     private var dragStartMouseLocation: NSPoint?
     private var dragStartWindowOrigin: NSPoint?
@@ -22,15 +24,19 @@ final class FloatingCapsulePanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         isOpaque = false
         backgroundColor = .clear
-        hasShadow = true
+        hasShadow = false
         hidesOnDeactivate = false
         isMovableByWindowBackground = false
         becomesKeyOnlyIfNeeded = true
         appearance = NSAppearance(named: .darkAqua)
     }
 
-    override var canBecomeKey: Bool { false }
+    override var canBecomeKey: Bool { allowKeyWindow }
     override var canBecomeMain: Bool { false }
+
+    override func cancelOperation(_ sender: Any?) {
+        onEscapePressed?()
+    }
 
     override func sendEvent(_ event: NSEvent) {
         guard isDragEnabled else {
@@ -54,7 +60,7 @@ final class FloatingCapsulePanel: NSPanel {
             let currentMouse = NSEvent.mouseLocation
             let dx = currentMouse.x - startMouse.x
             let dy = currentMouse.y - startMouse.y
-            if !didDrag && hypot(dx, dy) >= 4.0 {
+            if !didDrag && hypot(dx, dy) >= 4.5 {
                 didDrag = true
             }
             if didDrag {
@@ -87,42 +93,13 @@ final class FloatingCapsulePanel: NSPanel {
             ?? screen
             ?? NSScreen.main
         guard let visible = targetScreen?.visibleFrame else { return origin }
-        let minX = visible.minX + 6
-        let maxX = visible.maxX - frame.width - 6
-        let minY = visible.minY + 6
-        let maxY = visible.maxY - frame.height - 6
+        let minX = visible.minX + 8
+        let maxX = visible.maxX - frame.width - 8
+        let minY = visible.minY + 8
+        let maxY = visible.maxY - frame.height - 8
         return NSPoint(
             x: min(max(origin.x, minX), maxX),
             y: min(max(origin.y, minY), maxY)
         )
-    }
-}
-
-final class DrawerPanel: NSPanel {
-    var onEscapePressed: (() -> Void)?
-
-    init(contentRect: NSRect) {
-        super.init(
-            contentRect: contentRect,
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        isFloatingPanel = true
-        level = .floating
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = true
-        hidesOnDeactivate = false
-        becomesKeyOnlyIfNeeded = true
-        appearance = NSAppearance(named: .darkAqua)
-    }
-
-    override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
-
-    override func cancelOperation(_ sender: Any?) {
-        onEscapePressed?()
     }
 }

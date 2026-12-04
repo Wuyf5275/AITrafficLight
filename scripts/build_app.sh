@@ -4,11 +4,11 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
-echo "Building release binary..."
-swift build -c release
+echo "Building AINotchIsland release binary..."
+swift build -c release ${SWIFT_BUILD_FLAGS:-}
 
-BIN_PATH="$ROOT_DIR/.build/release/AITrafficLight"
-APP_DIR="$ROOT_DIR/build/AITrafficLight.app"
+BIN_PATH="$ROOT_DIR/.build/release/AINotchIsland"
+APP_DIR="$ROOT_DIR/build/AINotchIsland.app"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
@@ -16,8 +16,8 @@ RESOURCES_DIR="$CONTENTS_DIR/Resources"
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
-cp "$BIN_PATH" "$MACOS_DIR/AITrafficLight"
-chmod +x "$MACOS_DIR/AITrafficLight"
+cp "$BIN_PATH" "$MACOS_DIR/AINotchIsland"
+chmod +x "$MACOS_DIR/AINotchIsland"
 
 cat > "$CONTENTS_DIR/Info.plist" << 'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -27,15 +27,15 @@ cat > "$CONTENTS_DIR/Info.plist" << 'PLIST'
     <key>CFBundleDevelopmentRegion</key>
     <string>zh_CN</string>
     <key>CFBundleExecutable</key>
-    <string>AITrafficLight</string>
+    <string>AINotchIsland</string>
     <key>CFBundleIdentifier</key>
-    <string>com.aitrafficlight.app</string>
+    <string>com.ainotchisland.app</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>AITrafficLight</string>
+    <string>AINotchIsland</string>
     <key>CFBundleDisplayName</key>
-    <string>AI 红绿灯</string>
+    <string>AI 灵动岛</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>

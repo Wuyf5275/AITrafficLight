@@ -1,0 +1,176 @@
+import AITrafficLightCore
+import SwiftUI
+
+public enum IslandMood: String, CaseIterable, Sendable {
+    case idle
+    case working
+    case done
+    case attention
+
+    public static func resolve(red: Int, yellow: Int, green: Int) -> IslandMood {
+        if red > 0 { return .attention }
+        if yellow > 0 { return .working }
+        if green > 0 { return .done }
+        return .idle
+    }
+
+    public var displayName: String {
+        switch self {
+        case .idle: return "空闲"
+        case .working: return "进行中"
+        case .done: return "已完成"
+        case .attention: return "待处理"
+        }
+    }
+
+    public var accentColor: Color {
+        switch self {
+        case .idle: return Color.white.opacity(0.65)
+        case .working: return Color(red: 0.99, green: 0.76, blue: 0.24)
+        case .done: return Color(red: 0.22, green: 0.87, blue: 0.56)
+        case .attention: return Color(red: 1.0, green: 0.36, blue: 0.38)
+        }
+    }
+
+    public var ambientGlow: Color {
+        switch self {
+        case .idle: return Color.white.opacity(0.10)
+        case .working: return Color(red: 0.35, green: 0.72, blue: 1.0).opacity(0.28)
+        case .done: return Color(red: 0.22, green: 0.88, blue: 0.56).opacity(0.32)
+        case .attention: return Color(red: 1.0, green: 0.34, blue: 0.36).opacity(0.38)
+        }
+    }
+}
+
+public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
+    case minimalCat
+    case pixelPet
+    case mochiGhost
+    case appleAura
+    case deepseekWhale
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .minimalCat: return "极简小猫"
+        case .pixelPet: return "像素萌宠"
+        case .mochiGhost: return "软萌团子"
+        case .appleAura: return "苹果光效"
+        case .deepseekWhale: return "大肥鱼"
+        }
+    }
+
+    public var menuTitle: String {
+        switch self {
+        case .minimalCat: return "极简小猫"
+        case .pixelPet: return "复古像素柴犬"
+        case .mochiGhost: return "软萌小团子"
+        case .appleAura: return "苹果极简光效"
+        case .deepseekWhale: return "DeepSeek 大肥鱼"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .minimalCat: return "cat.fill"
+        case .pixelPet: return "pawprint.fill"
+        case .mochiGhost: return "sparkles"
+        case .appleAura: return "waveform.circle.fill"
+        case .deepseekWhale: return "water.waves"
+        }
+    }
+
+    public var chipAccent: Color {
+        switch self {
+        case .minimalCat: return Color(red: 0.96, green: 0.80, blue: 0.86)
+        case .pixelPet: return Color(red: 0.96, green: 0.66, blue: 0.28)
+        case .mochiGhost: return Color(red: 0.78, green: 0.70, blue: 1.0)
+        case .appleAura: return Color(red: 0.42, green: 0.68, blue: 1.0)
+        case .deepseekWhale: return Color(red: 0.30, green: 0.44, blue: 1.0)
+        }
+    }
+
+    public func headline(mood: IslandMood, red: Int, yellow: Int, green: Int) -> String {
+        switch (self, mood) {
+        case (.minimalCat, .attention):
+            return red > 0 ? "喵！有 \(red) 个对话等你拍板" : "喵！有对话在等你确认"
+        case (.minimalCat, .working):
+            return yellow > 0 ? "小猫正盯着 \(yellow) 个任务干活" : "小猫正盯着屏幕认真敲代码"
+        case (.minimalCat, .done):
+            return green > 0 ? "喵～\(green) 个任务做完啦，快验收" : "喵～任务顺利做完啦"
+        case (.minimalCat, .idle):
+            return "小猫在刘海边打盹中 zZz"
+
+        case (.pixelPet, .attention):
+            return red > 0 ? "汪！\(red) 条审批等你点一下" : "汪！有任务卡住等你确认"
+        case (.pixelPet, .working):
+            return yellow > 0 ? "像素柴犬正陪跑 \(yellow) 个任务" : "像素柴犬撒欢奔跑搬砖中"
+        case (.pixelPet, .done):
+            return green > 0 ? "汪汪！\(green) 个任务通关啦 ★" : "汪汪！任务通关啦 ★"
+        case (.pixelPet, .idle):
+            return "像素柴犬蹲在刘海边发呆"
+
+        case (.mochiGhost, .attention):
+            return red > 0 ? "小团子举手：\(red) 条等你确认" : "哎呀！小团子举手找你啦"
+        case (.mochiGhost, .working):
+            return yellow > 0 ? "小团子正忙着推 \(yellow) 个任务" : "小团子转着圈圈努力干活"
+        case (.mochiGhost, .done):
+            return green > 0 ? "耶！\(green) 个任务亮晶晶完成" : "耶！任务亮晶晶完成啦"
+        case (.mochiGhost, .idle):
+            return "小团子漂浮在刘海里放空"
+
+        case (.appleAura, .attention):
+            return red > 0 ? "\(red) 个 AI 会话等待你的确认" : "有 AI 会话等待你的确认"
+        case (.appleAura, .working):
+            return yellow > 0 ? "\(yellow) 个 AI 会话持续运行中" : "后台 AI 任务持续运行中"
+        case (.appleAura, .done):
+            return green > 0 ? "\(green) 个新完成会话待查看" : "有新完成的会话待查看"
+        case (.appleAura, .idle):
+            return "AI 灵动岛 · 一切安静就绪"
+
+        case (.deepseekWhale, .attention):
+            return red > 0 ? "大肥鱼喷水提醒：\(red) 条等你拍板" : "大肥鱼喷水提醒：等你拍板啦"
+        case (.deepseekWhale, .working):
+            return yellow > 0 ? "大肥鱼正全速游动推 \(yellow) 个任务" : "大肥鱼正全速游动干活中"
+        case (.deepseekWhale, .done):
+            return green > 0 ? "大肥鱼满载而归，\(green) 个已完工" : "大肥鱼满载而归，快来看看"
+        case (.deepseekWhale, .idle):
+            return "大肥鱼在深海里摸鱼吐泡泡"
+        }
+    }
+
+    public func subtitle(mood: IslandMood, red: Int, yellow: Int, green: Int) -> String {
+        var parts: [String] = []
+        if red > 0 { parts.append("\(red) 待处理") }
+        if yellow > 0 { parts.append("\(yellow) 进行中") }
+        if green > 0 { parts.append("\(green) 已完成未读") }
+        if !parts.isEmpty {
+            return parts.joined(separator: " · ")
+        }
+        switch self {
+        case .minimalCat: return "点我摸摸头 · 支持 Gemini / Codex / Claude"
+        case .pixelPet: return "点我丢飞盘 · 支持 Gemini / Codex / Claude"
+        case .mochiGhost: return "点我戳一戳 · 支持 Gemini / Codex / Claude"
+        case .appleAura: return "实时监听 Gemini / Codex / Claude 会话"
+        case .deepseekWhale: return "点我吐泡泡 · 支持 Gemini / Codex / Claude"
+        }
+    }
+
+    public func pokeMessage(count: Int) -> String {
+        let pool: [String]
+        switch self {
+        case .minimalCat:
+            pool = ["呼噜呼噜～再摸一下头！", "喵呜～我帮你盯着进度呢！", "伸个懒腰，继续干活～"]
+        case .pixelPet:
+            pool = ["摇尾巴！心情值 +10 ★", "汪！随时准备帮你提醒！", "转了个圈圈，状态满格！"]
+        case .mochiGhost:
+            pool = ["duang～被戳得弹起来啦！", "嘻嘻，我帮你守着刘海呢！", "软乎乎～能量补满啦！"]
+        case .appleAura:
+            pool = ["状态波段已同步 · 一切正常", "正在静默守候你的 AI 会话", "流畅运行中"]
+        case .deepseekWhale:
+            pool = ["咕噜咕噜～吐了个大泡泡！", "大肥鱼拍拍尾巴，全速前进！", "噗呲～喷出一朵小水花！"]
+        }
+        return pool[abs(count) % pool.count]
+    }
+}

@@ -1,0 +1,1007 @@
+import SwiftUI
+
+struct CompanionRendererView: View {
+    let theme: IslandTheme
+    let mood: IslandMood
+    let size: CGFloat
+    var pokeNonce: Int = 0
+    var staticTime: Double? = nil
+
+    @State private var lastPokeTime: TimeInterval = 0
+
+    var body: some View {
+        Group {
+            if let staticTime {
+                canvasView(time: staticTime, pokeAge: 99)
+            } else {
+                TimelineView(.animation(minimumInterval: mood == .idle ? 1.0 / 20.0 : 1.0 / 40.0, paused: false)) { timeline in
+                    let now = timeline.date.timeIntervalSinceReferenceDate
+                    let pokeAge = now - lastPokeTime
+                    canvasView(time: now, pokeAge: pokeAge)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .onChange(of: pokeNonce) { _, _ in
+            lastPokeTime = Date().timeIntervalSinceReferenceDate
+        }
+    }
+
+    private func canvasView(time: Double, pokeAge: Double) -> some View {
+        Canvas(opaque: false, rendersAsynchronously: false) { ctx, canvasSize in
+            let s = min(canvasSize.width, canvasSize.height)
+            let pokeBoost = (pokeAge >= 0 && pokeAge < 0.95) ? (1.0 - pokeAge / 0.95) : 0.0
+
+            switch theme {
+            case .minimalCat:
+                drawMinimalCat(ctx: &ctx, s: s, t: time, mood: mood, poke: pokeBoost)
+            case .pixelPet:
+                drawPixelShiba(ctx: &ctx, s: s, t: time, mood: mood, poke: pokeBoost)
+            case .mochiGhost:
+                drawMochiGhost(ctx: &ctx, s: s, t: time, mood: mood, poke: pokeBoost)
+            case .appleAura:
+                drawAppleAura(ctx: &ctx, s: s, t: time, mood: mood, poke: pokeBoost)
+            case .deepseekWhale:
+                drawDeepSeekWhale(ctx: &ctx, s: s, t: time, mood: mood, poke: pokeBoost)
+            }
+
+            if pokeBoost > 0.02 {
+                drawPokeParticles(ctx: &ctx, s: s, progress: 1.0 - pokeBoost, theme: theme)
+            }
+        }
+    }
+
+    // MARK: - 1. 极简小猫 (Minimalist Cat)
+
+    private func drawMinimalCat(ctx: inout GraphicsContext, s: CGFloat, t: Double, mood: IslandMood, poke: Double) {
+        let bounce: CGFloat
+        switch mood {
+        case .idle:
+            bounce = CGFloat(sin(t * 1.9)) * s * 0.022
+        case .working:
+            bounce = CGFloat(sin(t * 6.5)) * s * 0.028
+        case .attention:
+            bounce = -CGFloat(abs(sin(t * 5.2))) * s * 0.085
+        case .done:
+            bounce = -CGFloat(abs(sin(t * 3.8))) * s * 0.055
+        }
+        let pokeJump = -CGFloat(sin(poke * .pi)) * s * 0.11
+        let dy = bounce + pokeJump
+
+        let cx = s * 0.48
+        let cy = s * 0.58 + dy
+
+        // Subtle halo behind cat when active
+        if mood != .idle {
+            let glowR = s * 0.44
+            let glowRect = CGRect(x: cx - glowR, y: cy - glowR * 0.95, width: glowR * 2, height: glowR * 1.9)
+            ctx.fill(
+                Path(ellipseIn: glowRect),
+                with: .radialGradient(
+                    Gradient(colors: [mood.accentColor.opacity(0.26), .clear]),
+                    center: CGPoint(x: cx, y: cy),
+                    startRadius: s * 0.05,
+                    endRadius: glowR
+                )
+            )
+        }
+
+        // Animated tail curling on the right
+        let tailWave = CGFloat(sin(t * (mood == .working ? 7.0 : (mood == .attention ? 9.0 : 2.4)))) * s * 0.055
+        var tail = Path()
+        tail.move(to: CGPoint(x: cx + s * 0.24, y: cy + s * 0.16))
+        tail.addCurve(
+            to: CGPoint(x: cx + s * 0.42, y: cy - s * 0.06 + tailWave),
+            control1: CGPoint(x: cx + s * 0.39, y: cy + s * 0.18),
+            control2: CGPoint(x: cx + s * 0.45, y: cy + s * 0.06 + tailWave * 0.5)
+        )
+        ctx.stroke(
+            tail,
+            with: .color(Color.white.opacity(0.92)),
+            style: StrokeStyle(lineWidth: max(1.6, s * 0.065), lineCap: .round)
+        )
+
+        // Left & Right pointed ears
+        let earTilt: CGFloat = (mood == .attention || poke > 0.2) ? -s * 0.03 : 0
+        var leftEar = Path()
+        leftEar.move(to: CGPoint(x: cx - s * 0.26, y: cy - s * 0.08))
+        leftEar.addLine(to: CGPoint(x: cx - s * 0.24, y: cy - s * 0.36 + earTilt))
+        leftEar.addLine(to: CGPoint(x: cx - s * 0.05, y: cy - s * 0.22))
+        leftEar.closeSubpath()
+
+        var rightEar = Path()
+        rightEar.move(to: CGPoint(x: cx + s * 0.26, y: cy - s * 0.08))
+        rightEar.addLine(to: CGPoint(x: cx + s * 0.24, y: cy - s * 0.36 + earTilt))
+        rightEar.addLine(to: CGPoint(x: cx + s * 0.05, y: cy - s * 0.22))
+        rightEar.closeSubpath()
+
+        let furColor = Color(red: 0.97, green: 0.98, blue: 1.0)
+        ctx.fill(leftEar, with: .color(furColor))
+        ctx.fill(rightEar, with: .color(furColor))
+
+        // Inner pink ears
+        var leftInner = Path()
+        leftInner.move(to: CGPoint(x: cx - s * 0.22, y: cy - s * 0.13))
+        leftInner.addLine(to: CGPoint(x: cx - s * 0.21, y: cy - s * 0.29 + earTilt))
+        leftInner.addLine(to: CGPoint(x: cx - s * 0.10, y: cy - s * 0.20))
+        leftInner.closeSubpath()
+
+        var rightInner = Path()
+        rightInner.move(to: CGPoint(x: cx + s * 0.22, y: cy - s * 0.13))
+        rightInner.addLine(to: CGPoint(x: cx + s * 0.21, y: cy - s * 0.29 + earTilt))
+        rightInner.addLine(to: CGPoint(x: cx + s * 0.10, y: cy - s * 0.20))
+        rightInner.closeSubpath()
+
+        let earPink = Color(red: 1.0, green: 0.65, blue: 0.76).opacity(0.85)
+        ctx.fill(leftInner, with: .color(earPink))
+        ctx.fill(rightInner, with: .color(earPink))
+
+        // Plump cat head
+        let headRect = CGRect(x: cx - s * 0.30, y: cy - s * 0.24, width: s * 0.60, height: s * 0.48)
+        ctx.fill(Path(ellipseIn: headRect), with: .color(furColor))
+
+        // Delicate whiskers
+        let whiskerStyle = StrokeStyle(lineWidth: max(0.7, s * 0.024), lineCap: .round)
+        for sign: CGFloat in [-1, 1] {
+            var w1 = Path()
+            w1.move(to: CGPoint(x: cx + sign * s * 0.25, y: cy + s * 0.02))
+            w1.addLine(to: CGPoint(x: cx + sign * s * 0.38, y: cy - s * 0.01))
+            var w2 = Path()
+            w2.move(to: CGPoint(x: cx + sign * s * 0.25, y: cy + s * 0.08))
+            w2.addLine(to: CGPoint(x: cx + sign * s * 0.37, y: cy + s * 0.10))
+            ctx.stroke(w1, with: .color(Color.white.opacity(0.65)), style: whiskerStyle)
+            ctx.stroke(w2, with: .color(Color.white.opacity(0.65)), style: whiskerStyle)
+        }
+
+        // Cheeks
+        let blushOpacity: Double = (mood == .done || poke > 0.2) ? 0.75 : 0.42
+        let cheekW = s * 0.10
+        let cheekH = s * 0.06
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: cx - s * 0.22, y: cy + s * 0.03, width: cheekW, height: cheekH)),
+            with: .color(Color(red: 1.0, green: 0.56, blue: 0.68).opacity(blushOpacity))
+        )
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: cx + s * 0.12, y: cy + s * 0.03, width: cheekW, height: cheekH)),
+            with: .color(Color(red: 1.0, green: 0.56, blue: 0.68).opacity(blushOpacity))
+        )
+
+        // Eyes
+        let eyeY = cy - s * 0.03
+        let eyeOffset = s * 0.115
+        let blinkCycle = t.truncatingRemainder(dividingBy: 3.8)
+        let isBlinking = blinkCycle > 3.62
+        let darkInk = Color(red: 0.11, green: 0.12, blue: 0.16)
+
+        if mood == .idle && poke <= 0.1 {
+            // Peaceful sleeping arcs ◡ ◡
+            for sign: CGFloat in [-1, 1] {
+                var arc = Path()
+                let ex = cx + sign * eyeOffset
+                arc.move(to: CGPoint(x: ex - s * 0.05, y: eyeY))
+                arc.addQuadCurve(
+                    to: CGPoint(x: ex + s * 0.05, y: eyeY),
+                    control: CGPoint(x: ex, y: eyeY + s * 0.055)
+                )
+                ctx.stroke(arc, with: .color(darkInk), style: StrokeStyle(lineWidth: max(1.1, s * 0.042), lineCap: .round))
+            }
+            // Tiny floating z
+            drawSleepingZ(ctx: &ctx, origin: CGPoint(x: cx + s * 0.28, y: cy - s * 0.30), s: s, t: t)
+        } else if mood == .done || poke > 0.25 {
+            // Happy smiling ^ ^ eyes
+            for sign: CGFloat in [-1, 1] {
+                var arc = Path()
+                let ex = cx + sign * eyeOffset
+                arc.move(to: CGPoint(x: ex - s * 0.052, y: eyeY + s * 0.02))
+                arc.addQuadCurve(
+                    to: CGPoint(x: ex + s * 0.052, y: eyeY + s * 0.02),
+                    control: CGPoint(x: ex, y: eyeY - s * 0.055)
+                )
+                ctx.stroke(arc, with: .color(darkInk), style: StrokeStyle(lineWidth: max(1.2, s * 0.046), lineCap: .round))
+            }
+            if mood == .done {
+                drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.34, y: cy - s * 0.28), radius: s * 0.085, color: Color(red: 1.0, green: 0.86, blue: 0.32), t: t)
+                drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + s * 0.34, y: cy - s * 0.30), radius: s * 0.075, color: Color(red: 0.35, green: 0.94, blue: 0.65), t: t + 1.1)
+            }
+        } else {
+            // Alert / working open eyes with natural blink
+            let lookX: CGFloat = mood == .working ? CGFloat(sin(t * 2.6)) * s * 0.022 : 0
+            let eyeH: CGFloat = isBlinking ? s * 0.022 : (mood == .attention ? s * 0.115 : s * 0.098)
+            let eyeW: CGFloat = mood == .attention ? s * 0.095 : s * 0.085
+            for sign: CGFloat in [-1, 1] {
+                let ex = cx + sign * eyeOffset + lookX
+                let rect = CGRect(x: ex - eyeW / 2, y: eyeY - eyeH / 2, width: eyeW, height: eyeH)
+                ctx.fill(Path(ellipseIn: rect), with: .color(darkInk))
+                if !isBlinking {
+                    let glintR = s * 0.022
+                    let glintColor: Color = mood == .working ? Color(red: 0.68, green: 0.95, blue: 1.0) : .white
+                    ctx.fill(
+                        Path(ellipseIn: CGRect(x: ex - eyeW * 0.22, y: eyeY - eyeH * 0.30, width: glintR * 1.4, height: glintR * 1.4)),
+                        with: .color(glintColor)
+                    )
+                }
+            }
+
+            if mood == .working {
+                // Rapidly tapping tiny white paws at bottom
+                let leftTap = CGFloat(max(0, sin(t * 14.0))) * s * 0.045
+                let rightTap = CGFloat(max(0, sin(t * 14.0 + .pi))) * s * 0.045
+                ctx.fill(
+                    Path(ellipseIn: CGRect(x: cx - s * 0.17, y: cy + s * 0.19 - leftTap, width: s * 0.11, height: s * 0.075)),
+                    with: .color(Color.white)
+                )
+                ctx.fill(
+                    Path(ellipseIn: CGRect(x: cx + s * 0.06, y: cy + s * 0.19 - rightTap, width: s * 0.11, height: s * 0.075)),
+                    with: .color(Color.white)
+                )
+            }
+        }
+
+        // Cute tiny nose & cat mouth
+        let noseRect = CGRect(x: cx - s * 0.028, y: cy + s * 0.032, width: s * 0.056, height: s * 0.036)
+        ctx.fill(Path(ellipseIn: noseRect), with: .color(Color(red: 1.0, green: 0.52, blue: 0.64)))
+
+        var mouth = Path()
+        mouth.move(to: CGPoint(x: cx - s * 0.055, y: cy + s * 0.088))
+        mouth.addQuadCurve(to: CGPoint(x: cx, y: cy + s * 0.076), control: CGPoint(x: cx - s * 0.025, y: cy + s * 0.112))
+        mouth.addQuadCurve(to: CGPoint(x: cx + s * 0.055, y: cy + s * 0.088), control: CGPoint(x: cx + s * 0.025, y: cy + s * 0.112))
+        ctx.stroke(mouth, with: .color(darkInk.opacity(0.85)), style: StrokeStyle(lineWidth: max(0.85, s * 0.028), lineCap: .round))
+
+        if mood == .attention {
+            drawAlertBadge(ctx: &ctx, center: CGPoint(x: cx + s * 0.31, y: cy - s * 0.32), radius: s * 0.125, t: t)
+        }
+    }
+
+    // MARK: - 2. 像素萌宠 — 复古像素柴犬 (Retro Pixel Shiba)
+
+    private func drawPixelShiba(ctx: inout GraphicsContext, s: CGFloat, t: Double, mood: IslandMood, poke: Double) {
+        let gridCols: CGFloat = 13.0
+        // Snap pixel size to 0.5pt Retina grid so small 24pt notch icons stay big, bold, and razor-sharp
+        let px = max(1.0, floor((s * 2.0) / gridCols) / 2.0)
+        let boardW = px * 14.0
+        let ox = floor((s - boardW) * 0.5 * 2.0) / 2.0
+
+        let frameTick = Int(floor(t * (mood == .working ? 6.5 : 3.5)))
+        let bouncePx: CGFloat
+        switch mood {
+        case .idle:
+            bouncePx = (Int(floor(t * 1.4)) % 2 == 0) ? 0 : 0.4
+        case .working:
+            bouncePx = (frameTick % 2 == 0) ? 0 : -0.6
+        case .attention:
+            bouncePx = (frameTick % 2 == 0) ? -1.4 : 0.0
+        case .done:
+            bouncePx = (frameTick % 2 == 0) ? -0.9 : 0.0
+        }
+        let pokeShift: CGFloat = poke > 0.15 ? -1.5 * CGFloat(sin(poke * .pi)) : 0
+        let oy = floor((s - boardW) * 0.5 + (bouncePx + pokeShift) * px)
+
+        let blinkCycle = t.truncatingRemainder(dividingBy: 3.4)
+        let isBlinking = (mood == .idle || mood == .working) && blinkCycle > 3.22
+
+        let tailUp = (mood == .working || mood == .done || poke > 0.2) ? (frameTick % 2 == 0) : false
+        let trotAlt = (mood == .working) && (frameTick % 2 == 1)
+
+        // 14 cols x 13 rows pixel Shiba Inu sprite
+        let eyeRow: String
+        if mood == .done || poke > 0.25 {
+            eyeRow = "..OOCOOOOCOO.." // happy squinting cheeks lift
+        } else if isBlinking || (mood == .idle && Int(floor(t * 0.8)) % 3 == 0) {
+            eyeRow = "..OOKOOOOOK..." // fallback handled below
+        } else {
+            eyeRow = "..OOKOOOOOK..."
+        }
+        _ = eyeRow
+
+        var rows: [String] = [
+            "..............",
+            "..............",
+            "...DO....OD...",
+            "..DOO....OOD..",
+            "..OOOOOOOOOO..",
+            "..OOCOOOOOCO..",
+            "..OOKOOOOOKO..",
+            "..CPCCKKCCPC..",
+            "...CCCCCCCC...",
+            "...RRRGGRRR...",
+            "...OOCCCCOO...",
+            trotAlt ? "..CC...CC....." : "...CC....CC...",
+            ".............."
+        ]
+
+        // Mood-driven eye & happy tongue expressions
+        if mood == .done || poke > 0.25 {
+            rows[5] = "..OOKOOOOOKO.."
+            rows[6] = "..OOCOOOOOCO.."
+            rows[7] = "..CPCCPKCCPC.."
+        } else if isBlinking {
+            rows[6] = "..OODOOOODOO.."
+        }
+
+        // Curled wagging pixel tail on right side (col 11/12)
+        if tailUp {
+            rows[8] = "...CCCCCCCC.O."
+            rows[9] = "...RRRGGRRRO.."
+        } else {
+            rows[9] = "...RRRGGRRR.O."
+            rows[10] = "...OOCCCCOOO.."
+        }
+
+        // Color palette (warm golden Shiba)
+        let palette: [Character: Color] = [
+            "O": Color(red: 0.96, green: 0.65, blue: 0.24),
+            "D": Color(red: 0.78, green: 0.45, blue: 0.13),
+            "C": Color(red: 1.0, green: 0.96, blue: 0.88),
+            "K": Color(red: 0.12, green: 0.09, blue: 0.08),
+            "P": Color(red: 1.0, green: 0.56, blue: 0.66),
+            "R": Color(red: 0.98, green: 0.30, blue: 0.36),
+            "G": Color(red: 1.0, green: 0.85, blue: 0.26)
+        ]
+
+        for (rIdx, row) in rows.enumerated() {
+            for (cIdx, ch) in row.enumerated() {
+                guard let color = palette[ch] else { continue }
+                let rect = CGRect(
+                    x: ox + CGFloat(cIdx) * px,
+                    y: oy + CGFloat(rIdx) * px,
+                    width: px,
+                    height: px
+                )
+                ctx.fill(Path(rect), with: .color(color))
+            }
+        }
+
+        // Crisp eye shine pixel when awake (not blinking / not done)
+        if !isBlinking && mood != .done && poke <= 0.25 {
+            let shine = Color.white.opacity(0.92)
+            for eyeCol in [4, 9] {
+                let rect = CGRect(
+                    x: ox + CGFloat(eyeCol) * px,
+                    y: oy + 6.0 * px,
+                    width: max(1, px * 0.42),
+                    height: max(1, px * 0.42)
+                )
+                ctx.fill(Path(rect), with: .color(shine))
+            }
+        }
+
+        // Pixel overlays per mood
+        switch mood {
+        case .idle:
+            let zStep = Int(floor(t * 1.5)) % 3
+            let zColor = Color(red: 0.76, green: 0.85, blue: 1.0).opacity(0.82)
+            let zy = oy + CGFloat(1 - zStep / 2) * px
+            ctx.fill(Path(CGRect(x: ox + 11 * px, y: zy, width: px * 2, height: px * 0.65)), with: .color(zColor))
+            ctx.fill(Path(CGRect(x: ox + 11.7 * px, y: zy + px * 0.65, width: px * 0.7, height: px * 0.65)), with: .color(zColor))
+            ctx.fill(Path(CGRect(x: ox + 11 * px, y: zy + px * 1.3, width: px * 2, height: px * 0.65)), with: .color(zColor))
+
+        case .working:
+            let sparkColor = Color(red: 0.35, green: 0.88, blue: 1.0)
+            let p1 = CGFloat(frameTick % 3)
+            ctx.fill(Path(CGRect(x: ox + (1 + p1) * px, y: oy + 1 * px, width: px, height: px)), with: .color(sparkColor))
+            ctx.fill(Path(CGRect(x: ox + (12 - p1) * px, y: oy + 0.5 * px, width: px, height: px)), with: .color(Color(red: 1.0, green: 0.84, blue: 0.25)))
+
+        case .attention:
+            // Pixel coral exclamation sign at top-right
+            let blinkOn = (Int(floor(t * 5.0)) % 2 == 0)
+            let redColor = blinkOn ? Color(red: 1.0, green: 0.30, blue: 0.34) : Color(red: 1.0, green: 0.56, blue: 0.42)
+            ctx.fill(Path(CGRect(x: ox + 11 * px, y: oy + 0 * px, width: px * 1.4, height: px * 2.5)), with: .color(redColor))
+            ctx.fill(Path(CGRect(x: ox + 11 * px, y: oy + 3.1 * px, width: px * 1.4, height: px * 1.2)), with: .color(redColor))
+
+        case .done:
+            // Pixel golden star & mint sparkle
+            let starColor = Color(red: 1.0, green: 0.88, blue: 0.30)
+            let sy = oy + ((frameTick % 2 == 0) ? 0.5 * px : 1.0 * px)
+            ctx.fill(Path(CGRect(x: ox + 11 * px, y: sy, width: px, height: px * 3)), with: .color(starColor))
+            ctx.fill(Path(CGRect(x: ox + 10 * px, y: sy + px, width: px * 3, height: px)), with: .color(starColor))
+        }
+    }
+
+    // MARK: - 3. 软萌团子 (Chibi Mochi Ghost)
+
+    private func drawMochiGhost(ctx: inout GraphicsContext, s: CGFloat, t: Double, mood: IslandMood, poke: Double) {
+        let floatY: CGFloat
+        switch mood {
+        case .idle: floatY = CGFloat(sin(t * 2.1)) * s * 0.045
+        case .working: floatY = CGFloat(sin(t * 5.2)) * s * 0.04
+        case .attention: floatY = -CGFloat(abs(sin(t * 5.6))) * s * 0.09
+        case .done: floatY = -CGFloat(abs(sin(t * 4.2))) * s * 0.07
+        }
+        let pokeJump = -CGFloat(sin(poke * .pi)) * s * 0.11
+        let cx = s * 0.50
+        let cy = s * 0.52 + floatY + pokeJump
+
+        // Squash & stretch on done or poke
+        let squash: CGFloat = (mood == .done || poke > 0.1) ? CGFloat(sin(t * 8.0)) * 0.045 : 0
+        let halfW = s * 0.30 * (1.0 + squash)
+        let topY = cy - s * 0.32 * (1.0 - squash)
+        let hemY = cy + s * 0.25
+
+        // Soft ambient glow
+        let glowColor: Color
+        switch mood {
+        case .idle: glowColor = Color(red: 0.76, green: 0.68, blue: 1.0).opacity(0.24)
+        case .working: glowColor = Color(red: 0.42, green: 0.80, blue: 1.0).opacity(0.32)
+        case .attention: glowColor = Color(red: 1.0, green: 0.36, blue: 0.42).opacity(0.36)
+        case .done: glowColor = Color(red: 0.26, green: 0.90, blue: 0.62).opacity(0.34)
+        }
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: cx - s * 0.42, y: cy - s * 0.40, width: s * 0.84, height: s * 0.80)),
+            with: .radialGradient(Gradient(colors: [glowColor, .clear]), center: CGPoint(x: cx, y: cy), startRadius: s * 0.04, endRadius: s * 0.42)
+        )
+
+        // Cute stubby arms (raised on attention/done/poke!)
+        let armLift: CGFloat = (mood == .attention || mood == .done || poke > 0.2) ? -s * 0.11 : CGFloat(sin(t * 4.0)) * s * 0.025
+        for sign: CGFloat in [-1, 1] {
+            let armRect = CGRect(
+                x: cx + sign * (halfW + s * 0.01) - s * 0.06,
+                y: cy + s * 0.02 + armLift,
+                width: s * 0.12,
+                height: s * 0.09
+            )
+            ctx.fill(Path(ellipseIn: armRect), with: .color(Color(red: 0.95, green: 0.94, blue: 1.0)))
+        }
+
+        // Marshmallow dome + animated wavy 3-scallop bottom hem
+        let waveSpeed = mood == .working ? 7.5 : 3.4
+        let w1 = CGFloat(sin(t * waveSpeed)) * s * 0.04
+        let w2 = CGFloat(sin(t * waveSpeed + 2.1)) * s * 0.04
+        let w3 = CGFloat(sin(t * waveSpeed + 4.2)) * s * 0.04
+
+        var body = Path()
+        body.move(to: CGPoint(x: cx - halfW, y: hemY))
+        body.addLine(to: CGPoint(x: cx - halfW, y: cy - s * 0.04))
+        body.addCurve(
+            to: CGPoint(x: cx + halfW, y: cy - s * 0.04),
+            control1: CGPoint(x: cx - halfW, y: topY - s * 0.05),
+            control2: CGPoint(x: cx + halfW, y: topY - s * 0.05)
+        )
+        body.addLine(to: CGPoint(x: cx + halfW, y: hemY))
+        // 3 scalloped waves from right to left
+        let segW = (halfW * 2) / 3.0
+        body.addQuadCurve(
+            to: CGPoint(x: cx + halfW - segW, y: hemY),
+            control: CGPoint(x: cx + halfW - segW * 0.5, y: hemY + s * 0.095 + w1)
+        )
+        body.addQuadCurve(
+            to: CGPoint(x: cx + halfW - segW * 2, y: hemY),
+            control: CGPoint(x: cx + halfW - segW * 1.5, y: hemY + s * 0.095 + w2)
+        )
+        body.addQuadCurve(
+            to: CGPoint(x: cx - halfW, y: hemY),
+            control: CGPoint(x: cx - halfW + segW * 0.5, y: hemY + s * 0.095 + w3)
+        )
+        body.closeSubpath()
+
+        let bodyGrad = Gradient(colors: [
+            Color.white,
+            mood == .attention
+                ? Color(red: 1.0, green: 0.88, blue: 0.90)
+                : Color(red: 0.90, green: 0.88, blue: 1.0)
+        ])
+        ctx.fill(body, with: .linearGradient(bodyGrad, startPoint: CGPoint(x: cx, y: topY), endPoint: CGPoint(x: cx, y: hemY + s * 0.08)))
+
+        // Rosy blush cheeks
+        let blush = Color(red: 1.0, green: 0.56, blue: 0.72).opacity(0.65)
+        ctx.fill(Path(ellipseIn: CGRect(x: cx - s * 0.21, y: cy + s * 0.02, width: s * 0.10, height: s * 0.06)), with: .color(blush))
+        ctx.fill(Path(ellipseIn: CGRect(x: cx + s * 0.11, y: cy + s * 0.02, width: s * 0.10, height: s * 0.06)), with: .color(blush))
+
+        // Kawaii face
+        let dark = Color(red: 0.14, green: 0.13, blue: 0.22)
+        let eyeY = cy - s * 0.045
+        let eyeSep = s * 0.11
+
+        if mood == .idle && poke <= 0.1 {
+            // Sleepy soft dashes
+            for sign: CGFloat in [-1, 1] {
+                var dash = Path()
+                let ex = cx + sign * eyeSep
+                dash.move(to: CGPoint(x: ex - s * 0.045, y: eyeY))
+                dash.addQuadCurve(to: CGPoint(x: ex + s * 0.045, y: eyeY), control: CGPoint(x: ex, y: eyeY + s * 0.032))
+                ctx.stroke(dash, with: .color(dark), style: StrokeStyle(lineWidth: max(1.2, s * 0.045), lineCap: .round))
+            }
+            drawSleepingZ(ctx: &ctx, origin: CGPoint(x: cx + s * 0.28, y: topY + s * 0.04), s: s, t: t)
+        } else if mood == .done || poke > 0.25 {
+            for sign: CGFloat in [-1, 1] {
+                var happy = Path()
+                let ex = cx + sign * eyeSep
+                happy.move(to: CGPoint(x: ex - s * 0.05, y: eyeY + s * 0.015))
+                happy.addQuadCurve(to: CGPoint(x: ex + s * 0.05, y: eyeY + s * 0.015), control: CGPoint(x: ex, y: eyeY - s * 0.058))
+                ctx.stroke(happy, with: .color(dark), style: StrokeStyle(lineWidth: max(1.3, s * 0.048), lineCap: .round))
+            }
+            // Cute open happy smile
+            var smile = Path()
+            smile.move(to: CGPoint(x: cx - s * 0.05, y: cy + s * 0.045))
+            smile.addQuadCurve(to: CGPoint(x: cx + s * 0.05, y: cy + s * 0.045), control: CGPoint(x: cx, y: cy + s * 0.115))
+            ctx.stroke(smile, with: .color(dark), style: StrokeStyle(lineWidth: max(1.1, s * 0.038), lineCap: .round))
+
+            if mood == .done {
+                drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.34, y: topY + s * 0.06), radius: s * 0.08, color: Color(red: 0.35, green: 0.94, blue: 0.68), t: t)
+                drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + s * 0.34, y: topY + s * 0.02), radius: s * 0.09, color: Color(red: 1.0, green: 0.86, blue: 0.34), t: t + 0.9)
+            }
+        } else {
+            // Big glossy eyes
+            let r = mood == .attention ? s * 0.058 : s * 0.052
+            for sign: CGFloat in [-1, 1] {
+                let ex = cx + sign * eyeSep
+                ctx.fill(Path(ellipseIn: CGRect(x: ex - r, y: eyeY - r, width: r * 2, height: r * 2)), with: .color(dark))
+                ctx.fill(Path(ellipseIn: CGRect(x: ex - r * 0.55, y: eyeY - r * 0.65, width: r * 0.72, height: r * 0.72)), with: .color(.white))
+            }
+            if mood == .attention {
+                // Cute startled 'o' mouth
+                ctx.fill(Path(ellipseIn: CGRect(x: cx - s * 0.036, y: cy + s * 0.045, width: s * 0.072, height: s * 0.072)), with: .color(Color(red: 0.96, green: 0.36, blue: 0.44)))
+                drawAlertBadge(ctx: &ctx, center: CGPoint(x: cx + s * 0.32, y: topY + s * 0.06), radius: s * 0.125, t: t)
+            } else {
+                // Gentle smile + orbiting work sparkles
+                var smile = Path()
+                smile.move(to: CGPoint(x: cx - s * 0.04, y: cy + s * 0.055))
+                smile.addQuadCurve(to: CGPoint(x: cx + s * 0.04, y: cy + s * 0.055), control: CGPoint(x: cx, y: cy + s * 0.09))
+                ctx.stroke(smile, with: .color(dark), style: StrokeStyle(lineWidth: max(1.0, s * 0.032), lineCap: .round))
+
+                // Orbiting work light orbs circling cleanly above the crown (never blocking face)
+                for idx in 0..<2 {
+                    let angle = t * 4.2 + Double(idx) * .pi
+                    let ox = cx + CGFloat(cos(angle)) * s * 0.36
+                    let oy = topY + s * 0.06 + CGFloat(sin(angle)) * s * 0.05
+                    let orbColor = idx == 0 ? Color(red: 0.35, green: 0.85, blue: 1.0) : Color(red: 1.0, green: 0.82, blue: 0.28)
+                    ctx.fill(Path(ellipseIn: CGRect(x: ox - s * 0.045, y: oy - s * 0.045, width: s * 0.09, height: s * 0.09)), with: .color(orbColor))
+                }
+            }
+        }
+    }
+
+    // MARK: - 4. 苹果光效 (Apple Intelligence Liquid Aura)
+
+    private func drawAppleAura(ctx: inout GraphicsContext, s: CGFloat, t: Double, mood: IslandMood, poke: Double) {
+        let center = CGPoint(x: s * 0.5, y: s * 0.5)
+        let pulse = CGFloat(sin(t * (mood == .attention ? 5.2 : 2.6)))
+        let pokeScale = 1.0 + CGFloat(sin(poke * .pi)) * 0.14
+        let ringRadius = s * (0.34 + pulse * (mood == .idle ? 0.012 : 0.025)) * pokeScale
+
+        let gradientColors: [Color]
+        switch mood {
+        case .idle:
+            gradientColors = [
+                Color.white.opacity(0.45),
+                Color(red: 0.55, green: 0.70, blue: 1.0).opacity(0.60),
+                Color(red: 0.72, green: 0.58, blue: 1.0).opacity(0.45),
+                Color.white.opacity(0.45)
+            ]
+        case .working:
+            gradientColors = [
+                Color(red: 0.36, green: 0.54, blue: 1.0),
+                Color(red: 0.22, green: 0.86, blue: 1.0),
+                Color(red: 0.76, green: 0.46, blue: 1.0),
+                Color(red: 1.0, green: 0.62, blue: 0.32),
+                Color(red: 0.36, green: 0.54, blue: 1.0)
+            ]
+        case .attention:
+            gradientColors = [
+                Color(red: 1.0, green: 0.26, blue: 0.34),
+                Color(red: 1.0, green: 0.52, blue: 0.24),
+                Color(red: 1.0, green: 0.22, blue: 0.52),
+                Color(red: 1.0, green: 0.26, blue: 0.34)
+            ]
+        case .done:
+            gradientColors = [
+                Color(red: 0.16, green: 0.88, blue: 0.56),
+                Color(red: 0.26, green: 0.90, blue: 0.84),
+                Color(red: 0.45, green: 0.96, blue: 0.62),
+                Color(red: 0.16, green: 0.88, blue: 0.56)
+            ]
+        }
+
+        // Soft outer luminous halo
+        let haloR = ringRadius * 1.38
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: center.x - haloR, y: center.y - haloR, width: haloR * 2, height: haloR * 2)),
+            with: .radialGradient(
+                Gradient(colors: [mood.accentColor.opacity(mood == .idle ? 0.18 : 0.36), .clear]),
+                center: center,
+                startRadius: ringRadius * 0.45,
+                endRadius: haloR
+            )
+        )
+
+        // Attention radar ripple
+        if mood == .attention {
+            let ripplePhase = CGFloat(t.truncatingRemainder(dividingBy: 1.2) / 1.2)
+            let rr = ringRadius * (1.0 + ripplePhase * 0.42)
+            ctx.stroke(
+                Path(ellipseIn: CGRect(x: center.x - rr, y: center.y - rr, width: rr * 2, height: rr * 2)),
+                with: .color(Color(red: 1.0, green: 0.34, blue: 0.36).opacity(Double(1.0 - ripplePhase) * 0.72)),
+                lineWidth: max(1.0, s * 0.032)
+            )
+        }
+
+        // Rotating iridescent ring
+        let ringRect = CGRect(x: center.x - ringRadius, y: center.y - ringRadius, width: ringRadius * 2, height: ringRadius * 2)
+        let angle = Angle(radians: t * (mood == .working ? 2.4 : 0.85))
+        ctx.stroke(
+            Path(ellipseIn: ringRect),
+            with: .conicGradient(Gradient(colors: gradientColors), center: center, angle: angle),
+            style: StrokeStyle(lineWidth: max(1.8, s * (mood == .idle ? 0.068 : 0.095)), lineCap: .round)
+        )
+
+        // Inner obsidian-glass core
+        let coreR = ringRadius * 0.74
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: center.x - coreR, y: center.y - coreR, width: coreR * 2, height: coreR * 2)),
+            with: .color(Color(red: 0.06, green: 0.07, blue: 0.10).opacity(0.90))
+        )
+
+        // Core Live Activity symbol
+        switch mood {
+        case .idle:
+            let dotR = s * (0.065 + pulse * 0.012)
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: center.x - dotR, y: center.y - dotR, width: dotR * 2, height: dotR * 2)),
+                with: .color(Color.white.opacity(0.76))
+            )
+
+        case .working:
+            // 4 crisp animated Apple Live Activity equalizer bars
+            let barW = max(1.6, s * 0.056)
+            let gap = barW * 1.48
+            for i in 0..<4 {
+                let phase = sin(t * 7.2 + Double(i) * 1.15) * 0.5 + 0.5
+                let h = s * (0.11 + CGFloat(phase) * 0.22)
+                let bx = center.x + (CGFloat(i) - 1.5) * gap - barW * 0.5
+                let rect = CGRect(x: bx, y: center.y - h * 0.5, width: barW, height: h)
+                let barColor = i % 2 == 0 ? Color(red: 0.45, green: 0.88, blue: 1.0) : Color.white.opacity(0.95)
+                ctx.fill(Path(roundedRect: rect, cornerRadius: barW * 0.5), with: .color(barColor))
+            }
+
+        case .attention:
+            // Crisp glowing exclamation mark
+            let barW = max(1.8, s * 0.072)
+            let barH = s * 0.18
+            ctx.fill(
+                Path(roundedRect: CGRect(x: center.x - barW * 0.5, y: center.y - s * 0.14, width: barW, height: barH), cornerRadius: barW * 0.5),
+                with: .color(Color(red: 1.0, green: 0.45, blue: 0.45))
+            )
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: center.x - barW * 0.55, y: center.y + s * 0.08, width: barW * 1.1, height: barW * 1.1)),
+                with: .color(Color(red: 1.0, green: 0.45, blue: 0.45))
+            )
+
+        case .done:
+            // Crisp Apple emerald checkmark
+            var check = Path()
+            check.move(to: CGPoint(x: center.x - s * 0.13, y: center.y + s * 0.01))
+            check.addLine(to: CGPoint(x: center.x - s * 0.03, y: center.y + s * 0.11))
+            check.addLine(to: CGPoint(x: center.x + s * 0.15, y: center.y - s * 0.10))
+            ctx.stroke(
+                check,
+                with: .color(Color(red: 0.30, green: 0.95, blue: 0.64)),
+                style: StrokeStyle(lineWidth: max(1.8, s * 0.078), lineCap: .round, lineJoin: .round)
+            )
+        }
+    }
+
+    // MARK: - 5. DeepSeek 大肥鱼 (Chubby Royal-Blue Whale)
+
+    private func drawDeepSeekWhale(ctx: inout GraphicsContext, s: CGFloat, t: Double, mood: IslandMood, poke: Double) {
+        let bob: CGFloat
+        switch mood {
+        case .idle: bob = CGFloat(sin(t * 2.0)) * s * 0.035
+        case .working: bob = CGFloat(sin(t * 6.0)) * s * 0.038
+        case .attention: bob = -CGFloat(abs(sin(t * 5.0))) * s * 0.075
+        case .done: bob = -CGFloat(abs(sin(t * 4.0))) * s * 0.06
+        }
+        let pokeBounce = -CGFloat(sin(poke * .pi)) * s * 0.10
+        let cy = s * 0.60 + bob + pokeBounce
+        let cx = s * 0.44
+
+        // Soft oceanic blue glow behind the chubby whale
+        let whaleGlow = Color(red: 0.30, green: 0.46, blue: 1.0).opacity(mood == .idle ? 0.22 : 0.38)
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: cx - s * 0.40, y: cy - s * 0.36, width: s * 0.88, height: s * 0.72)),
+            with: .radialGradient(Gradient(colors: [whaleGlow, .clear]), center: CGPoint(x: cx + s * 0.04, y: cy), startRadius: s * 0.04, endRadius: s * 0.44)
+        )
+
+        // Water spout / bubbles above blowhole (x = cx - 0.02*s, y = cy - 0.26*s)
+        let blowX = cx - s * 0.01
+        let blowY = cy - s * 0.26
+        drawWhaleSpoutAndBubbles(ctx: &ctx, origin: CGPoint(x: blowX, y: blowY), s: s, t: t, mood: mood, poke: poke)
+
+        // Animated tail fluke on the right
+        let tailSpeed = mood == .working ? 8.0 : (mood == .attention ? 9.5 : 2.8)
+        let tailWag = CGFloat(sin(t * tailSpeed)) * s * 0.065
+
+        var tail = Path()
+        // Tail stem smoothly curving out from plump rear
+        tail.move(to: CGPoint(x: cx + s * 0.24, y: cy + s * 0.02))
+        tail.addQuadCurve(
+            to: CGPoint(x: cx + s * 0.42, y: cy - s * 0.06 + tailWag),
+            control: CGPoint(x: cx + s * 0.36, y: cy + s * 0.04 + tailWag * 0.4)
+        )
+        // Upper fluke lobe
+        tail.addCurve(
+            to: CGPoint(x: cx + s * 0.48, y: cy - s * 0.21 + tailWag),
+            control1: CGPoint(x: cx + s * 0.41, y: cy - s * 0.15 + tailWag),
+            control2: CGPoint(x: cx + s * 0.45, y: cy - s * 0.23 + tailWag)
+        )
+        tail.addQuadCurve(
+            to: CGPoint(x: cx + s * 0.45, y: cy - s * 0.04 + tailWag),
+            control: CGPoint(x: cx + s * 0.51, y: cy - s * 0.11 + tailWag)
+        )
+        // Lower fluke lobe
+        tail.addCurve(
+            to: CGPoint(x: cx + s * 0.49, y: cy + s * 0.09 + tailWag),
+            control1: CGPoint(x: cx + s * 0.51, y: cy + s * 0.01 + tailWag),
+            control2: CGPoint(x: cx + s * 0.52, y: cy + s * 0.07 + tailWag)
+        )
+        tail.addQuadCurve(
+            to: CGPoint(x: cx + s * 0.36, y: cy + s * 0.07 + tailWag * 0.4),
+            control: CGPoint(x: cx + s * 0.43, y: cy + s * 0.11 + tailWag * 0.7)
+        )
+        tail.addLine(to: CGPoint(x: cx + s * 0.22, y: cy + s * 0.15))
+        tail.closeSubpath()
+
+        let tailGradient = Gradient(colors: [
+            Color(red: 0.30, green: 0.42, blue: 1.0),
+            Color(red: 0.22, green: 0.56, blue: 0.99)
+        ])
+        ctx.fill(tail, with: .linearGradient(tailGradient, startPoint: CGPoint(x: cx + s * 0.22, y: cy - s * 0.18), endPoint: CGPoint(x: cx + s * 0.50, y: cy + s * 0.12)))
+
+        // Extra-plump chubby whale body ("大肥鱼" silhouette!)
+        var body = Path()
+        body.move(to: CGPoint(x: cx - s * 0.34, y: cy + s * 0.06))
+        // Big round forehead curving up to plump dome back
+        body.addCurve(
+            to: CGPoint(x: cx + s * 0.06, y: cy - s * 0.27),
+            control1: CGPoint(x: cx - s * 0.36, y: cy - s * 0.18),
+            control2: CGPoint(x: cx - s * 0.16, y: cy - s * 0.29)
+        )
+        // Plump back sloping down into tail root
+        body.addCurve(
+            to: CGPoint(x: cx + s * 0.32, y: cy + s * 0.08),
+            control1: CGPoint(x: cx + s * 0.25, y: cy - s * 0.25),
+            control2: CGPoint(x: cx + s * 0.35, y: cy - s * 0.08)
+        )
+        // Plump rounded belly curving back to chin
+        body.addCurve(
+            to: CGPoint(x: cx - s * 0.34, y: cy + s * 0.06),
+            control1: CGPoint(x: cx + s * 0.24, y: cy + s * 0.27),
+            control2: CGPoint(x: cx - s * 0.28, y: cy + s * 0.26)
+        )
+        body.closeSubpath()
+
+        let bodyGrad = Gradient(colors: [
+            Color(red: 0.35, green: 0.52, blue: 1.0),
+            Color(red: 0.27, green: 0.41, blue: 0.99),
+            Color(red: 0.23, green: 0.62, blue: 0.98)
+        ])
+        ctx.fill(body, with: .linearGradient(bodyGrad, startPoint: CGPoint(x: cx - s * 0.24, y: cy - s * 0.26), endPoint: CGPoint(x: cx + s * 0.28, y: cy + s * 0.24)))
+
+        // Soft glossy highlight on plump whale back
+        var shine = Path()
+        shine.addEllipse(in: CGRect(x: cx - s * 0.20, y: cy - s * 0.21, width: s * 0.24, height: s * 0.09))
+        ctx.fill(shine, with: .color(Color.white.opacity(0.24)))
+
+        // Cream-white chubby lower belly patch
+        var belly = Path()
+        belly.move(to: CGPoint(x: cx - s * 0.31, y: cy + s * 0.11))
+        belly.addQuadCurve(
+            to: CGPoint(x: cx + s * 0.10, y: cy + s * 0.13),
+            control: CGPoint(x: cx - s * 0.10, y: cy + s * 0.07)
+        )
+        belly.addQuadCurve(
+            to: CGPoint(x: cx - s * 0.31, y: cy + s * 0.11),
+            control: CGPoint(x: cx - s * 0.12, y: cy + s * 0.27)
+        )
+        belly.closeSubpath()
+        ctx.fill(belly, with: .color(Color(red: 0.91, green: 0.96, blue: 1.0)))
+
+        // Cute subtle whale belly lines
+        let grooveStyle = StrokeStyle(lineWidth: max(0.7, s * 0.020), lineCap: .round)
+        for gxOffset in [-0.18, -0.10, -0.02] as [CGFloat] {
+            var g = Path()
+            g.move(to: CGPoint(x: cx + gxOffset * s, y: cy + s * 0.13))
+            g.addLine(to: CGPoint(x: cx + (gxOffset + 0.02) * s, y: cy + s * 0.20))
+            ctx.stroke(g, with: .color(Color(red: 0.52, green: 0.72, blue: 0.98).opacity(0.65)), style: grooveStyle)
+        }
+
+        // Flapping chubby side fin
+        let finFlap = CGFloat(sin(t * (mood == .working ? 9.5 : 3.0))) * s * 0.035
+        var fin = Path()
+        fin.move(to: CGPoint(x: cx + s * 0.02, y: cy + s * 0.08))
+        fin.addCurve(
+            to: CGPoint(x: cx + s * 0.14, y: cy + s * 0.22 + finFlap),
+            control1: CGPoint(x: cx + s * 0.14, y: cy + s * 0.08),
+            control2: CGPoint(x: cx + s * 0.20, y: cy + s * 0.18 + finFlap)
+        )
+        fin.addQuadCurve(
+            to: CGPoint(x: cx + s * 0.02, y: cy + s * 0.08),
+            control: CGPoint(x: cx + s * 0.03, y: cy + s * 0.22 + finFlap * 0.5)
+        )
+        fin.closeSubpath()
+        ctx.fill(fin, with: .color(Color(red: 0.20, green: 0.34, blue: 0.92)))
+
+        // Expressive whale eye & rosy cheek
+        let eyeX = cx - s * 0.17
+        let eyeY = cy - s * 0.01
+        let darkNavy = Color(red: 0.07, green: 0.10, blue: 0.24)
+
+        // Rosy cheek below eye
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: eyeX - s * 0.02, y: eyeY + s * 0.055, width: s * 0.10, height: s * 0.055)),
+            with: .color(Color(red: 1.0, green: 0.58, blue: 0.72).opacity(0.68))
+        )
+
+        if mood == .idle && poke <= 0.1 {
+            // Peaceful closed sleeping whale eye ◡
+            var arc = Path()
+            arc.move(to: CGPoint(x: eyeX - s * 0.055, y: eyeY))
+            arc.addQuadCurve(to: CGPoint(x: eyeX + s * 0.055, y: eyeY), control: CGPoint(x: eyeX, y: eyeY + s * 0.052))
+            ctx.stroke(arc, with: .color(darkNavy), style: StrokeStyle(lineWidth: max(1.2, s * 0.045), lineCap: .round))
+        } else if mood == .done || poke > 0.25 {
+            // Happy smiling whale eye ^
+            var arc = Path()
+            arc.move(to: CGPoint(x: eyeX - s * 0.058, y: eyeY + s * 0.015))
+            arc.addQuadCurve(to: CGPoint(x: eyeX + s * 0.058, y: eyeY + s * 0.015), control: CGPoint(x: eyeX, y: eyeY - s * 0.06))
+            ctx.stroke(arc, with: .color(darkNavy), style: StrokeStyle(lineWidth: max(1.3, s * 0.048), lineCap: .round))
+        } else {
+            let eyeR = mood == .attention ? s * 0.064 : s * 0.056
+            ctx.fill(Path(ellipseIn: CGRect(x: eyeX - eyeR, y: eyeY - eyeR, width: eyeR * 2, height: eyeR * 2)), with: .color(darkNavy))
+            ctx.fill(Path(ellipseIn: CGRect(x: eyeX - eyeR * 0.55, y: eyeY - eyeR * 0.62, width: eyeR * 0.78, height: eyeR * 0.78)), with: .color(.white))
+        }
+
+        // Cute gentle smile corner
+        var smile = Path()
+        smile.move(to: CGPoint(x: cx - s * 0.30, y: cy + s * 0.09))
+        smile.addQuadCurve(to: CGPoint(x: cx - s * 0.17, y: cy + s * 0.085), control: CGPoint(x: cx - s * 0.23, y: cy + s * 0.125))
+        ctx.stroke(smile, with: .color(darkNavy.opacity(0.75)), style: StrokeStyle(lineWidth: max(0.85, s * 0.028), lineCap: .round))
+
+        if mood == .attention {
+            drawAlertBadge(ctx: &ctx, center: CGPoint(x: cx + s * 0.34, y: blowY - s * 0.12), radius: s * 0.12, t: t)
+        }
+    }
+
+    private func drawWhaleSpoutAndBubbles(
+        ctx: inout GraphicsContext,
+        origin: CGPoint,
+        s: CGFloat,
+        t: Double,
+        mood: IslandMood,
+        poke: Double
+    ) {
+        let waterColor = Color(red: 0.55, green: 0.88, blue: 1.0)
+        switch mood {
+        case .idle:
+            // Single slow rising translucent bubble
+            let p = CGFloat(t.truncatingRemainder(dividingBy: 2.6) / 2.6)
+            let bx = origin.x + CGFloat(sin(Double(p) * 5.0)) * s * 0.04
+            let by = origin.y - p * s * 0.24
+            let r = s * (0.038 + p * 0.024)
+            let alpha = Double(sin(Double(p) * .pi)) * 0.85
+            ctx.stroke(
+                Path(ellipseIn: CGRect(x: bx - r, y: by - r, width: r * 2, height: r * 2)),
+                with: .color(waterColor.opacity(alpha)),
+                lineWidth: max(0.9, s * 0.028)
+            )
+
+        case .working:
+            // Stream of 3 buoyant bubbles
+            for i in 0..<3 {
+                let p = CGFloat((t * 1.4 + Double(i) * 0.33).truncatingRemainder(dividingBy: 1.0))
+                let bx = origin.x + CGFloat(i - 1) * s * 0.055 + CGFloat(sin(t * 5.0 + Double(i))) * s * 0.02
+                let by = origin.y - p * s * 0.26
+                let r = s * (0.032 + (1.0 - p) * 0.026)
+                ctx.fill(
+                    Path(ellipseIn: CGRect(x: bx - r, y: by - r, width: r * 2, height: r * 2)),
+                    with: .color(waterColor.opacity(Double(1.0 - p) * 0.90))
+                )
+            }
+
+        case .attention, .done:
+            // Iconic twin-arc water fountain spout!
+            let spoutPulse = CGFloat(sin(t * 6.5)) * s * 0.025
+            let spoutStyle = StrokeStyle(lineWidth: max(1.3, s * 0.045), lineCap: .round)
+            for sign: CGFloat in [-1, 1] {
+                var arc = Path()
+                arc.move(to: origin)
+                arc.addQuadCurve(
+                    to: CGPoint(x: origin.x + sign * s * 0.14, y: origin.y - s * 0.13 + spoutPulse),
+                    control: CGPoint(x: origin.x + sign * s * 0.04, y: origin.y - s * 0.24 + spoutPulse)
+                )
+                ctx.stroke(arc, with: .color(waterColor.opacity(0.92)), style: spoutStyle)
+            }
+            if mood == .done {
+                drawSparkleStar(ctx: &ctx, center: CGPoint(x: origin.x - s * 0.17, y: origin.y - s * 0.18), radius: s * 0.07, color: Color(red: 1.0, green: 0.88, blue: 0.32), t: t)
+                drawSparkleStar(ctx: &ctx, center: CGPoint(x: origin.x + s * 0.18, y: origin.y - s * 0.19), radius: s * 0.075, color: Color(red: 0.34, green: 0.95, blue: 0.68), t: t + 1.0)
+            }
+        }
+
+        if poke > 0.15 {
+            let r = s * 0.065 * CGFloat(1.0 - poke * 0.3)
+            let by = origin.y - CGFloat(1.0 - poke) * s * 0.24
+            ctx.stroke(
+                Path(ellipseIn: CGRect(x: origin.x - r, y: by - r, width: r * 2, height: r * 2)),
+                with: .color(Color.white.opacity(poke)),
+                lineWidth: max(1.0, s * 0.032)
+            )
+        }
+    }
+
+    // MARK: - Shared Micro Effects
+
+    private func drawAlertBadge(ctx: inout GraphicsContext, center: CGPoint, radius: CGFloat, t: Double) {
+        let pulse = 1.0 + CGFloat(sin(t * 7.0)) * 0.10
+        let r = radius * pulse
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)),
+            with: .color(Color(red: 1.0, green: 0.28, blue: 0.32))
+        )
+        ctx.stroke(
+            Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)),
+            with: .color(Color.white.opacity(0.85)),
+            lineWidth: max(0.8, r * 0.18)
+        )
+        // White '!'
+        let bw = max(1.2, r * 0.34)
+        ctx.fill(
+            Path(roundedRect: CGRect(x: center.x - bw * 0.5, y: center.y - r * 0.55, width: bw, height: r * 0.72), cornerRadius: bw * 0.5),
+            with: .color(.white)
+        )
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: center.x - bw * 0.55, y: center.y + r * 0.28, width: bw * 1.1, height: bw * 1.1)),
+            with: .color(.white)
+        )
+    }
+
+    private func drawSparkleStar(ctx: inout GraphicsContext, center: CGPoint, radius: CGFloat, color: Color, t: Double) {
+        let twinkle = CGFloat(0.68 + 0.32 * sin(t * 5.2))
+        let r = radius * twinkle
+        let inner = r * 0.28
+        var star = Path()
+        star.move(to: CGPoint(x: center.x, y: center.y - r))
+        star.addQuadCurve(to: CGPoint(x: center.x + r, y: center.y), control: CGPoint(x: center.x + inner, y: center.y - inner))
+        star.addQuadCurve(to: CGPoint(x: center.x, y: center.y + r), control: CGPoint(x: center.x + inner, y: center.y + inner))
+        star.addQuadCurve(to: CGPoint(x: center.x - r, y: center.y), control: CGPoint(x: center.x - inner, y: center.y + inner))
+        star.addQuadCurve(to: CGPoint(x: center.x, y: center.y - r), control: CGPoint(x: center.x - inner, y: center.y - inner))
+        star.closeSubpath()
+        ctx.fill(star, with: .color(color))
+    }
+
+    private func drawSleepingZ(ctx: inout GraphicsContext, origin: CGPoint, s: CGFloat, t: Double) {
+        let p = CGFloat(t.truncatingRemainder(dividingBy: 2.8) / 2.8)
+        let zOrigin = CGPoint(x: origin.x + p * s * 0.08, y: origin.y - p * s * 0.14)
+        let zSize = s * (0.075 + p * 0.03)
+        let alpha = Double(sin(Double(p) * .pi)) * 0.78
+        var z = Path()
+        z.move(to: CGPoint(x: zOrigin.x - zSize * 0.5, y: zOrigin.y - zSize * 0.5))
+        z.addLine(to: CGPoint(x: zOrigin.x + zSize * 0.5, y: zOrigin.y - zSize * 0.5))
+        z.addLine(to: CGPoint(x: zOrigin.x - zSize * 0.5, y: zOrigin.y + zSize * 0.5))
+        z.addLine(to: CGPoint(x: zOrigin.x + zSize * 0.5, y: zOrigin.y + zSize * 0.5))
+        ctx.stroke(
+            z,
+            with: .color(Color(red: 0.78, green: 0.86, blue: 1.0).opacity(alpha)),
+            style: StrokeStyle(lineWidth: max(0.9, s * 0.03), lineCap: .round, lineJoin: .round)
+        )
+    }
+
+    private func drawPokeParticles(ctx: inout GraphicsContext, s: CGFloat, progress: Double, theme: IslandTheme) {
+        let alpha = max(0, 1.0 - progress)
+        let color = theme == .deepseekWhale
+            ? Color(red: 0.45, green: 0.86, blue: 1.0)
+            : Color(red: 1.0, green: 0.50, blue: 0.68)
+        for i in 0..<3 {
+            let angle = -Double.pi * 0.75 + Double(i) * 0.45
+            let dist = CGFloat(progress) * s * 0.36
+            let px = s * 0.5 + CGFloat(cos(angle)) * dist
+            let py = s * 0.35 + CGFloat(sin(angle)) * dist - CGFloat(progress) * s * 0.08
+            let r = s * 0.055 * CGFloat(1.0 - progress * 0.4)
+            if theme == .deepseekWhale {
+                ctx.stroke(
+                    Path(ellipseIn: CGRect(x: px - r, y: py - r, width: r * 2, height: r * 2)),
+                    with: .color(color.opacity(alpha)),
+                    lineWidth: max(1.0, s * 0.03)
+                )
+            } else {
+                drawSparkleStar(ctx: &ctx, center: CGPoint(x: px, y: py), radius: r * 1.4, color: color.opacity(alpha), t: progress * 4.0)
+            }
+        }
+    }
+}

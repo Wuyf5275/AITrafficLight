@@ -1,0 +1,947 @@
+import AITrafficLightCore
+import SwiftUI
+
+enum IslandMetrics {
+    static let expandedFusedWidth: CGFloat = 464
+    static let expandedFloatingWidth: CGFloat = 436
+    static let topEarCompact: CGFloat = 10
+    static let topEarExpanded: CGFloat = 14
+    static let expandedHorizontalPad: CGFloat = 18
+    static let expandedBottomPad: CGFloat = 24
+    static let floatingCompactPad: CGFloat = 10
+
+    @MainActor
+    static func activeKindCount(for coordinator: MonitorCoordinator) -> Int {
+        (coordinator.redCount > 0 ? 1 : 0)
+            + (coordinator.yellowCount > 0 ? 1 : 0)
+            + (coordinator.greenCount > 0 ? 1 : 0)
+    }
+
+    @MainActor
+    static func notchWingWidth(for coordinator: MonitorCoordinator) -> CGFloat {
+        switch activeKindCount(for: coordinator) {
+        case 0: return 46
+        case 1: return 62
+        case 2: return 92
+        default: return 118
+        }
+    }
+
+    @MainActor
+    static func compactIslandSize(for coordinator: MonitorCoordinator) -> CGSize {
+        let kinds = activeKindCount(for: coordinator)
+        if coordinator.isNotchActive {
+            let wing = notchWingWidth(for: coordinator)
+            let width = coordinator.notchPhysicalWidth + wing * 2 + topEarCompact * 2
+            let height = max(32, coordinator.notchHeight)
+            return CGSize(width: width, height: height)
+        } else if coordinator.dockMode == .topIsland {
+            let width: CGFloat
+            switch kinds {
+            case 0: width = 166
+            case 1: width = 178
+            case 2: width = 208
+            default: width = 236
+            }
+            return CGSize(width: width, height: 34)
+        } else {
+            let width: CGFloat
+            switch kinds {
+            case 0: width = 152
+            case 1: width = 164
+            case 2: width = 194
+            default: width = 222
+            }
+            return CGSize(width: width, height: 38)
+        }
+    }
+
+    @MainActor
+    static func expandedIslandSize(for coordinator: MonitorCoordinator) -> CGSize {
+        let width = coordinator.isFusedToTop ? expandedFusedWidth : expandedFloatingWidth
+        let notchClearance: CGFloat = coordinator.isNotchActive ? max(28, coordinator.notchHeight - 2) : 6
+        let count = coordinator.filteredTasks.count
+        let listHeight: CGFloat = count == 0 ? 86 : min(246, CGFloat(count) * 58 + 16)
+        let baseChrome: CGFloat = 186
+        let height = min(480, max(280, notchClearance + baseChrome + listHeight))
+        return CGSize(width: width, height: height)
+    }
+}
+
+struct DynamicIslandView: View {
+    @ObservedObject var coordinator: MonitorCoordinator
+    let onTapExpand: (DrawerFilter) -> Void
+    let onHoverChanged: (Bool) -> Void
+    let onCycleDockMode: () -> Void
+    let onResetPosition: () -> Void
+    let onClose: () -> Void
+    var staticTime: Double? = nil
+
+    @State private var isHoveringIsland = false
+
+    private var islandSize: CGSize {
+        coordinator.isDrawerOpen
+            ? IslandMetrics.expandedIslandSize(for: coordinator)
+            : IslandMetrics.compactIslandSize(for: coordinator)
+    }
+
+    private var islandShape: NotchIslandShape {
+        NotchIslandShape(
+            topEarRadius: coordinator.isDrawerOpen ? IslandMetrics.topEarExpanded : IslandMetrics.topEarCompact,
+            bottomCornerRadius: coordinator.isDrawerOpen ? 26 : (coordinator.isFusedToTop ? 14 : 19),
+            fusedToTop: coordinator.isFusedToTop
+        )
+    }
+
+    var body: some View {
+        let size = islandSize
+        let mood = coordinator.activeMood
+        let fused = coordinator.isFusedToTop
+        let expanded = coordinator.isDrawerOpen
+
+        ZStack(alignment: .top) {
+            // Pitch-black Apple obsidian Dynamic Island body
+            islandShape
+                .fill(Color.black)
+                .overlay(
+                    // Subtle theme/mood ambient wash inside the expanded top edge
+                    islandShape
+                        .fill(
+                            RadialGradient(
+                                colors: [
+                                    (mood == .idle ? coordinator.theme.chipAccent.opacity(0.10) : mood.accentColor.opacity(expanded ? 0.16 : 0.14)),
+                                    Color.clear
+                                ],
+                                center: UnitPoint(x: 0.28, y: expanded ? 0.12 : 0.5),
+                                startRadius: 6,
+                                endRadius: expanded ? 240 : 90
+                            )
+                        )
+                )
+                .overlay(
+                    islandShape
+                        .stroke(
+                            LinearGradient(
+                                colors: [
+                                    fused ? Color.clear : Color.white.opacity(expanded ? 0.18 : 0.22),
+                                    mood == .idle ? Color.white.opacity(expanded ? 0.14 : 0.10) : mood.accentColor.opacity(expanded ? 0.32 : 0.36)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: fused ? (expanded ? 1.2 : 0.8) : 1.2
+                        )
+                        .clipShape(islandShape)
+                )
+                .shadow(
+                    color: Color.black.opacity(expanded ? 0.58 : (fused ? 0.22 : 0.45)),
+                    radius: expanded ? 18 : (fused ? 4 : 10),
+                    x: 0,
+                    y: expanded ? 10 : (fused ? 2 : 5)
+                )
+
+            // Foreground content
+            if expanded {
+                expandedContent
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+            } else {
+                compactContent
+                    .transition(.opacity)
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: .top)
+        .clipShape(islandShape)
+        .contentShape(islandShape)
+        .padding(.top, fused ? 0 : 8)
+        .animation(.spring(response: 0.36, dampingFraction: 0.80), value: coordinator.isDrawerOpen)
+        .animation(.spring(response: 0.30, dampingFraction: 0.82), value: coordinator.theme)
+        .animation(.spring(response: 0.30, dampingFraction: 0.84), value: coordinator.selectedFilter)
+        .animation(.spring(response: 0.32, dampingFraction: 0.84), value: coordinator.effectiveTasks.count)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .preferredColorScheme(.dark)
+        .onHover { hovering in
+            isHoveringIsland = hovering
+            onHoverChanged(hovering)
+        }
+    }
+
+    // MARK: - Compact Island Content
+
+    @ViewBuilder
+    private var compactContent: some View {
+        if coordinator.isNotchActive {
+            notchCompactBar
+        } else {
+            pillCompactBar
+        }
+    }
+
+    private var notchCompactBar: some View {
+        let wing = IslandMetrics.notchWingWidth(for: coordinator)
+        let mood = coordinator.activeMood
+
+        return HStack(spacing: 0) {
+            // Left wing: animated Companion + optional short mood whisper when wing is wide
+            Button {
+                onTapExpand(.all)
+            } label: {
+                HStack(spacing: 5) {
+                    CompanionRendererView(
+                        theme: coordinator.theme,
+                        mood: mood,
+                        size: 24,
+                        pokeNonce: coordinator.pokeNonce,
+                        staticTime: staticTime
+                    )
+                    if wing >= 86 {
+                        Text(mood.displayName)
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(mood == .idle ? Color.white.opacity(0.65) : mood.accentColor)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(width: wing, height: max(32, coordinator.notchHeight), alignment: .center)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            // Hardware camera notch dead zone
+            Color.clear
+                .frame(width: coordinator.notchPhysicalWidth, height: max(32, coordinator.notchHeight))
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    onTapExpand(.all)
+                }
+
+            // Right wing: sleek Apple Live Activity status pills
+            HStack(spacing: 4) {
+                compactStatusCluster(compact: true)
+            }
+            .frame(width: wing, height: max(32, coordinator.notchHeight), alignment: .center)
+        }
+        .padding(.horizontal, IslandMetrics.topEarCompact)
+    }
+
+    private var pillCompactBar: some View {
+        let mood = coordinator.activeMood
+        let height: CGFloat = coordinator.dockMode == .topIsland ? 34 : 38
+
+        return HStack(spacing: 8) {
+            Button {
+                onTapExpand(.all)
+            } label: {
+                HStack(spacing: 6) {
+                    CompanionRendererView(
+                        theme: coordinator.theme,
+                        mood: mood,
+                        size: 24,
+                        pokeNonce: coordinator.pokeNonce,
+                        staticTime: staticTime
+                    )
+                    if IslandMetrics.activeKindCount(for: coordinator) == 0 {
+                        Text(coordinator.theme.displayName)
+                            .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.84))
+                            .lineLimit(1)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Spacer(minLength: 4)
+
+            compactStatusCluster(compact: false)
+        }
+        .padding(.horizontal, coordinator.isFusedToTop ? (IslandMetrics.topEarCompact + 10) : 12)
+        .frame(height: height)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            onTapExpand(.all)
+        }
+    }
+
+    @ViewBuilder
+    private func compactStatusCluster(compact: Bool) -> some View {
+        let hasAny = coordinator.redCount > 0 || coordinator.yellowCount > 0 || coordinator.greenCount > 0
+        if !hasAny {
+            Button {
+                onTapExpand(.all)
+            } label: {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(coordinator.theme.chipAccent.opacity(isHoveringIsland ? 0.95 : 0.55))
+                        .frame(width: 5.5, height: 5.5)
+                    if !compact {
+                        Text("就绪")
+                            .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.50))
+                    }
+                }
+                .padding(.horizontal, compact ? 6 : 7)
+                .padding(.vertical, 3.5)
+                .background(Color.white.opacity(isHoveringIsland ? 0.12 : 0.06), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("点击展开 AI 灵动岛")
+        } else {
+            HStack(spacing: 4) {
+                if coordinator.redCount > 0 {
+                    IslandMicroBadge(
+                        symbol: "exclamationmark",
+                        count: coordinator.redCount,
+                        tint: IslandMood.attention.accentColor,
+                        helpText: "待处理（审批 / 选择 / 输入）"
+                    ) {
+                        onTapExpand(.red)
+                    }
+                }
+                if coordinator.yellowCount > 0 {
+                    IslandMicroBadge(
+                        symbol: "sparkles",
+                        count: coordinator.yellowCount,
+                        tint: IslandMood.working.accentColor,
+                        helpText: "进行中"
+                    ) {
+                        onTapExpand(.yellow)
+                    }
+                }
+                if coordinator.greenCount > 0 {
+                    IslandMicroBadge(
+                        symbol: "checkmark",
+                        count: coordinator.greenCount,
+                        tint: IslandMood.done.accentColor,
+                        helpText: "已完成 · 未读"
+                    ) {
+                        onTapExpand(.green)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Expanded Dynamic Island Content
+
+    private var expandedContent: some View {
+        let sideInset: CGFloat = coordinator.isFusedToTop ? (IslandMetrics.topEarExpanded + 12) : 14
+
+        return VStack(spacing: 0) {
+            if coordinator.isNotchActive {
+                notchTopFlankBar
+                    .padding(.horizontal, sideInset)
+                    .frame(height: max(28, coordinator.notchHeight - 2))
+            } else {
+                Spacer().frame(height: 6)
+            }
+
+            heroCompanionHeader
+                .padding(.horizontal, sideInset)
+                .padding(.top, coordinator.isNotchActive ? 4 : 8)
+                .padding(.bottom, 10)
+
+            themeSwitcherStrip
+                .padding(.horizontal, sideInset)
+                .padding(.bottom, 10)
+
+            filterBar
+                .padding(.horizontal, sideInset)
+                .padding(.bottom, 8)
+
+            Rectangle()
+                .fill(Color.white.opacity(0.08))
+                .frame(height: 0.75)
+                .padding(.horizontal, sideInset)
+
+            taskListArea(sideInset: sideInset)
+
+            Rectangle()
+                .fill(Color.white.opacity(0.08))
+                .frame(height: 0.75)
+                .padding(.horizontal, sideInset)
+
+            footerBar
+                .padding(.horizontal, sideInset)
+                .padding(.vertical, 8)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private var notchTopFlankBar: some View {
+        HStack {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(coordinator.activeMood.accentColor)
+                    .frame(width: 6, height: 6)
+                Text("AI 灵动岛")
+                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.65))
+            }
+
+            Spacer()
+
+            if coordinator.previewMoodOverride != nil {
+                Button {
+                    coordinator.previewMoodOverride = nil
+                } label: {
+                    Text("退出试看")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color(red: 1.0, green: 0.80, blue: 0.32))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(Color.orange.opacity(0.22), in: Capsule())
+                }
+                .buttonStyle(.plain)
+            } else {
+                Text(coordinator.theme.displayName)
+                    .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(coordinator.theme.chipAccent.opacity(0.85))
+            }
+        }
+    }
+
+    private var heroCompanionHeader: some View {
+        let mood = coordinator.activeMood
+        return HStack(spacing: 12) {
+            // Interactive clickable companion stage
+            Button {
+                coordinator.pokeCompanion()
+            } label: {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    coordinator.theme.chipAccent.opacity(0.16),
+                                    Color.white.opacity(0.05)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.75)
+                        )
+
+                    CompanionRendererView(
+                        theme: coordinator.theme,
+                        mood: mood,
+                        size: 46,
+                        pokeNonce: coordinator.pokeNonce,
+                        staticTime: staticTime
+                    )
+                }
+                .frame(width: 54, height: 54)
+            }
+            .buttonStyle(.plain)
+            .help("点一点互动～")
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(
+                    coordinator.theme.headline(
+                        mood: mood,
+                        red: coordinator.redCount,
+                        yellow: coordinator.yellowCount,
+                        green: coordinator.greenCount
+                    )
+                )
+                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white.opacity(0.96))
+                .lineLimit(1)
+
+                if let pokeText = coordinator.pokeToastText {
+                    Text(pokeText)
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .foregroundStyle(coordinator.theme.chipAccent)
+                        .lineLimit(1)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                } else {
+                    Text(
+                        coordinator.theme.subtitle(
+                            mood: mood,
+                            red: coordinator.redCount,
+                            yellow: coordinator.yellowCount,
+                            green: coordinator.greenCount
+                        )
+                    )
+                    .font(.system(size: 11, weight: .regular))
+                    .foregroundStyle(.white.opacity(0.56))
+                    .lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            VStack(alignment: .trailing, spacing: 6) {
+                Button(action: onClose) {
+                    Image(systemName: "chevron.up.circle.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(.white.opacity(0.36))
+                }
+                .buttonStyle(.plain)
+                .help("收起灵动岛 (Esc)")
+
+                if coordinator.greenCount > 0 {
+                    Button {
+                        coordinator.markAllGreenRead()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 10))
+                            Text("全部已读")
+                                .font(.system(size: 10.5, weight: .semibold))
+                        }
+                        .foregroundStyle(IslandMood.done.accentColor)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(IslandMood.done.accentColor.opacity(0.16), in: Capsule())
+                        .overlay(
+                            Capsule().strokeBorder(IslandMood.done.accentColor.opacity(0.38), lineWidth: 0.7)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private var themeSwitcherStrip: some View {
+        HStack(spacing: 5) {
+            ForEach(IslandTheme.allCases) { item in
+                let selected = coordinator.theme == item
+                Button {
+                    coordinator.selectTheme(item)
+                } label: {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(item.chipAccent)
+                            .frame(width: 6, height: 6)
+                        Text(item.displayName)
+                            .font(.system(size: 10.8, weight: selected ? .semibold : .medium, design: .rounded))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: true)
+                    }
+                    .foregroundStyle(selected ? .white : .white.opacity(0.62))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 5.5)
+                    .background(
+                        Capsule()
+                            .fill(selected ? item.chipAccent.opacity(0.24) : Color.white.opacity(0.055))
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(
+                                selected ? item.chipAccent.opacity(0.65) : Color.white.opacity(0.07),
+                                lineWidth: selected ? 0.9 : 0.6
+                            )
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var filterBar: some View {
+        HStack(spacing: 6) {
+            ForEach(DrawerFilter.allCases) { filter in
+                IslandFilterPill(
+                    title: filter.label,
+                    count: countFor(filter),
+                    tint: colorFor(filter),
+                    isSelected: coordinator.selectedFilter == filter
+                ) {
+                    coordinator.selectedFilter = filter
+                }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder
+    private func taskListArea(sideInset: CGFloat) -> some View {
+        let items = coordinator.filteredTasks
+        if items.isEmpty {
+            VStack(spacing: 6) {
+                Image(systemName: coordinator.theme.symbolName)
+                    .font(.system(size: 20))
+                    .foregroundStyle(coordinator.theme.chipAccent.opacity(0.55))
+                Text(emptyStateText)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.white.opacity(0.48))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.vertical, 10)
+        } else if staticTime != nil {
+            VStack(spacing: 6) {
+                ForEach(items) { task in
+                    IslandTaskRow(
+                        task: task,
+                        justJumped: coordinator.jumpedTaskKey == task.uniqueKey,
+                        onJump: {
+                            coordinator.jump(to: task)
+                            onClose()
+                        },
+                        onMarkRead: {
+                            coordinator.markRead(task)
+                        }
+                    )
+                }
+            }
+            .padding(.horizontal, sideInset)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        } else {
+            ScrollView {
+                VStack(spacing: 6) {
+                    ForEach(items) { task in
+                        IslandTaskRow(
+                            task: task,
+                            justJumped: coordinator.jumpedTaskKey == task.uniqueKey,
+                            onJump: {
+                                coordinator.jump(to: task)
+                                onClose()
+                            },
+                            onMarkRead: {
+                                coordinator.markRead(task)
+                            }
+                        )
+                    }
+                }
+                .padding(.horizontal, sideInset)
+                .padding(.vertical, 8)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var footerBar: some View {
+        HStack(spacing: 6) {
+            Button {
+                coordinator.toggleClaudeHook()
+            } label: {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(coordinator.isClaudeHookInstalled ? IslandMood.done.accentColor : Color.orange)
+                        .frame(width: 5.5, height: 5.5)
+                    Text(coordinator.isClaudeHookInstalled ? "Claude Hook 已开" : "开 Claude Hook")
+                        .font(.system(size: 10.2, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: true)
+                        .foregroundStyle(.white.opacity(0.76))
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3.5)
+                .background(Color.white.opacity(0.08), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("启用后 Claude Code 请求审批会即时提醒")
+
+            Button {
+                if !coordinator.isAccessibilityTrusted {
+                    coordinator.requestAccessibilityPermission()
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(coordinator.isAccessibilityTrusted ? IslandMood.done.accentColor : Color.orange)
+                        .frame(width: 5.5, height: 5.5)
+                    Text(coordinator.isAccessibilityTrusted ? "云端已开" : "开云端检测")
+                        .font(.system(size: 10.2, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: true)
+                        .foregroundStyle(.white.opacity(0.76))
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3.5)
+                .background(Color.white.opacity(0.08), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("授予辅助功能权限后可监控 Codex 云端对话")
+
+            Spacer(minLength: 2)
+
+            Button(action: onCycleDockMode) {
+                HStack(spacing: 3) {
+                    Image(systemName: dockIconName)
+                        .font(.system(size: 10))
+                    Text(coordinator.dockMode.label)
+                        .font(.system(size: 10.2, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: true)
+                }
+                .foregroundStyle(.white.opacity(0.80))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3.5)
+                .background(Color.white.opacity(0.08), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("切换显示位置：刘海岛 / 顶置岛 / 悬浮岛")
+
+            Button {
+                coordinator.setHoverToExpand(!coordinator.hoverToExpand)
+            } label: {
+                Image(systemName: coordinator.hoverToExpand ? "cursorarrow.motionlines" : "cursorarrow")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(coordinator.hoverToExpand ? coordinator.theme.chipAccent : .white.opacity(0.42))
+                    .padding(4)
+                    .background(Color.white.opacity(0.07), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help(coordinator.hoverToExpand ? "已开启鼠标滑入自动展开（点击关闭）" : "已关闭鼠标滑入展开（点击开启）")
+
+            if coordinator.dockMode == .floating {
+                Button(action: onResetPosition) {
+                    Image(systemName: "arrow.up.to.line")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.65))
+                        .padding(4)
+                        .background(Color.white.opacity(0.07), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help("重置悬浮位置到顶部居中")
+            }
+
+            Button {
+                coordinator.refreshNow()
+            } label: {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.65))
+                    .padding(4)
+                    .background(Color.white.opacity(0.07), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .help("立即刷新状态")
+        }
+    }
+
+    private var dockIconName: String {
+        switch coordinator.dockMode {
+        case .notch: return "macbook"
+        case .topIsland: return "dock.rectangle"
+        case .floating: return "rectangle.on.rectangle"
+        }
+    }
+
+    private func countFor(_ filter: DrawerFilter) -> Int {
+        switch filter {
+        case .all: return coordinator.effectiveTasks.count
+        case .red: return coordinator.redCount
+        case .green: return coordinator.greenCount
+        case .yellow: return coordinator.yellowCount
+        }
+    }
+
+    private func colorFor(_ filter: DrawerFilter) -> Color? {
+        switch filter {
+        case .all: return nil
+        case .red: return IslandMood.attention.accentColor
+        case .green: return IslandMood.done.accentColor
+        case .yellow: return IslandMood.working.accentColor
+        }
+    }
+
+    private var emptyStateText: String {
+        switch coordinator.selectedFilter {
+        case .all: return "当前没有进行中或未读的对话"
+        case .red: return "没有等待审批或输入的对话"
+        case .green: return "没有已完成未读的对话"
+        case .yellow: return "没有正在运行的对话"
+        }
+    }
+}
+
+// MARK: - Subcomponents
+
+private struct IslandMicroBadge: View {
+    let symbol: String
+    let count: Int
+    let tint: Color
+    let helpText: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 2.5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(tint)
+                Text(count > 99 ? "99+" : "\(count)")
+                    .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.95))
+            }
+            .padding(.horizontal, 5.5)
+            .padding(.vertical, 3)
+            .background(
+                Capsule()
+                    .fill(tint.opacity(isHovered ? 0.34 : 0.20))
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(tint.opacity(0.45), lineWidth: 0.7)
+            )
+        }
+        .buttonStyle(.plain)
+        .help(helpText)
+        .onHover { isHovered = $0 }
+    }
+}
+
+private struct IslandFilterPill: View {
+    let title: String
+    let count: Int
+    let tint: Color?
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4.5) {
+                if let tint {
+                    Circle()
+                        .fill(tint)
+                        .frame(width: 5.5, height: 5.5)
+                }
+                Text(count > 0 ? "\(title) \(count)" : title)
+                    .font(.system(size: 11, weight: isSelected ? .semibold : .regular, design: .rounded))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: true)
+                    .foregroundStyle(.white.opacity(isSelected ? 0.96 : 0.68))
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4.5)
+            .background(
+                Capsule()
+                    .fill(isSelected ? Color.white.opacity(0.17) : Color.white.opacity(0.06))
+            )
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct IslandTaskRow: View {
+    let task: TaskItem
+    let justJumped: Bool
+    let onJump: () -> Void
+    let onMarkRead: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(action: onJump) {
+                HStack(spacing: 9) {
+                    // Refined vertical status accent bar instead of traffic-light dot
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(stateColor)
+                        .frame(width: 3.5, height: 30)
+                        .shadow(color: stateColor.opacity(0.55), radius: 3)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(task.app.shortTag)
+                                .font(.system(size: 9.8, weight: .semibold, design: .rounded))
+                                .foregroundStyle(appTint)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(appTint.opacity(0.18), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+
+                            Text(task.title)
+                                .font(.system(size: 12.2, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.95))
+                                .lineLimit(1)
+                        }
+
+                        HStack(spacing: 6) {
+                            Text(justJumped ? "已打开对应应用" : task.subtitle)
+                                .font(.system(size: 10.8))
+                                .foregroundStyle(justJumped ? IslandMood.done.accentColor : .white.opacity(0.66))
+                                .lineLimit(1)
+
+                            if let project = task.projectName, !project.isEmpty {
+                                Text("· \(project)")
+                                    .font(.system(size: 10.2))
+                                    .foregroundStyle(.white.opacity(0.48))
+                                    .lineLimit(1)
+                            }
+
+                            Spacer(minLength: 2)
+
+                            Text(relativeTimeString(from: task.updatedAt))
+                                .font(.system(size: 10.2, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.54))
+                        }
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if task.state == .green {
+                Button(action: onMarkRead) {
+                    Text("已读")
+                        .font(.system(size: 10.8, weight: .semibold, design: .rounded))
+                        .foregroundStyle(IslandMood.done.accentColor)
+                        .padding(.horizontal, 8.5)
+                        .padding(.vertical, 4)
+                        .background(IslandMood.done.accentColor.opacity(0.18), in: Capsule())
+                        .overlay(
+                            Capsule().strokeBorder(IslandMood.done.accentColor.opacity(0.42), lineWidth: 0.7)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("标记为已读（仅点击此按钮才会清除完成提醒）")
+            } else if task.state == .red {
+                Button(action: onMarkRead) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white.opacity(0.45))
+                }
+                .buttonStyle(.plain)
+                .help("暂时忽略这条待处理提醒")
+            } else {
+                Image(systemName: "arrow.up.forward.app")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.36))
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(isHovered ? Color.white.opacity(0.115) : Color.white.opacity(0.055))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(Color.white.opacity(isHovered ? 0.14 : 0.06), lineWidth: 0.6)
+        )
+        .onHover { isHovered = $0 }
+    }
+
+    private var stateColor: Color {
+        switch task.state {
+        case .red: return IslandMood.attention.accentColor
+        case .green: return IslandMood.done.accentColor
+        case .yellow: return IslandMood.working.accentColor
+        }
+    }
+
+    private var appTint: Color {
+        switch task.app {
+        case .antigravity: return Color(red: 0.48, green: 0.68, blue: 1.0)
+        case .codex: return Color(red: 0.30, green: 0.90, blue: 0.84)
+        case .claude: return Color(red: 1.0, green: 0.68, blue: 0.42)
+        }
+    }
+
+    private func relativeTimeString(from date: Date) -> String {
+        let seconds = max(0, Int(Date().timeIntervalSince(date)))
+        if seconds < 45 { return "刚刚" }
+        if seconds < 3600 { return "\(seconds / 60)分钟前" }
+        if seconds < 86_400 { return "\(seconds / 3600)小时前" }
+        return "\(seconds / 86_400)天前"
+    }
+}

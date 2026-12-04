@@ -1,0 +1,214 @@
+import AppKit
+import SwiftUI
+
+@MainActor
+enum SnapshotPreviewRenderer {
+    static func renderAll(to outputDir: URL) throws {
+        try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
+
+        // 1. All 5 skins x 4 moods matrix
+        try savePNG(
+            view: skinsMatrixView,
+            to: outputDir.appendingPathComponent("01_all_skins_matrix.png")
+        )
+
+        // 2. Compact Notch Island states across skins
+        try savePNG(
+            view: notchShowcaseView,
+            to: outputDir.appendingPathComponent("02_notch_compact_bars.png")
+        )
+
+        // 3. Expanded Dynamic Island — Minimalist Cat (Attention + Working + Done)
+        try savePNG(
+            view: expandedIslandPreview(theme: .minimalCat, mood: .attention, isNotch: true),
+            to: outputDir.appendingPathComponent("03_expanded_cat.png")
+        )
+
+        // 4. Expanded Dynamic Island — DeepSeek Whale (Working / Done)
+        try savePNG(
+            view: expandedIslandPreview(theme: .deepseekWhale, mood: .done, isNotch: false),
+            to: outputDir.appendingPathComponent("04_expanded_whale.png")
+        )
+    }
+
+    private static var skinsMatrixView: some View {
+        let moods: [IslandMood] = [.idle, .working, .attention, .done]
+        return VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("AI 灵动岛 · 5 款皮肤 × 4 种动态表情")
+                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                Text("极简小猫 · 复古像素柴犬 · 软萌团子 · 苹果极简光效 · DeepSeek 大肥鱼")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.60))
+            }
+
+            // Column headers
+            HStack(spacing: 14) {
+                Text("皮肤")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.5))
+                    .frame(width: 112, alignment: .leading)
+                ForEach(moods, id: \.self) { mood in
+                    HStack(spacing: 5) {
+                        Circle().fill(mood.accentColor).frame(width: 7, height: 7)
+                        Text(mood.displayName)
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.88))
+                    }
+                    .frame(width: 112)
+                }
+            }
+
+            ForEach(IslandTheme.allCases) { theme in
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(theme.menuTitle)
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white)
+                        Text(theme.displayName)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(theme.chipAccent)
+                    }
+                    .frame(width: 112, alignment: .leading)
+
+                    ForEach(moods, id: \.self) { mood in
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(Color.black)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        .strokeBorder(
+                                            mood == .idle ? Color.white.opacity(0.12) : mood.accentColor.opacity(0.35),
+                                            lineWidth: 0.9
+                                        )
+                                )
+                            CompanionRendererView(
+                                theme: theme,
+                                mood: mood,
+                                size: 64,
+                                staticTime: 1.15
+                            )
+                        }
+                        .frame(width: 112, height: 86)
+                    }
+                }
+            }
+        }
+        .padding(26)
+        .background(Color(red: 0.08, green: 0.09, blue: 0.12))
+        .preferredColorScheme(.dark)
+    }
+
+    private static var notchShowcaseView: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            Text("刘海融合态 & 顶置灵动岛预览")
+                .font(.system(size: 18, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+
+            notchBarDemoRow(label: "极简小猫 · 空闲打盹（刘海双耳）", theme: .minimalCat, mood: .idle, mode: .notch)
+            notchBarDemoRow(label: "复古像素柴犬 · 进行中（刘海双耳）", theme: .pixelPet, mood: .working, mode: .notch)
+            notchBarDemoRow(label: "DeepSeek 大肥鱼 · 待处理+进行中+已完成（刘海双耳）", theme: .deepseekWhale, mood: .attention, mode: .notch)
+            notchBarDemoRow(label: "软萌团子 · 已完成庆祝（顶置灵动岛）", theme: .mochiGhost, mood: .done, mode: .topIsland)
+            notchBarDemoRow(label: "苹果极简光效 · 多状态并行（自由悬浮胶囊）", theme: .appleAura, mood: .attention, mode: .floating)
+        }
+        .padding(26)
+        .background(
+            LinearGradient(
+                colors: [Color(red: 0.14, green: 0.17, blue: 0.28), Color(red: 0.09, green: 0.11, blue: 0.18)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        )
+        .preferredColorScheme(.dark)
+    }
+
+    private static func notchBarDemoRow(label: String, theme: IslandTheme, mood: IslandMood, mode: DockMode) -> some View {
+        let coord = MonitorCoordinator()
+        coord.theme = theme
+        coord.hasNotchScreen = true
+        coord.dockMode = mode
+        coord.notchPhysicalWidth = 176
+        coord.notchHeight = 34
+        coord.previewMoodOverride = mood
+        coord.isDrawerOpen = false
+
+        let size = IslandMetrics.compactIslandSize(for: coord)
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(label)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.white.opacity(0.76))
+
+            ZStack(alignment: .top) {
+                // Simulated macOS menu bar wallpaper strip
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Color(red: 0.24, green: 0.34, blue: 0.56), Color(red: 0.36, green: 0.26, blue: 0.52)],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(width: 560, height: mode == .floating ? 56 : 44)
+
+                DynamicIslandView(
+                    coordinator: coord,
+                    onTapExpand: { _ in },
+                    onHoverChanged: { _ in },
+                    onCycleDockMode: {},
+                    onResetPosition: {},
+                    onClose: {},
+                    staticTime: 1.15
+                )
+                .frame(width: size.width + 20, height: size.height + 16, alignment: .top)
+            }
+            .frame(width: 560, height: mode == .floating ? 56 : 44, alignment: .top)
+        }
+    }
+
+    private static func expandedIslandPreview(theme: IslandTheme, mood: IslandMood, isNotch: Bool) -> some View {
+        let coord = MonitorCoordinator()
+        coord.theme = theme
+        coord.hasNotchScreen = isNotch
+        coord.dockMode = isNotch ? .notch : .topIsland
+        coord.notchPhysicalWidth = 176
+        coord.notchHeight = 34
+        coord.previewMoodOverride = mood
+        coord.isDrawerOpen = true
+
+        let size = IslandMetrics.expandedIslandSize(for: coord)
+        return ZStack(alignment: .top) {
+            LinearGradient(
+                colors: [Color(red: 0.16, green: 0.22, blue: 0.38), Color(red: 0.08, green: 0.10, blue: 0.17)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            DynamicIslandView(
+                coordinator: coord,
+                onTapExpand: { _ in },
+                onHoverChanged: { _ in },
+                onCycleDockMode: {},
+                onResetPosition: {},
+                onClose: {},
+                staticTime: 1.15
+            )
+            .frame(width: size.width + 36, height: size.height + 32, alignment: .top)
+        }
+        .frame(width: size.width + 64, height: size.height + 44, alignment: .top)
+        .preferredColorScheme(.dark)
+    }
+
+    private static func savePNG<V: View>(view: V, to url: URL) throws {
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2.0
+        guard let cgImage = renderer.cgImage else {
+            throw NSError(domain: "SnapshotPreviewRenderer", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to render CGImage"])
+        }
+        let rep = NSBitmapImageRep(cgImage: cgImage)
+        guard let data = rep.representation(using: .png, properties: [:]) else {
+            throw NSError(domain: "SnapshotPreviewRenderer", code: 2, userInfo: [NSLocalizedDescriptionKey: "Failed to encode PNG"])
+        }
+        try data.write(to: url, options: .atomic)
+    }
+}
