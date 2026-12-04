@@ -34,8 +34,8 @@
   - 首次启动以当前时间为基线，不会把历史老对话全部刷成绿灯。
 - **防中间阶段误报绿灯**
   - 自适应向后扫描 Codex 大体积 rollout 日志（`64 KB → 16 MB`），识别多轮工具调用、阶段性回复与 `3 秒` 收尾缓冲窗口，避免执行中途漏掉黄灯或刚发一句过程消息就闪绿灯。
-- **点击直达对话**
-  - 通过原生 URL Scheme 唤起对应桌面端（`codex://threads/...`、`claude://code/...`、`antigravity://conversation/...`）。
+- **点击直达精确对话**
+  - 通过原生深链（`codex://threads/...`、`claude://resume?session=...` / `claude://code/...`）以及基于辅助功能的侧边栏精准点击（**Gemini / Antigravity** 与 **Codex 云端 `☁️`**），直接切换到目标对话框。
 - **极轻量纯原生**
   - 纯 SwiftUI + AppKit + 系统 `SQLite3`，零第三方依赖，内存占用约 75–85 MB，支持菜单栏常驻与开机自启。
 
@@ -45,13 +45,13 @@
 
 | AI 应用 | 本地只读数据源 | 状态识别信号 | 直达方式 |
 | :--- | :--- | :--- | :--- |
-| **Gemini (Antigravity)** | `~/.gemini/antigravity/conversation_summaries.db`<br>`~/.gemini/antigravity/brain/*/transcript.jsonl` | 运行中 / 未完成工具调用 → 🟡<br>`ask_question` / `WAITING` / `APPROVAL` → 🔴<br>已结束且过缓冲期 → 🟢 | `antigravity://conversation/<id>` + 置顶应用 |
-| **Codex Desktop** | `~/.codex/state_*.sqlite`<br>`~/.codex/sessions/**/rollout-*.jsonl`<br>可选 macOS 辅助功能（`AXUIElement`） | `task_started` / 工具执行 / `commentary` → 🟡<br>`request_user_input*` / 审批 / 云端侧边栏「需要用户输入」→ 🔴<br>`task_complete` / 云端收尾 → 🟢 | `codex://threads/<id>`<br>云端（`☁️`）对话直接 AX 点击直达 |
-| **Claude Code Desktop** | `~/.claude/projects/*/*.jsonl`<br>可选实时 Hook 事件流 | `UserPromptSubmit` / `tool_use` → 🟡<br>`PermissionRequest` / `AskUserQuestion` / `ExitPlanMode` → 🔴<br>`Stop` / `end_turn` → 🟢 | `claude://code/continue?session=<id>`<br>`claude://code/needs-input?session=<id>` |
+| **Gemini (Antigravity)** | `~/.gemini/antigravity/conversation_summaries.db`<br>`~/.gemini/antigravity/brain/*/transcript.jsonl` | 运行中 / 未完成工具调用 → 🟡<br>`ask_question` / `WAITING` / `APPROVAL` → 🔴<br>已结束且过缓冲期 → 🟢 | 辅助功能侧边栏精确点击（匹配 `AXURL` `/c/<id>`） |
+| **Codex Desktop** | `~/.codex/state_*.sqlite`<br>`~/.codex/sessions/**/rollout-*.jsonl`<br>可选 macOS 辅助功能（`AXUIElement`） | `task_started` / 工具执行 / `commentary` → 🟡<br>`request_user_input*` / 审批 / 云端侧边栏「需要用户输入」→ 🔴<br>`task_complete` / 云端收尾 → 🟢 | `codex://threads/<id>`<br>云端（`☁️`）对话及兜底采用 AX 侧边栏直达 |
+| **Claude Code Desktop** | `~/.claude/projects/*/*.jsonl`<br>可选实时 Hook 事件流 | `UserPromptSubmit` / `tool_use` → 🟡<br>`PermissionRequest` / `AskUserQuestion` / `ExitPlanMode` → 🔴<br>`Stop` / `end_turn` → 🟢 | `claude://resume?session=<uuid>`<br>`claude://code/continue?session=<local_id>`<br>`claude://code/needs-input?session=<local_id>` |
 
 > 💡 **Claude Code 实时审批 Hook（可选）**：在弹窗左下角或菜单栏点击 **「开启 Claude 实时审批 Hook」**，程序会安全无损地向 `~/.claude/settings.json` 追加通知 Hook（保留原有配置），从而在 Claude 请求权限审批时秒级亮红灯。
 >
-> ☁️ **Codex 云端（`☁️`）对话检测（可选）**：Codex 本地会话无需任何系统权限即可自动监控；对于全程在远端执行、不落盘本地日志的 **Codex 云端（`☁️`）** 会话，点击弹窗右下角或菜单栏中的 **「开启云端检测」** 并授予 macOS 辅助功能权限后，即可实时识别侧边栏里的「需要用户输入 / 等待审批 / 运行中 / 已完成」状态，并支持点击直接跳转至对应的云端对话。
+> ☁️ **辅助功能权限说明（支持 Codex 云端 `☁️` 检测与 Antigravity 精确跳转）**：Codex 本地会话无需权限即可自动监控；点击弹窗右下角或菜单栏的 **「开启云端检测」** 并授予 macOS 辅助功能权限后，即可同时解锁 **Codex 云端（`☁️`）** 状态检测与直达，以及 **Gemini (Antigravity)** 点击卡片精确切换到对应侧边栏对话（而不只是把应用切到前台）。
 
 ---
 
@@ -91,8 +91,8 @@ open /Applications/AITrafficLight.app
 ```
 之后可以在顶部菜单栏图标中一键开启 **「开机自动启动」** 与切换 **「固定在刘海屏 / 自由拖动悬浮」**。
 
-### 3. 开启 macOS 辅助功能权限（支持 Codex 云端 `☁️` 会话与侧边栏直达）
-如果需要监控 **Codex 云端（`☁️`）** 对话的待处理/运行/完成状态并支持点击直达云端对话：
+### 3. 开启 macOS 辅助功能权限（支持 Codex 云端 `☁️` 与 Antigravity 精确直达）
+如果需要监控 **Codex 云端（`☁️`）** 对话状态，并在 **Codex 云端** 和 **Gemini (Antigravity)** 中点击直接切换到对应对话框：
 1. 打开 **系统设置 → 隐私与安全性 → 辅助功能**（也可以直接在弹窗右下角点击橙色按钮 **「● 开启云端检测」** 自动跳到该设置页）。
 2. 打开列表中 **`AITrafficLight`** 的开关（若列表里还没有，点击左下角 **`+`** 号从 `/Applications` 中添加 `AITrafficLight.app`）。
 3. **自行重新编译覆盖后的小提示**：本地 ad-hoc 签名在每次重编译后会变化，若更新后权限失效，选中旧条目点 **`-`** 删除，再点 **`+`** 重新添加一次 `/Applications/AITrafficLight.app` 即可恢复。

@@ -152,7 +152,7 @@ struct TaskDrawerView: View {
                 .background(Color.white.opacity(0.10), in: Capsule())
             }
             .buttonStyle(.plain)
-            .help("授予系统辅助功能权限后，可检测 Codex 云端(☁️)对话的提问与审批红灯")
+            .help("授予系统辅助功能权限后，可检测 Codex 云端(☁️)对话状态，并支持 Gemini (Antigravity) 与云端对话精确跳转")
 
             Spacer(minLength: 4)
 

@@ -447,4 +447,64 @@ struct MonitorAndStateTests {
             Issue.record("Expected cloud thread to be needsInput")
         }
     }
+
+    @Test
+    func appJumperDeepLinkRoutingForAllApps() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func makeTask(app: AIApp, id: String, title: String, state: TaskLightState) -> TaskItem {
+            TaskItem(
+                uniqueKey: "\(app.rawValue):\(id)",
+                app: app,
+                conversationId: id,
+                title: title,
+                subtitle: "",
+                state: state,
+                stateTimestamp: now.timeIntervalSince1970,
+                updatedAt: now
+            )
+        }
+
+        let codexLocal = makeTask(app: .codex, id: "01a23fa6-d5fa-7321-907b-95c5f4103238", title: "Codex Local", state: .green)
+        #expect(AppJumper.deepLinkURL(for: codexLocal)?.absoluteString == "codex://threads/01a23fa6-d5fa-7321-907b-95c5f4103238")
+
+        let codexCloud = makeTask(app: .codex, id: "ax:介绍云端功能用途", title: "介绍云端功能用途", state: .red)
+        #expect(AppJumper.deepLinkURL(for: codexCloud) == nil)
+
+        let claudeUUID = makeTask(app: .claude, id: "12345678-1234-1234-1234-1234567890ab", title: "Claude CLI", state: .green)
+        #expect(AppJumper.deepLinkURL(for: claudeUUID)?.absoluteString == "claude://resume?session=12345678-1234-1234-1234-1234567890ab")
+
+        let claudeLocalRed = makeTask(app: .claude, id: "local_abc-123", title: "Claude Desktop Red", state: .red)
+        #expect(AppJumper.deepLinkURL(for: claudeLocalRed)?.absoluteString == "claude://code/needs-input?session=local_abc-123&source=desktop_action")
+
+        let claudeLocalGreen = makeTask(app: .claude, id: "local_abc-123", title: "Claude Desktop Green", state: .green)
+        #expect(AppJumper.deepLinkURL(for: claudeLocalGreen)?.absoluteString == "claude://code/continue?session=local_abc-123&source=desktop_action")
+
+        let claudeSession = makeTask(app: .claude, id: "session_xyz_123", title: "Claude Session", state: .green)
+        #expect(AppJumper.deepLinkURL(for: claudeSession)?.absoluteString == "claude://code/session_xyz_123")
+
+        let claudeCse = makeTask(app: .claude, id: "cse_abc_789", title: "Claude CSE", state: .yellow)
+        #expect(AppJumper.deepLinkURL(for: claudeCse)?.absoluteString == "claude://code/cse_abc_789")
+
+        let antigravityTask = makeTask(app: .antigravity, id: "5db9a090-a7fb-46b9-9afe-500f2ac5e42b", title: "微信拆Tab修后复测", state: .green)
+        #expect(AppJumper.deepLinkURL(for: antigravityTask) == nil)
+    }
+
+    @Test
+    func antigravityAndCodexAccessibilityMatching() {
+        let targetId = "5db9a090-a7fb-46b9-9afe-500f2ac5e42b"
+        #expect(AntigravityAccessibilityJumper.matchesConversationURL("https://127.0.0.1:61838/c/\(targetId)", conversationId: targetId))
+        #expect(AntigravityAccessibilityJumper.matchesConversationURL("https://127.0.0.1:61838/c/\(targetId)/", conversationId: targetId))
+        #expect(AntigravityAccessibilityJumper.matchesConversationURL("https://127.0.0.1:61838/c/\(targetId)?tab=1", conversationId: targetId))
+        #expect(AntigravityAccessibilityJumper.matchesConversationURL("https://127.0.0.1:61838/c/\(targetId.uppercased())", conversationId: targetId))
+        #expect(!AntigravityAccessibilityJumper.matchesConversationURL("https://127.0.0.1:61838/c/other-id", conversationId: targetId))
+        #expect(!AntigravityAccessibilityJumper.matchesConversationURL("https://127.0.0.1:61838/?project=default-cli-project", conversationId: targetId))
+
+        #expect(AntigravityAccessibilityJumper.titleMatches(candidate: "AI Chat Traffic Light Widget", target: "AI Chat Traffic Light Widget"))
+        #expect(AntigravityAccessibilityJumper.titleMatches(candidate: "AI Chat Traffic Light Wid…", target: "AI Chat Traffic Light Widget"))
+        #expect(!AntigravityAccessibilityJumper.titleMatches(candidate: "Short", target: "Short Extra"))
+
+        #expect(CodexAccessibilityMonitor.titleMatches(candidate: "创建skill市场页面HTML原型", target: "创建skill市场页面HTML原型"))
+        #expect(CodexAccessibilityMonitor.titleMatches(candidate: "创建skill市场页面HT…", target: "创建skill市场页面HTML原型"))
+        #expect(!CodexAccessibilityMonitor.titleMatches(candidate: "ABC", target: "ABCDEFGH"))
+    }
 }

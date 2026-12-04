@@ -34,8 +34,8 @@ When you run several long-running AI conversations across different desktop apps
   - Starts with a clean current-time baseline so historical conversations never flood Green on first launch.
 - **Zero Premature Green Flashes**
   - Adaptive backward tail scanning (`64 KB → 16 MB`) for large Codex rollout logs, plus active-tool / commentary detection and a `3s` completion settle window so multi-step runs never flash Green mid-turn.
-- **One-Click Deep Link Jump**
-  - Opens the target desktop app directly via native URL schemes (`codex://threads/...`, `claude://code/...`, `antigravity://conversation/...`).
+- **One-Click Conversation Jump**
+  - Jumps directly into the exact conversation via native deep links (`codex://threads/...`, `claude://resume?session=...` / `claude://code/...`) and Accessibility sidebar navigation for **Antigravity (Gemini)** and **Codex Cloud (`☁️`)**.
 - **Lightweight & 100% Native**
   - Built with SwiftUI, AppKit, and system `SQLite3` — zero third-party dependencies, ~75–85 MB RAM, menu bar controls, and LaunchAgent auto-start support.
 
@@ -45,13 +45,13 @@ When you run several long-running AI conversations across different desktop apps
 
 | AI App | Local Read-Only Sources | State Signals | Jump Target |
 | :--- | :--- | :--- | :--- |
-| **Gemini (Antigravity)** | `~/.gemini/antigravity/conversation_summaries.db`<br>`~/.gemini/antigravity/brain/*/transcript.jsonl` | Running / pending tool calls → 🟡<br>`ask_question` / `WAITING` / `APPROVAL` → 🔴<br>Settled idle after turn → 🟢 | `antigravity://conversation/<id>` + activate app |
-| **Codex Desktop** | `~/.codex/state_*.sqlite`<br>`~/.codex/sessions/**/rollout-*.jsonl`<br>Optional macOS Accessibility (`AXUIElement`) | `task_started` / tool calls / `commentary` → 🟡<br>`request_user_input*` / approval / Cloud sidebar `需要用户输入` → 🔴<br>Settled `task_complete` / Cloud completion → 🟢 | `codex://threads/<id>`<br>Direct sidebar AX click for Cloud (`☁️`) |
-| **Claude Code Desktop** | `~/.claude/projects/*/*.jsonl`<br>Optional real-time hook stream | `UserPromptSubmit` / `tool_use` → 🟡<br>`PermissionRequest` / `AskUserQuestion` / `ExitPlanMode` → 🔴<br>`Stop` / `end_turn` → 🟢 | `claude://code/continue?session=<id>`<br>`claude://code/needs-input?session=<id>` |
+| **Gemini (Antigravity)** | `~/.gemini/antigravity/conversation_summaries.db`<br>`~/.gemini/antigravity/brain/*/transcript.jsonl` | Running / pending tool calls → 🟡<br>`ask_question` / `WAITING` / `APPROVAL` → 🔴<br>Settled idle after turn → 🟢 | Direct Accessibility sidebar click (`AXURL` `/c/<id>`) |
+| **Codex Desktop** | `~/.codex/state_*.sqlite`<br>`~/.codex/sessions/**/rollout-*.jsonl`<br>Optional macOS Accessibility (`AXUIElement`) | `task_started` / tool calls / `commentary` → 🟡<br>`request_user_input*` / approval / Cloud sidebar `需要用户输入` → 🔴<br>Settled `task_complete` / Cloud completion → 🟢 | `codex://threads/<id>`<br>Direct sidebar AX click for Cloud (`☁️`) / fallback |
+| **Claude Code Desktop** | `~/.claude/projects/*/*.jsonl`<br>Optional real-time hook stream | `UserPromptSubmit` / `tool_use` → 🟡<br>`PermissionRequest` / `AskUserQuestion` / `ExitPlanMode` → 🔴<br>`Stop` / `end_turn` → 🟢 | `claude://resume?session=<uuid>`<br>`claude://code/continue?session=<local_id>`<br>`claude://code/needs-input?session=<local_id>` |
 
 > 💡 **Claude Code Real-Time Approval Hook (Optional)**: Click **"Enable Claude Real-Time Hook"** in the drawer footer or menu bar to safely append a non-destructive notification hook to `~/.claude/settings.json` (preserving all existing settings) for instant Red alerts on `PermissionRequest`.
 >
-> ☁️ **Codex Cloud (`☁️`) Support (Optional)**: Codex local threads are monitored automatically from SQLite and rollout logs. For **Codex Cloud (`☁️`)** threads (which run remotely without local rollout logs), click **"Enable Cloud Detection"** in the drawer footer or menu bar and grant macOS Accessibility permission — AITrafficLight will then read the Codex sidebar status (`Needs user input`, running, completed) and jump directly into Cloud threads on click.
+> ☁️ **Accessibility Permission (for Codex Cloud `☁️` & Exact Sidebar Jump)**: Codex local threads are monitored automatically from SQLite and rollout logs. Granting macOS Accessibility permission (click **"开启云端检测 / Enable Cloud Detection"** in the drawer footer) enables both **Codex Cloud (`☁️`)** status monitoring & jumping and **Gemini (Antigravity)** exact conversation jumping (clicking directly selects the matching sidebar conversation instead of only bringing the app to the front).
 
 ---
 
@@ -91,8 +91,8 @@ open /Applications/AITrafficLight.app
 ```
 From the menu bar icon, you can toggle **Launch at Login** and switch between **Pin to Notch** and **Free Floating**.
 
-### 3. Enable macOS Accessibility Permission (for Codex Cloud `☁️` & Direct Sidebar Jump)
-If you want to monitor **Codex Cloud (`☁️`)** conversations and jump directly into Cloud threads from the drawer:
+### 3. Enable macOS Accessibility Permission (for Codex Cloud `☁️` & Antigravity Exact Jump)
+If you want to monitor **Codex Cloud (`☁️`)** conversations and jump directly to exact sidebar conversations in **Codex Cloud** and **Gemini (Antigravity)**:
 1. Open **System Settings → Privacy & Security → Accessibility** (or click **「● 开启云端检测 / Enable Cloud Detection」** in the drawer footer to jump straight to this settings pane).
 2. Enable the toggle for **`AITrafficLight`** (if it is not listed yet, click **`+`** at the bottom-left and select `/Applications/AITrafficLight.app`).
 3. **After rebuilding/re-signing locally**: because ad-hoc code signatures change on rebuild, macOS may require refreshing the permission — select the old `AITrafficLight` entry, click **`-`** to remove it, and click **`+`** to re-add `/Applications/AITrafficLight.app`.

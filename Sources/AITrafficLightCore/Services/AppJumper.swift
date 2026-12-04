@@ -2,49 +2,104 @@ import AppKit
 import Foundation
 
 public enum AppJumper {
-    /// Opens the target desktop app and navigates to the conversation where deep links are supported.
+    /// Returns the native deep-link URL when supported by the target desktop app.
+    /// Antigravity and Codex Cloud (`ax:`) conversations use Accessibility sidebar navigation instead.
+    public static func deepLinkURL(for task: TaskItem) -> URL? {
+        let id = task.conversationId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty else { return nil }
+
+        switch task.app {
+        case .codex:
+            if id.hasPrefix("ax:") {
+                return nil
+            }
+            let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+            return URL(string: "codex://threads/\(encoded)")
+
+        case .claude:
+            if matchesRegex(id, pattern: #"^local_[A-Za-z0-9-]{1,64}$"#) {
+                let encoded = urlQueryValue(id)
+                let route = (task.state == .red)
+                    ? "claude://code/needs-input?session=\(encoded)&source=desktop_action"
+                    : "claude://code/continue?session=\(encoded)&source=desktop_action"
+                return URL(string: route)
+            }
+            if matchesRegex(id, pattern: #"^(cse|session)_[A-Za-z0-9_-]+$"#) {
+                let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+                return URL(string: "claude://code/\(encoded)")
+            }
+            if matchesRegex(id, pattern: #"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"#) {
+                let encoded = urlQueryValue(id)
+                return URL(string: "claude://resume?session=\(encoded)")
+            }
+            return URL(string: "claude://code/continue?session=last&source=desktop_action")
+
+        case .antigravity:
+            return nil
+        }
+    }
+
+    /// Opens the target desktop app and navigates to the exact conversation.
     /// Intentionally does NOT mark the task as read; the user marks read manually.
     @MainActor
     public static func jump(to task: TaskItem) {
         switch task.app {
         case .codex:
+            let running = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.openai.codex" })
+            let alreadyActive = running?.isActive ?? false
+
             if task.conversationId.hasPrefix("ax:") {
                 let targetTitle = String(task.conversationId.dropFirst(3))
-                activateApp(bundlePaths: ["/Applications/ChatGPT.app"])
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                    _ = CodexAccessibilityMonitor.focusSidebarConversation(titled: targetTitle)
+                activateApp(runningApp: running, bundlePaths: ["/Applications/ChatGPT.app"])
+                focusWithRetry(alreadyActive: alreadyActive) {
+                    CodexAccessibilityMonitor.focusSidebarConversation(titled: targetTitle)
                 }
                 return
             }
-            let encoded = task.conversationId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? task.conversationId
-            if let url = URL(string: "codex://threads/\(encoded)"), NSWorkspace.shared.open(url) {
-                activateApp(bundlePaths: ["/Applications/ChatGPT.app"])
-                return
+
+            let opened = deepLinkURL(for: task).map { NSWorkspace.shared.open($0) } ?? false
+            activateApp(runningApp: running, bundlePaths: ["/Applications/ChatGPT.app"])
+            if !opened {
+                focusWithRetry(alreadyActive: alreadyActive) {
+                    CodexAccessibilityMonitor.focusSidebarConversation(titled: task.title)
+                }
             }
-            activateApp(bundlePaths: ["/Applications/ChatGPT.app"])
 
         case .claude:
-            let encoded = task.conversationId.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? task.conversationId
-            let route = (task.state == .red)
-                ? "claude://code/needs-input?session=\(encoded)&source=desktop_action"
-                : "claude://code/continue?session=\(encoded)&source=desktop_action"
-            if let url = URL(string: route), NSWorkspace.shared.open(url) {
-                activateApp(bundlePaths: ["/Applications/Claude.app"])
-                return
-            }
-            activateApp(bundlePaths: ["/Applications/Claude.app"])
-
-        case .antigravity:
-            let encoded = task.conversationId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? task.conversationId
-            if let url = URL(string: "antigravity://conversation/\(encoded)") {
+            if let url = deepLinkURL(for: task) {
                 _ = NSWorkspace.shared.open(url)
             }
-            activateApp(bundlePaths: ["/Applications/Antigravity.app", "/Applications/Antigravity IDE.app"])
+            let running = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.anthropic.claudefordesktop" })
+            activateApp(runningApp: running, bundlePaths: ["/Applications/Claude.app"])
+
+        case .antigravity:
+            let running = AntigravityAccessibilityJumper.runningAntigravityApp()
+            let alreadyActive = running?.isActive ?? false
+            activateApp(runningApp: running, bundlePaths: ["/Applications/Antigravity.app", "/Applications/Antigravity IDE.app"])
+            focusWithRetry(alreadyActive: alreadyActive) {
+                AntigravityAccessibilityJumper.focusConversation(id: task.conversationId, title: task.title)
+            }
         }
     }
 
     @MainActor
-    private static func activateApp(bundlePaths: [String]) {
+    private static func focusWithRetry(
+        alreadyActive: Bool,
+        action: @escaping @MainActor () -> Bool
+    ) {
+        let firstDelay: TimeInterval = alreadyActive ? 0.02 : 0.15
+        let retryDelay: TimeInterval = alreadyActive ? 0.22 : 0.45
+        DispatchQueue.main.asyncAfter(deadline: .now() + firstDelay) {
+            if action() { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + (retryDelay - firstDelay)) {
+                _ = action()
+            }
+        }
+    }
+
+    @MainActor
+    private static func activateApp(runningApp: NSRunningApplication?, bundlePaths: [String]) {
+        _ = runningApp?.activate()
         for path in bundlePaths where FileManager.default.fileExists(atPath: path) {
             let appURL = URL(fileURLWithPath: path)
             let config = NSWorkspace.OpenConfiguration()
@@ -52,5 +107,15 @@ public enum AppJumper {
             NSWorkspace.shared.openApplication(at: appURL, configuration: config) { _, _ in }
             return
         }
+    }
+
+    private static func matchesRegex(_ value: String, pattern: String) -> Bool {
+        value.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    private static func urlQueryValue(_ value: String) -> String {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&=+#")
+        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
     }
 }
