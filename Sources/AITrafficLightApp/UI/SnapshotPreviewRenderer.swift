@@ -29,6 +29,63 @@ enum SnapshotPreviewRenderer {
             view: expandedIslandPreview(theme: .deepseekWhale, mood: .done, isNotch: false),
             to: outputDir.appendingPathComponent("04_expanded_whale.png")
         )
+
+        // 5. Multi-frame motion filmstrip showing lively left-wing pet patrol, paw-wave & celebration
+        try savePNG(
+            view: motionFilmstripView,
+            to: outputDir.appendingPathComponent("05_pet_motion_strip.png")
+        )
+    }
+
+    private static var motionFilmstripView: some View {
+        let frames: [Double] = [0.05, 0.38, 0.72, 1.15, 1.85]
+        return VStack(alignment: .leading, spacing: 14) {
+            Text("左侧刘海宠物实时动效分解（巡逻转身 · 抬爪招手 · 冒泡欢呼）")
+                .font(.system(size: 16, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+
+            filmstripRow(title: "布偶猫 · 进行中（左右弹跳巡逻 + 转身 + 星光拖尾）", theme: .minimalCat, mood: .working, times: frames)
+            filmstripRow(title: "布偶猫 · 待处理（双连跳 + 抬爪挥手提醒）", theme: .minimalCat, mood: .attention, times: [0.08, 0.18, 0.50, 0.82, 1.10])
+            filmstripRow(title: "大肥鱼 · 进行中（左右蹦跳转身 + 蓝色泡泡拖尾）", theme: .deepseekWhale, mood: .working, times: frames)
+            filmstripRow(title: "大肥鱼 · 已完成（欢呼雀跃 + 三色星光）", theme: .deepseekWhale, mood: .done, times: frames)
+        }
+        .padding(22)
+        .background(Color(red: 0.09, green: 0.11, blue: 0.16))
+        .preferredColorScheme(.dark)
+    }
+
+    private static func filmstripRow(title: String, theme: IslandTheme, mood: IslandMood, times: [Double]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(.white.opacity(0.75))
+            HStack(spacing: 10) {
+                ForEach(Array(times.enumerated()), id: \.offset) { idx, ts in
+                    VStack(spacing: 3) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(Color(red: 0.08, green: 0.10, blue: 0.14))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.7)
+                                )
+                            CompanionRendererView(
+                                theme: theme,
+                                mood: mood,
+                                size: 28,
+                                stageWidth: 64,
+                                isCompactStage: true,
+                                staticTime: ts
+                            )
+                        }
+                        .frame(width: 74, height: 38)
+                        Text(String(format: "%.2fs", ts))
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.45))
+                    }
+                }
+            }
+        }
     }
 
     private static var skinsMatrixView: some View {

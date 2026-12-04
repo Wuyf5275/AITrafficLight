@@ -49,24 +49,27 @@ struct CompanionRendererView: View {
     let theme: IslandTheme
     let mood: IslandMood
     let size: CGFloat
+    var stageWidth: CGFloat? = nil
+    var isCompactStage: Bool = false
     var pokeNonce: Int = 0
     var staticTime: Double? = nil
 
     @State private var lastPokeTime: TimeInterval = 0
 
     var body: some View {
+        let effectiveWidth = stageWidth ?? size
         Group {
             if let staticTime {
                 canvasView(time: staticTime, pokeAge: 99)
             } else {
-                TimelineView(.animation(minimumInterval: mood == .idle ? 1.0 / 20.0 : 1.0 / 40.0, paused: false)) { timeline in
+                TimelineView(.animation(minimumInterval: mood == .idle ? 1.0 / 24.0 : 1.0 / 50.0, paused: false)) { timeline in
                     let now = timeline.date.timeIntervalSinceReferenceDate
                     let pokeAge = now - lastPokeTime
                     canvasView(time: now, pokeAge: pokeAge)
                 }
             }
         }
-        .frame(width: size, height: size)
+        .frame(width: effectiveWidth, height: size)
         .onChange(of: pokeNonce) { _, _ in
             lastPokeTime = Date().timeIntervalSinceReferenceDate
         }
@@ -75,89 +78,176 @@ struct CompanionRendererView: View {
     private func canvasView(time: Double, pokeAge: Double) -> some View {
         Canvas(opaque: false, rendersAsynchronously: false) { ctx, canvasSize in
             let s = min(canvasSize.width, canvasSize.height)
+            let w = canvasSize.width
+            let patrolSpan = max(0, (w - s) * 0.44)
             let pokeBoost = (pokeAge >= 0 && pokeAge < 0.95) ? (1.0 - pokeAge / 0.95) : 0.0
 
             switch theme {
             case .minimalCat:
-                drawMinimalCat(ctx: &ctx, s: s, t: time, mood: mood, poke: pokeBoost)
+                drawMinimalCat(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: time, mood: mood, poke: pokeBoost)
             case .pixelPet:
-                drawPixelShiba(ctx: &ctx, s: s, t: time, mood: mood, poke: pokeBoost)
+                drawPixelShiba(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: time, mood: mood, poke: pokeBoost)
             case .mochiGhost:
-                drawMochiGhost(ctx: &ctx, s: s, t: time, mood: mood, poke: pokeBoost)
+                drawMochiGhost(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: time, mood: mood, poke: pokeBoost)
             case .appleAura:
-                drawAppleAura(ctx: &ctx, s: s, t: time, mood: mood, poke: pokeBoost)
+                drawAppleAura(ctx: &ctx, w: w, s: s, t: time, mood: mood, poke: pokeBoost)
             case .deepseekWhale:
-                drawDeepSeekWhale(ctx: &ctx, s: s, t: time, mood: mood, poke: pokeBoost)
+                drawDeepSeekWhale(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: time, mood: mood, poke: pokeBoost)
             }
 
             if pokeBoost > 0.02 {
-                drawPokeParticles(ctx: &ctx, s: s, progress: 1.0 - pokeBoost, theme: theme)
+                drawPokeParticles(ctx: &ctx, cx: w * 0.5, s: s, progress: 1.0 - pokeBoost, theme: theme)
             }
+        }
+    }
+
+    // MARK: - Shared Lively Pet Motion Solver
+
+    private struct PetMotion {
+        let offsetX: CGFloat
+        let offsetY: CGFloat
+        let scaleX: CGFloat
+        let scaleY: CGFloat
+        let tiltRad: Double
+        let facing: CGFloat
+        let isSecondaryBeat: Bool
+    }
+
+    private func computePetMotion(t: Double, s: CGFloat, patrolSpan: CGFloat, mood: IslandMood, poke: Double) -> PetMotion {
+        let pokeJump = -CGFloat(sin(poke * .pi)) * s * 0.14
+        let pokeScale = 1.0 + CGFloat(sin(poke * .pi)) * 0.10
+
+        switch mood {
+        case .idle:
+            // Cozy visible breathing + gentle rocking + periodic stretch wiggle every 5s
+            let breath = CGFloat(sin(t * 2.1))
+            let stretchCycle = t.truncatingRemainder(dividingBy: 5.2)
+            let stretchPulse: CGFloat = (stretchCycle > 4.4) ? CGFloat(sin((stretchCycle - 4.4) / 0.8 * .pi)) : 0
+            let driftX = patrolSpan > 0 ? CGFloat(sin(t * 0.75)) * min(patrolSpan * 0.25, 3.0) : 0
+            return PetMotion(
+                offsetX: driftX,
+                offsetY: breath * s * 0.024 - stretchPulse * s * 0.04 + pokeJump,
+                scaleX: (1.0 + breath * 0.05 + stretchPulse * 0.07) * pokeScale,
+                scaleY: (1.0 - breath * 0.045 - stretchPulse * 0.05) * pokeScale,
+                tiltRad: Double(sin(t * 1.4)) * 0.075,
+                facing: 1.0,
+                isSecondaryBeat: false
+            )
+
+        case .working:
+            // Active bouncy patrol across the left wing with smooth direction flips!
+            let walkAngle = t * 1.55
+            let rawPos = CGFloat(sin(walkAngle))
+            let velocity = cos(walkAngle)
+            let offsetX = patrolSpan > 0 ? rawPos * patrolSpan : CGFloat(sin(t * 3.2)) * s * 0.045
+            let facing: CGFloat = patrolSpan > 1.5 ? (velocity >= 0 ? 1.0 : -1.0) : 1.0
+
+            let step = CGFloat(abs(sin(t * 9.2)))
+            let hopY = -step * s * 0.135
+            let sqX = 1.0 + (1.0 - step) * 0.08 - step * 0.055
+            let sqY = 1.0 - (1.0 - step) * 0.07 + step * 0.085
+            let tilt = Double(sin(t * 9.2)) * 0.13
+            return PetMotion(
+                offsetX: offsetX,
+                offsetY: hopY + pokeJump,
+                scaleX: sqX * pokeScale,
+                scaleY: sqY * pokeScale,
+                tiltRad: tilt,
+                facing: facing,
+                isSecondaryBeat: Int(floor(t * 4.6)) % 2 == 1
+            )
+
+        case .attention:
+            // Urgent "boing-boing... shimmy..." double-hop so you can't miss it!
+            let cycle = t.truncatingRemainder(dividingBy: 1.28)
+            let hop: CGFloat
+            let tilt: Double
+            let waveBeat: Bool
+            if cycle < 0.34 {
+                hop = CGFloat(sin((cycle / 0.34) * .pi))
+                tilt = -0.18 * Double(hop)
+                waveBeat = true
+            } else if cycle < 0.66 {
+                hop = CGFloat(sin(((cycle - 0.34) / 0.32) * .pi)) * 0.85
+                tilt = 0.18 * Double(hop)
+                waveBeat = true
+            } else {
+                hop = 0
+                tilt = sin((cycle - 0.66) * 26.0) * 0.10
+                waveBeat = false
+            }
+            let sqX = 1.0 - hop * 0.07 + (hop == 0 ? 0.05 : 0)
+            let sqY = 1.0 + hop * 0.10 - (hop == 0 ? 0.04 : 0)
+            return PetMotion(
+                offsetX: CGFloat(sin(t * 10.0)) * min(patrolSpan * 0.25, 2.5),
+                offsetY: -hop * s * 0.175 + pokeJump,
+                scaleX: sqX * pokeScale,
+                scaleY: sqY * pokeScale,
+                tiltRad: tilt,
+                facing: 1.0,
+                isSecondaryBeat: waveBeat
+            )
+
+        case .done:
+            // Joyful rhythmic celebration dance with bouncy squash-and-stretch!
+            let beat = CGFloat(abs(sin(t * 6.4)))
+            let swayX = patrolSpan > 0 ? CGFloat(sin(t * 3.2)) * min(patrolSpan * 0.55, 6.5) : CGFloat(sin(t * 3.2)) * s * 0.03
+            let sqX = 1.0 + (1.0 - beat) * 0.09 - beat * 0.05
+            let sqY = 1.0 - (1.0 - beat) * 0.07 + beat * 0.095
+            let tilt = Double(sin(t * 6.4)) * 0.16
+            return PetMotion(
+                offsetX: swayX,
+                offsetY: -beat * s * 0.14 + pokeJump,
+                scaleX: sqX * pokeScale,
+                scaleY: sqY * pokeScale,
+                tiltRad: tilt,
+                facing: 1.0,
+                isSecondaryBeat: Int(floor(t * 3.2)) % 2 == 1
+            )
         }
     }
 
     // MARK: - 1. 海双布偶猫 (Custom Bicolor Ragdoll Cat)
 
-    private func drawMinimalCat(ctx: inout GraphicsContext, s: CGFloat, t: Double, mood: IslandMood, poke: Double) {
-        if let sprite = CompanionSpriteStore.ragdollSprites[mood] {
-            drawRagdollSprite(ctx: &ctx, sprite: sprite, s: s, t: t, mood: mood, poke: poke)
+    private func drawMinimalCat(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, mood: IslandMood, poke: Double) {
+        if let baseSprite = CompanionSpriteStore.ragdollSprites[mood] {
+            // During attention, alternate between paw-up attention pose & intense stare pose so she waves her paw!
+            let activeSprite: NSImage
+            if mood == .attention {
+                let motionBeat = computePetMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke).isSecondaryBeat
+                activeSprite = motionBeat
+                    ? baseSprite
+                    : (CompanionSpriteStore.ragdollSprites[.working] ?? baseSprite)
+            } else {
+                activeSprite = baseSprite
+            }
+            drawRagdollSprite(ctx: &ctx, sprite: activeSprite, w: w, s: s, patrolSpan: patrolSpan, t: t, mood: mood, poke: poke)
             return
         }
-        drawFallbackVectorCat(ctx: &ctx, s: s, t: t, mood: mood, poke: poke)
+        drawFallbackVectorCat(ctx: &ctx, cx: w * 0.5, s: s, t: t, mood: mood, poke: poke)
     }
 
     private func drawRagdollSprite(
         ctx: inout GraphicsContext,
         sprite: NSImage,
+        w: CGFloat,
         s: CGFloat,
+        patrolSpan: CGFloat,
         t: Double,
         mood: IslandMood,
         poke: Double
     ) {
-        let bounceY: CGFloat
-        let scaleX: CGFloat
-        let scaleY: CGFloat
-        let tiltAngle: CGFloat
+        let m = computePetMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke)
+        let cx = w * 0.5 + m.offsetX
+        let cy = s * 0.54 + m.offsetY
 
-        switch mood {
-        case .idle:
-            let breath = CGFloat(sin(t * 1.85))
-            bounceY = breath * s * 0.014
-            scaleX = 1.0 + breath * 0.022
-            scaleY = 1.0 - breath * 0.018
-            tiltAngle = 0
-        case .working:
-            let sway = CGFloat(sin(t * 3.0))
-            bounceY = CGFloat(abs(sin(t * 3.0))) * -s * 0.022
-            scaleX = 1.0
-            scaleY = 1.0 + CGFloat(sin(t * 6.0)) * 0.016
-            tiltAngle = sway * 0.045
-        case .attention:
-            let hop = CGFloat(abs(sin(t * 5.0)))
-            bounceY = -hop * s * 0.075
-            scaleX = 1.0 - hop * 0.028
-            scaleY = 1.0 + hop * 0.036
-            tiltAngle = CGFloat(sin(t * 5.0)) * 0.055
-        case .done:
-            let joy = CGFloat(abs(sin(t * 4.0)))
-            bounceY = -joy * s * 0.055
-            scaleX = 1.0 + (1.0 - joy) * 0.03
-            scaleY = 1.0 + joy * 0.035
-            tiltAngle = CGFloat(sin(t * 4.0)) * 0.04
-        }
-
-        let pokeJump = -CGFloat(sin(poke * .pi)) * s * 0.10
-        let pokeScale = 1.0 + CGFloat(sin(poke * .pi)) * 0.08
-        let cx = s * 0.50
-        let cy = s * 0.52 + bounceY + pokeJump
-
-        // Soft ambient glow behind the Ragdoll cat
+        // Soft ambient mood halo following the cat as it moves
         let glowColor: Color = (mood == .idle)
-            ? Color(red: 0.72, green: 0.84, blue: 1.0).opacity(0.14)
-            : mood.accentColor.opacity(0.28)
-        let glowR = s * 0.46
+            ? Color(red: 0.72, green: 0.84, blue: 1.0).opacity(0.16)
+            : mood.accentColor.opacity(0.32)
+        let glowR = s * 0.48
         ctx.fill(
-            Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
+            Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.90, width: glowR * 2, height: glowR * 1.80)),
             with: .radialGradient(
                 Gradient(colors: [glowColor, .clear]),
                 center: CGPoint(x: cx, y: cy),
@@ -166,36 +256,54 @@ struct CompanionRendererView: View {
             )
         )
 
-        // Draw animated Ragdoll sprite
-        let drawSide = s * (s < 32 ? 1.02 : 0.96)
+        // Attention radar ripple ring behind the hopping cat
+        if mood == .attention {
+            let rp = CGFloat(t.truncatingRemainder(dividingBy: 1.1) / 1.1)
+            let rr = s * (0.28 + rp * 0.28)
+            ctx.stroke(
+                Path(ellipseIn: CGRect(x: cx - rr, y: cy - rr, width: rr * 2, height: rr * 2)),
+                with: .color(IslandMood.attention.accentColor.opacity(Double(1.0 - rp) * 0.65)),
+                lineWidth: max(0.9, s * 0.03)
+            )
+        }
+
+        // Trailing motion dust/sparkles while patrolling in .working
+        if mood == .working {
+            drawMotionTrail(ctx: &ctx, cx: cx, cy: cy, s: s, facing: m.facing, t: t, color: Color(red: 1.0, green: 0.84, blue: 0.36), isBubbles: false)
+        }
+
+        // Draw animated Ragdoll sprite with lively flip, tilt, and squash-and-stretch
+        let drawSide = s * (isCompactStage ? 0.96 : 0.94)
         ctx.drawLayer { layerCtx in
             layerCtx.translateBy(x: cx, y: cy)
-            layerCtx.rotate(by: Angle(radians: Double(tiltAngle)))
-            layerCtx.scaleBy(x: scaleX * pokeScale, y: scaleY * pokeScale)
+            layerCtx.rotate(by: Angle(radians: m.tiltRad))
+            layerCtx.scaleBy(x: m.scaleX * m.facing, y: m.scaleY)
             let resolved = layerCtx.resolve(Image(nsImage: sprite))
             let rect = CGRect(x: -drawSide * 0.5, y: -drawSide * 0.5, width: drawSide, height: drawSide)
             layerCtx.draw(resolved, in: rect)
         }
 
-        // Mood overlays tailored to the Ragdoll "盯" meme!
+        // Mood overlays anchored dynamically to the moving cat
         switch mood {
         case .idle:
-            drawSleepingZ(ctx: &ctx, origin: CGPoint(x: s * 0.78, y: s * 0.24), s: s, t: t)
+            drawSleepingZ(ctx: &ctx, origin: CGPoint(x: cx + s * 0.30, y: cy - s * 0.28), s: s, t: t)
+            drawSleepingZ(ctx: &ctx, origin: CGPoint(x: cx + s * 0.38, y: cy - s * 0.34), s: s * 0.82, t: t + 1.35)
 
         case .working:
             if s >= 34 {
-                drawStareTag(ctx: &ctx, center: CGPoint(x: s * 0.84, y: s * 0.26), s: s, t: t, accent: Color(red: 0.99, green: 0.82, blue: 0.34))
+                drawStareTag(ctx: &ctx, center: CGPoint(x: cx + s * 0.34, y: cy - s * 0.26), s: s, t: t, accent: Color(red: 0.99, green: 0.82, blue: 0.34))
             }
 
         case .attention:
-            drawAlertBadge(ctx: &ctx, center: CGPoint(x: s * 0.82, y: s * 0.20), radius: s * 0.125, t: t)
+            drawAlertBadge(ctx: &ctx, center: CGPoint(x: cx + s * 0.34, y: cy - s * 0.32), radius: s * 0.125, t: t)
             if s >= 38 {
-                drawStareTag(ctx: &ctx, center: CGPoint(x: s * 0.16, y: s * 0.26), s: s, t: t, accent: Color(red: 1.0, green: 0.48, blue: 0.50))
+                drawStareTag(ctx: &ctx, center: CGPoint(x: cx - s * 0.34, y: cy - s * 0.26), s: s, t: t, accent: Color(red: 1.0, green: 0.48, blue: 0.50))
             }
 
         case .done:
-            drawSparkleStar(ctx: &ctx, center: CGPoint(x: s * 0.16, y: s * 0.22), radius: s * 0.082, color: Color(red: 1.0, green: 0.86, blue: 0.32), t: t)
-            drawSparkleStar(ctx: &ctx, center: CGPoint(x: s * 0.84, y: s * 0.18), radius: s * 0.075, color: Color(red: 0.34, green: 0.94, blue: 0.65), t: t + 1.0)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.35, y: cy - s * 0.28), radius: s * 0.088, color: Color(red: 1.0, green: 0.86, blue: 0.32), t: t)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + s * 0.36, y: cy - s * 0.32), radius: s * 0.082, color: Color(red: 0.34, green: 0.94, blue: 0.65), t: t + 0.9)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + s * 0.04, y: cy - s * 0.44), radius: s * 0.064, color: .white.opacity(0.92), t: t + 1.7)
         }
     }
 
@@ -215,7 +323,7 @@ struct CompanionRendererView: View {
         ctx.draw(text, at: CGPoint(x: rect.midX, y: rect.midY), anchor: .center)
     }
 
-    private func drawFallbackVectorCat(ctx: inout GraphicsContext, s: CGFloat, t: Double, mood: IslandMood, poke: Double) {
+    private func drawFallbackVectorCat(ctx: inout GraphicsContext, cx centerX: CGFloat, s: CGFloat, t: Double, mood: IslandMood, poke: Double) {
         let bounce: CGFloat
         switch mood {
         case .idle:
@@ -230,7 +338,7 @@ struct CompanionRendererView: View {
         let pokeJump = -CGFloat(sin(poke * .pi)) * s * 0.11
         let dy = bounce + pokeJump
 
-        let cx = s * 0.48
+        let cx = centerX - s * 0.02
         let cy = s * 0.58 + dy
 
         // Subtle halo behind cat when active
@@ -416,24 +524,25 @@ struct CompanionRendererView: View {
 
     // MARK: - 2. 像素萌宠 — 复古像素柴犬 (Retro Pixel Shiba)
 
-    private func drawPixelShiba(ctx: inout GraphicsContext, s: CGFloat, t: Double, mood: IslandMood, poke: Double) {
+    private func drawPixelShiba(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, mood: IslandMood, poke: Double) {
         let gridCols: CGFloat = 13.0
-        // Snap pixel size to 0.5pt Retina grid so small 24pt notch icons stay big, bold, and razor-sharp
+        // Snap pixel size to 0.5pt Retina grid so small 27pt notch icons stay big, bold, and razor-sharp
         let px = max(1.0, floor((s * 2.0) / gridCols) / 2.0)
         let boardW = px * 14.0
-        let ox = floor((s - boardW) * 0.5 * 2.0) / 2.0
+        let m = computePetMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke)
+        let ox = floor(((w - boardW) * 0.5 + m.offsetX) * 2.0) / 2.0
 
-        let frameTick = Int(floor(t * (mood == .working ? 6.5 : 3.5)))
+        let frameTick = Int(floor(t * (mood == .working ? 7.5 : 4.2)))
         let bouncePx: CGFloat
         switch mood {
         case .idle:
-            bouncePx = (Int(floor(t * 1.4)) % 2 == 0) ? 0 : 0.4
+            bouncePx = (Int(floor(t * 1.6)) % 2 == 0) ? 0 : 0.45
         case .working:
-            bouncePx = (frameTick % 2 == 0) ? 0 : -0.6
+            bouncePx = (frameTick % 2 == 0) ? 0 : -1.1
         case .attention:
-            bouncePx = (frameTick % 2 == 0) ? -1.4 : 0.0
+            bouncePx = m.isSecondaryBeat ? -1.8 : 0.0
         case .done:
-            bouncePx = (frameTick % 2 == 0) ? -0.9 : 0.0
+            bouncePx = (frameTick % 2 == 0) ? -1.3 : 0.0
         }
         let pokeShift: CGFloat = poke > 0.15 ? -1.5 * CGFloat(sin(poke * .pi)) : 0
         let oy = floor((s - boardW) * 0.5 + (bouncePx + pokeShift) * px)
@@ -561,20 +670,13 @@ struct CompanionRendererView: View {
 
     // MARK: - 3. 软萌团子 (Chibi Mochi Ghost)
 
-    private func drawMochiGhost(ctx: inout GraphicsContext, s: CGFloat, t: Double, mood: IslandMood, poke: Double) {
-        let floatY: CGFloat
-        switch mood {
-        case .idle: floatY = CGFloat(sin(t * 2.1)) * s * 0.045
-        case .working: floatY = CGFloat(sin(t * 5.2)) * s * 0.04
-        case .attention: floatY = -CGFloat(abs(sin(t * 5.6))) * s * 0.09
-        case .done: floatY = -CGFloat(abs(sin(t * 4.2))) * s * 0.07
-        }
-        let pokeJump = -CGFloat(sin(poke * .pi)) * s * 0.11
-        let cx = s * 0.50
-        let cy = s * 0.52 + floatY + pokeJump
+    private func drawMochiGhost(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, mood: IslandMood, poke: Double) {
+        let m = computePetMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke)
+        let cx = w * 0.50 + m.offsetX
+        let cy = s * 0.52 + m.offsetY
 
-        // Squash & stretch on done or poke
-        let squash: CGFloat = (mood == .done || poke > 0.1) ? CGFloat(sin(t * 8.0)) * 0.045 : 0
+        // Squash & stretch on active bounce or poke
+        let squash: CGFloat = (mood == .done || mood == .working || poke > 0.1) ? CGFloat(sin(t * 8.5)) * 0.055 : 0
         let halfW = s * 0.30 * (1.0 + squash)
         let topY = cy - s * 0.32 * (1.0 - squash)
         let hemY = cy + s * 0.25
@@ -714,8 +816,8 @@ struct CompanionRendererView: View {
 
     // MARK: - 4. 苹果光效 (Apple Intelligence Liquid Aura)
 
-    private func drawAppleAura(ctx: inout GraphicsContext, s: CGFloat, t: Double, mood: IslandMood, poke: Double) {
-        let center = CGPoint(x: s * 0.5, y: s * 0.5)
+    private func drawAppleAura(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, t: Double, mood: IslandMood, poke: Double) {
+        let center = CGPoint(x: w * 0.5, y: s * 0.5)
         let pulse = CGFloat(sin(t * (mood == .attention ? 5.2 : 2.6)))
         let pokeScale = 1.0 + CGFloat(sin(poke * .pi)) * 0.14
         let ringRadius = s * (0.34 + pulse * (mood == .idle ? 0.012 : 0.025)) * pokeScale
@@ -843,66 +945,44 @@ struct CompanionRendererView: View {
 
     // MARK: - 5. DeepSeek 大肥鱼 (Blue Whale-Maid Chibi Character)
 
-    private func drawDeepSeekWhale(ctx: inout GraphicsContext, s: CGFloat, t: Double, mood: IslandMood, poke: Double) {
-        if let sprite = CompanionSpriteStore.whaleSprites[mood] {
-            drawWhaleMaidSprite(ctx: &ctx, sprite: sprite, s: s, t: t, mood: mood, poke: poke)
+    private func drawDeepSeekWhale(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, mood: IslandMood, poke: Double) {
+        if let baseSprite = CompanionSpriteStore.whaleSprites[mood] {
+            let activeSprite: NSImage
+            if mood == .attention {
+                let beat = computePetMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke).isSecondaryBeat
+                activeSprite = beat
+                    ? baseSprite
+                    : (CompanionSpriteStore.whaleSprites[.working] ?? baseSprite)
+            } else {
+                activeSprite = baseSprite
+            }
+            drawWhaleMaidSprite(ctx: &ctx, sprite: activeSprite, w: w, s: s, patrolSpan: patrolSpan, t: t, mood: mood, poke: poke)
             return
         }
-        drawFallbackVectorWhale(ctx: &ctx, s: s, t: t, mood: mood, poke: poke)
+        drawFallbackVectorWhale(ctx: &ctx, cx: w * 0.5, s: s, t: t, mood: mood, poke: poke)
     }
 
     private func drawWhaleMaidSprite(
         ctx: inout GraphicsContext,
         sprite: NSImage,
+        w: CGFloat,
         s: CGFloat,
+        patrolSpan: CGFloat,
         t: Double,
         mood: IslandMood,
         poke: Double
     ) {
-        let bounceY: CGFloat
-        let scaleX: CGFloat
-        let scaleY: CGFloat
-        let tiltAngle: CGFloat
+        let m = computePetMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke)
+        let cx = w * 0.5 + m.offsetX
+        let cy = s * 0.54 + m.offsetY
 
-        switch mood {
-        case .idle:
-            let breath = CGFloat(sin(t * 1.9))
-            bounceY = breath * s * 0.016
-            scaleX = 1.0 + breath * 0.016
-            scaleY = 1.0 - breath * 0.014
-            tiltAngle = CGFloat(sin(t * 1.3)) * 0.025
-        case .working:
-            let rhythm = CGFloat(sin(t * 4.2))
-            bounceY = -CGFloat(abs(rhythm)) * s * 0.028
-            scaleX = 1.0
-            scaleY = 1.0 + CGFloat(sin(t * 8.4)) * 0.015
-            tiltAngle = rhythm * 0.042
-        case .attention:
-            let hop = CGFloat(abs(sin(t * 5.4)))
-            bounceY = -hop * s * 0.078
-            scaleX = 1.0 - hop * 0.025
-            scaleY = 1.0 + hop * 0.032
-            tiltAngle = CGFloat(sin(t * 5.4)) * 0.06
-        case .done:
-            let joy = CGFloat(abs(sin(t * 4.2)))
-            bounceY = -joy * s * 0.062
-            scaleX = 1.0 + (1.0 - joy) * 0.028
-            scaleY = 1.0 + joy * 0.036
-            tiltAngle = CGFloat(sin(t * 4.2)) * 0.045
-        }
-
-        let pokeJump = -CGFloat(sin(poke * .pi)) * s * 0.11
-        let pokeScale = 1.0 + CGFloat(sin(poke * .pi)) * 0.08
-        let cx = s * 0.50
-        let cy = s * 0.52 + bounceY + pokeJump
-
-        // Soft oceanic blue glow behind the whale-maid character
+        // Soft oceanic blue glow following her motion
         let glowColor: Color = (mood == .idle)
-            ? Color(red: 0.34, green: 0.62, blue: 1.0).opacity(0.18)
-            : (mood == .attention ? mood.accentColor.opacity(0.30) : Color(red: 0.30, green: 0.58, blue: 1.0).opacity(0.32))
-        let glowR = s * 0.46
+            ? Color(red: 0.34, green: 0.62, blue: 1.0).opacity(0.20)
+            : (mood == .attention ? mood.accentColor.opacity(0.32) : Color(red: 0.30, green: 0.58, blue: 1.0).opacity(0.36))
+        let glowR = s * 0.48
         ctx.fill(
-            Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.94, width: glowR * 2, height: glowR * 1.88)),
+            Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
             with: .radialGradient(
                 Gradient(colors: [glowColor, .clear]),
                 center: CGPoint(x: cx, y: cy),
@@ -911,46 +991,81 @@ struct CompanionRendererView: View {
             )
         )
 
-        let drawSide = s * (s < 32 ? 1.04 : 0.98)
+        // Attention radar ripple ring behind her double-hop
+        if mood == .attention {
+            let rp = CGFloat(t.truncatingRemainder(dividingBy: 1.1) / 1.1)
+            let rr = s * (0.28 + rp * 0.28)
+            ctx.stroke(
+                Path(ellipseIn: CGRect(x: cx - rr, y: cy - rr, width: rr * 2, height: rr * 2)),
+                with: .color(IslandMood.attention.accentColor.opacity(Double(1.0 - rp) * 0.65)),
+                lineWidth: max(0.9, s * 0.03)
+            )
+        }
+
+        // Shimmering aqua bubble trail following behind her while patrolling in .working!
+        if mood == .working {
+            drawMotionTrail(ctx: &ctx, cx: cx, cy: cy, s: s, facing: m.facing, t: t, color: Color(red: 0.45, green: 0.88, blue: 1.0), isBubbles: true)
+        }
+
+        let drawSide = s * (isCompactStage ? 0.98 : 0.96)
         ctx.drawLayer { layerCtx in
             layerCtx.translateBy(x: cx, y: cy)
-            layerCtx.rotate(by: Angle(radians: Double(tiltAngle)))
-            layerCtx.scaleBy(x: scaleX * pokeScale, y: scaleY * pokeScale)
+            layerCtx.rotate(by: Angle(radians: m.tiltRad))
+            layerCtx.scaleBy(x: m.scaleX * m.facing, y: m.scaleY)
             let resolved = layerCtx.resolve(Image(nsImage: sprite))
             let rect = CGRect(x: -drawSide * 0.5, y: -drawSide * 0.5, width: drawSide, height: drawSide)
             layerCtx.draw(resolved, in: rect)
         }
 
-        // Subtle mood overlays complementing her expressions
-        let waterColor = Color(red: 0.48, green: 0.86, blue: 1.0)
+        // Dynamic mood overlays anchored to her moving position
         switch mood {
         case .idle:
-            drawSleepingZ(ctx: &ctx, origin: CGPoint(x: s * 0.82, y: s * 0.22), s: s, t: t)
+            drawSleepingZ(ctx: &ctx, origin: CGPoint(x: cx + s * 0.30, y: cy - s * 0.30), s: s, t: t)
+            drawSleepingZ(ctx: &ctx, origin: CGPoint(x: cx + s * 0.38, y: cy - s * 0.36), s: s * 0.80, t: t + 1.35)
 
         case .working:
-            // Tiny shimmering aqua bubbles rising softly beside her
-            for i in 0..<2 {
-                let p = CGFloat((t * 1.15 + Double(i) * 0.5).truncatingRemainder(dividingBy: 1.0))
-                let bx = s * (i == 0 ? 0.84 : 0.16) + CGFloat(sin(t * 4.0 + Double(i))) * s * 0.02
-                let by = s * 0.36 - p * s * 0.24
-                let r = s * (0.032 + (1.0 - p) * 0.02)
-                ctx.stroke(
-                    Path(ellipseIn: CGRect(x: bx - r, y: by - r, width: r * 2, height: r * 2)),
-                    with: .color(waterColor.opacity(Double(sin(Double(p) * .pi)) * 0.85)),
-                    lineWidth: max(0.85, s * 0.024)
-                )
-            }
+            // Tiny rising aqua sparkle above her ahoge
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + m.facing * s * 0.30, y: cy - s * 0.32), radius: s * 0.062, color: Color(red: 0.45, green: 0.88, blue: 1.0), t: t * 1.4)
 
         case .attention:
-            drawAlertBadge(ctx: &ctx, center: CGPoint(x: s * 0.84, y: s * 0.19), radius: s * 0.125, t: t)
+            drawAlertBadge(ctx: &ctx, center: CGPoint(x: cx + s * 0.35, y: cy - s * 0.32), radius: s * 0.125, t: t)
 
         case .done:
-            drawSparkleStar(ctx: &ctx, center: CGPoint(x: s * 0.15, y: s * 0.20), radius: s * 0.082, color: Color(red: 0.45, green: 0.88, blue: 1.0), t: t)
-            drawSparkleStar(ctx: &ctx, center: CGPoint(x: s * 0.86, y: s * 0.18), radius: s * 0.078, color: Color(red: 1.0, green: 0.88, blue: 0.34), t: t + 0.9)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.36, y: cy - s * 0.28), radius: s * 0.088, color: Color(red: 0.45, green: 0.88, blue: 1.0), t: t)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + s * 0.36, y: cy - s * 0.30), radius: s * 0.084, color: Color(red: 1.0, green: 0.88, blue: 0.34), t: t + 0.9)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx, y: cy - s * 0.44), radius: s * 0.065, color: Color(red: 0.34, green: 0.96, blue: 0.68), t: t + 1.6)
         }
     }
 
-    private func drawFallbackVectorWhale(ctx: inout GraphicsContext, s: CGFloat, t: Double, mood: IslandMood, poke: Double) {
+    private func drawMotionTrail(
+        ctx: inout GraphicsContext,
+        cx: CGFloat,
+        cy: CGFloat,
+        s: CGFloat,
+        facing: CGFloat,
+        t: Double,
+        color: Color,
+        isBubbles: Bool
+    ) {
+        for i in 0..<3 {
+            let p = CGFloat((t * 1.9 + Double(i) * 0.33).truncatingRemainder(dividingBy: 1.0))
+            let tx = cx - facing * (s * 0.30 + p * s * 0.42)
+            let ty = cy + s * (0.14 - p * 0.40) + CGFloat(sin(t * 7.0 + Double(i))) * s * 0.04
+            let r = s * (0.045 + (1.0 - p) * 0.03)
+            let alpha = Double(sin(Double(p) * .pi)) * 0.90
+            if isBubbles {
+                ctx.stroke(
+                    Path(ellipseIn: CGRect(x: tx - r, y: ty - r, width: r * 2, height: r * 2)),
+                    with: .color(color.opacity(alpha)),
+                    lineWidth: max(0.85, s * 0.028)
+                )
+            } else {
+                drawSparkleStar(ctx: &ctx, center: CGPoint(x: tx, y: ty), radius: r * 1.35, color: color.opacity(alpha), t: t + Double(i))
+            }
+        }
+    }
+
+    private func drawFallbackVectorWhale(ctx: inout GraphicsContext, cx centerX: CGFloat, s: CGFloat, t: Double, mood: IslandMood, poke: Double) {
         let bob: CGFloat
         switch mood {
         case .idle: bob = CGFloat(sin(t * 2.0)) * s * 0.035
@@ -960,7 +1075,7 @@ struct CompanionRendererView: View {
         }
         let pokeBounce = -CGFloat(sin(poke * .pi)) * s * 0.10
         let cy = s * 0.60 + bob + pokeBounce
-        let cx = s * 0.44
+        let cx = centerX - s * 0.06
 
         // Soft oceanic blue glow behind the chubby whale
         let whaleGlow = Color(red: 0.30, green: 0.46, blue: 1.0).opacity(mood == .idle ? 0.22 : 0.38)
@@ -1251,7 +1366,7 @@ struct CompanionRendererView: View {
         )
     }
 
-    private func drawPokeParticles(ctx: inout GraphicsContext, s: CGFloat, progress: Double, theme: IslandTheme) {
+    private func drawPokeParticles(ctx: inout GraphicsContext, cx: CGFloat, s: CGFloat, progress: Double, theme: IslandTheme) {
         let alpha = max(0, 1.0 - progress)
         let color = theme == .deepseekWhale
             ? Color(red: 0.45, green: 0.86, blue: 1.0)
@@ -1259,7 +1374,7 @@ struct CompanionRendererView: View {
         for i in 0..<3 {
             let angle = -Double.pi * 0.75 + Double(i) * 0.45
             let dist = CGFloat(progress) * s * 0.36
-            let px = s * 0.5 + CGFloat(cos(angle)) * dist
+            let px = cx + CGFloat(cos(angle)) * dist
             let py = s * 0.35 + CGFloat(sin(angle)) * dist - CGFloat(progress) * s * 0.08
             let r = s * 0.055 * CGFloat(1.0 - progress * 0.4)
             if theme == .deepseekWhale {
