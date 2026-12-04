@@ -373,6 +373,7 @@ private struct TaskRowView: View {
         case .antigravity: return Color(red: 0.48, green: 0.68, blue: 1.0)
         case .codex: return Color(red: 0.30, green: 0.90, blue: 0.84)
         case .claude: return Color(red: 1.0, green: 0.68, blue: 0.42)
+        case .workBuddy: return Color(red: 0.45, green: 0.73, blue: 1.0)
         }
     }
 

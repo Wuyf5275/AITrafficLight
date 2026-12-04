@@ -42,6 +42,7 @@ public final class MonitorCoordinator: ObservableObject {
     private let codexMonitor: CodexMonitor
     private let codexAXMonitor: CodexAccessibilityMonitor
     private let claudeMonitor: ClaudeMonitor
+    private let workBuddyMonitor: WorkBuddyMonitor
     private let hookManager: ClaudeHookManager
 
     private let pollQueue = DispatchQueue(label: "com.aitrafficlight.poll", qos: .utility)
@@ -55,6 +56,7 @@ public final class MonitorCoordinator: ObservableObject {
         codexMonitor: CodexMonitor = CodexMonitor(),
         codexAXMonitor: CodexAccessibilityMonitor = CodexAccessibilityMonitor(),
         claudeMonitor: ClaudeMonitor = ClaudeMonitor(),
+        workBuddyMonitor: WorkBuddyMonitor = WorkBuddyMonitor(),
         hookManager: ClaudeHookManager = ClaudeHookManager()
     ) {
         self.stateStore = stateStore
@@ -62,6 +64,7 @@ public final class MonitorCoordinator: ObservableObject {
         self.codexMonitor = codexMonitor
         self.codexAXMonitor = codexAXMonitor
         self.claudeMonitor = claudeMonitor
+        self.workBuddyMonitor = workBuddyMonitor
         self.hookManager = hookManager
         self.isClaudeHookInstalled = hookManager.isInstalled()
     }
@@ -124,6 +127,7 @@ public final class MonitorCoordinator: ObservableObject {
         let codex = codexMonitor
         let codexAX = codexAXMonitor
         let claude = claudeMonitor
+        let workBuddy = workBuddyMonitor
         let store = stateStore
 
         pollQueue.async { [weak self] in
@@ -134,6 +138,7 @@ public final class MonitorCoordinator: ObservableObject {
             let codexMerged = codexAX.poll(existingCodexConversations: codexLocal, now: now)
             observed.append(contentsOf: codexMerged)
             observed.append(contentsOf: claude.poll(now: now))
+            observed.append(contentsOf: workBuddy.poll(now: now))
             let reconciled = store.reconcile(observed: observed)
             let trusted = CodexAccessibilityMonitor.isTrusted()
 

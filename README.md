@@ -2,7 +2,7 @@
 
 # 🚦 AITrafficLight
 
-> A native macOS **multi-agent conversation manager, progress monitor & notification widget** (MacBook Notch & Menu Bar) — orchestrate parallel **Claude Code**, **Codex** (local & Cloud), and **Gemini (Antigravity)** sessions through an always-visible traffic light.
+> A native macOS **multi-agent conversation manager, progress monitor & notification widget** (MacBook Notch & Menu Bar) for **Claude Code**, **Codex** (local & Cloud), **Gemini (Antigravity)**, and **Tencent WorkBuddy** sessions.
 >
 > 面向 macOS 的 **多 Agent 对话管理、并行状态监控与审批/完成通知提醒工具**（MacBook 刘海屏 / 菜单栏悬浮红绿灯）。
 
@@ -37,7 +37,7 @@ As **multi-agent workflows** and **parallel AI coding sessions** become part of 
 - **Zero Premature Green Flashes**
   - Adaptive backward tail scanning (`64 KB → 16 MB`) for large Codex rollout logs, plus active-tool / commentary detection and a `3s` completion settle window so multi-step runs never flash Green mid-turn.
 - **One-Click Conversation Jump**
-  - Jumps directly into the exact conversation via native deep links (`codex://threads/...`, `claude://resume?session=...` / `claude://code/...`) and Accessibility sidebar navigation for **Antigravity (Gemini)** and **Codex Cloud (`☁️`)**.
+  - Jumps directly into the exact conversation via native deep links (`codex://threads/...`, `claude://resume?session=...` / `claude://code/...`, `workbuddy://chat/...`) and Accessibility sidebar navigation for **Antigravity (Gemini)** and **Codex Cloud (`☁️`)**.
 - **Lightweight & 100% Native**
   - Built with SwiftUI, AppKit, and system `SQLite3` — zero third-party dependencies, ~75–85 MB RAM, menu bar controls, and LaunchAgent auto-start support.
 
@@ -50,9 +50,11 @@ As **multi-agent workflows** and **parallel AI coding sessions** become part of 
 | **Gemini (Antigravity)** | `~/.gemini/antigravity/conversation_summaries.db`<br>`~/.gemini/antigravity/brain/*/transcript.jsonl` | Running / pending tool calls → 🟡<br>`ask_question` / `WAITING` / `APPROVAL` → 🔴<br>Settled idle after turn → 🟢 | Direct Accessibility sidebar click (`AXURL` `/c/<id>`) |
 | **Codex Desktop** | `~/.codex/state_*.sqlite`<br>`~/.codex/sessions/**/rollout-*.jsonl`<br>Optional macOS Accessibility (`AXUIElement`) | `task_started` / tool calls / `commentary` → 🟡<br>`request_user_input*` / approval / Cloud sidebar `需要用户输入` → 🔴<br>Settled `task_complete` / Cloud completion → 🟢 | `codex://threads/<id>`<br>Direct sidebar AX click for Cloud (`☁️`) / fallback |
 | **Claude Code Desktop** | `~/.claude/projects/*/*.jsonl`<br>Optional real-time hook stream | `UserPromptSubmit` / `tool_use` → 🟡<br>`PermissionRequest` / `AskUserQuestion` / `ExitPlanMode` → 🔴<br>`Stop` / `end_turn` → 🟢 | `claude://resume?session=<uuid>`<br>`claude://code/continue?session=<local_id>`<br>`claude://code/needs-input?session=<local_id>` |
+| **Tencent WorkBuddy** | `~/.workbuddy/workbuddy.db` | Waiting for input after session activity → 🔴<br>Planning / working → 🟡<br>Completed → 🟢 | `workbuddy://chat/<id>` |
 
 > 💡 **Claude Code Real-Time Approval Hook (Optional — Why only Claude has this?)**:
 > - **Gemini (Antigravity)** and local **Codex** write approval/input-waiting states directly into their local SQLite/JSONL logs (and **Codex Cloud `☁️`** is read via macOS Accessibility), so no extra hook is needed.
+> - **WorkBuddy** exposes conversation states in its local SQLite database.
 > - **Claude Code** logs normal turns, questions (`AskUserQuestion`), and plan reviews (`ExitPlanMode`), but **does not flush `PermissionRequest` confirmation prompts to `~/.claude/projects/*/*.jsonl` until you click Allow or Deny** — reading logs alone cannot tell "still running" apart from "blocked on a permission dialog".
 > - Fortunately, Claude Code provides an official local **Hooks API** (`PermissionRequest`, `Notification`, `Stop`). Clicking **"Enable Claude Real-Time Hook"** in the drawer footer or menu bar safely appends a purely local, non-intercepting, reversible hook to `~/.claude/settings.json` (preserving all existing settings) for instant Red alerts without silently modifying your config.
 >
@@ -82,6 +84,7 @@ flowchart LR
     A["AntigravityMonitor<br/>(SQLite + Transcript)"] --> S["StateStore<br/>(Baseline / Read State)"]
     B["CodexMonitor<br/>(SQLite + Adaptive Tail)"] --> S
     C["ClaudeMonitor<br/>(JSONL + Optional Hook)"] --> S
+    W["WorkBuddyMonitor<br/>(SQLite)"] --> S
     S --> M["MonitorCoordinator<br/>(1.5s Background Poll)"]
     M --> UI["TrafficLightCapsuleView<br/>(Notch / Floating Pill)"]
     M --> D["TaskDrawerView<br/>(Grouped List + Manual Read)"]
