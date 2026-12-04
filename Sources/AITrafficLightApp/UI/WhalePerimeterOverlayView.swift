@@ -1328,15 +1328,19 @@ private func drawWhaleExcursion(
     var scaleX: CGFloat = 1.0
     var scaleY: CGFloat = 1.0
     var tiltRad: Double = 0
+    var isHeartBeat = false
+
+    let runFrames = CompanionSpriteStore.whaleRunFrames
+    let danceFrames = CompanionSpriteStore.whaleDanceFrames
 
     if poke > 0.12 {
-        sprite = CompanionSpriteStore.whaleSprites[.done] ?? CompanionSpriteStore.whaleSprites[.working]
+        sprite = danceFrames.count >= 4 ? danceFrames[3] : (CompanionSpriteStore.whaleSprites[.done] ?? CompanionSpriteStore.whaleSprites[.working])
         scaleX = 1.06
         scaleY = 1.08
     } else {
         switch action {
         case .hopPortal(let p, let isExit):
-            sprite = CompanionSpriteStore.whaleSprites[.done] ?? CompanionSpriteStore.whaleSprites[.working]
+            sprite = danceFrames.count >= 4 ? danceFrames[3] : (CompanionSpriteStore.whaleSprites[.done] ?? CompanionSpriteStore.whaleSprites[.working])
             flipX = isExit ? 1 : -1
             let s = CGFloat(sin(p * .pi))
             scaleX = 1.0 - s * 0.05
@@ -1344,30 +1348,60 @@ private func drawWhaleExcursion(
             tiltRad = (isExit ? 1.0 : -1.0) * Double(cos(p * .pi)) * 0.16
 
         case .run(let facing):
-            sprite = CompanionSpriteStore.whaleSprites[.working] ?? CompanionSpriteStore.whaleSprites[.done]
+            // True 4-frame arm-pumping, leg-striding anime run cycle (run_1 -> run_2 -> run_4 -> run_2)!
+            let runPhase = t * 8.2
+            let runSeq = [0, 1, 3, 1]
+            let frameIdx = runSeq[Int(floor(runPhase)) % runSeq.count]
+            if runFrames.count >= 4 {
+                sprite = runFrames[frameIdx]
+            } else {
+                sprite = CompanionSpriteStore.whaleSprites[.working] ?? CompanionSpriteStore.whaleSprites[.done]
+            }
             flipX = facing
-            let step = CGFloat(abs(sin(t * 9.2)))
-            liftY += step * 4.2
-            scaleX = 1.0 + (1.0 - step) * 0.06 - step * 0.04
-            scaleY = 1.0 - (1.0 - step) * 0.05 + step * 0.07
-            tiltRad = Double(facing) * (0.05 + Double(sin(t * 9.2)) * 0.07)
+            // Synchronize subtle stride bob with airborne frame (idx == 3) vs passing frame (idx == 1)
+            let strideBob: CGFloat = (frameIdx == 3) ? 3.8 : (frameIdx == 0 ? 1.8 : 0.4)
+            liftY += strideBob
+            scaleX = (frameIdx == 1) ? 1.04 : 0.99
+            scaleY = (frameIdx == 3) ? 1.05 : (frameIdx == 1 ? 0.96 : 1.0)
+            tiltRad = Double(facing) * (frameIdx == 3 ? 0.08 : 0.04)
 
         case .dance:
-            // Lively rhythm-synced 2-pose cyber-idol dance alternating celebratory jump (.done) & cute wave (.attention)!
-            let beatPhase = t * 3.4
+            // True 4-pose cyber-idol choreography with expressive moving arms, hand-heart, winking & star jump!
+            // Sequence: Wave-Left(0) -> Hand-Heart(1) -> Point-Right(2) -> Hand-Heart(1) -> Wave-Left(0) -> Star-Jump(3) -> Point-Right(2) -> Star-Jump(3)
+            let choreo = [0, 1, 2, 1, 0, 3, 2, 3]
+            let beatPhase = t * 3.8
             let beatIdx = Int(floor(beatPhase))
             let beatFrac = beatPhase.truncatingRemainder(dividingBy: 1.0)
-            let useCheer = (beatIdx % 3 != 2)
-            sprite = useCheer
-                ? (CompanionSpriteStore.whaleSprites[.done] ?? CompanionSpriteStore.whaleSprites[.working])
-                : (CompanionSpriteStore.whaleSprites[.attention] ?? CompanionSpriteStore.whaleSprites[.done])
-            // Playful left-right mirror flip every 2 beats like idol choreography!
-            flipX = (beatIdx % 2 == 0) ? 1 : -1
-            let hop = CGFloat(abs(sin(beatFrac * .pi)))
-            liftY += hop * (isExpanded ? 7.0 : 5.8)
-            scaleX = 1.0 + (1.0 - hop) * 0.08 - hop * 0.04
-            scaleY = 1.0 - (1.0 - hop) * 0.06 + hop * 0.09
-            tiltRad = sin(t * 6.8) * 0.19
+            let poseIdx = choreo[beatIdx % choreo.count]
+
+            if danceFrames.count >= 4 {
+                sprite = danceFrames[poseIdx]
+            } else {
+                sprite = CompanionSpriteStore.whaleSprites[.done] ?? CompanionSpriteStore.whaleSprites[.working]
+            }
+            flipX = 1 // Every dance pose is already drawn with authentic asymmetric left/center/right arm moves!
+            isHeartBeat = (poseIdx == 1)
+
+            // Natural per-pose motion accent: Star Jump leaps higher, Hand-Heart dips to the downbeat, Wave/Point grooves gently
+            let beatArc = CGFloat(sin(beatFrac * .pi))
+            switch poseIdx {
+            case 3: // Star Jump
+                liftY += beatArc * (isExpanded ? 7.8 : 6.2)
+                scaleX = 1.0 - beatArc * 0.04
+                scaleY = 1.0 + beatArc * 0.08
+                tiltRad = sin(beatFrac * .pi * 2) * 0.07
+            case 1: // Double-Hand Heart Dip
+                liftY += -beatArc * 1.2
+                scaleX = 1.0 + beatArc * 0.06
+                scaleY = 1.0 - beatArc * 0.05
+                tiltRad = 0
+            case 0: // Wave Left + Hip Sway
+                liftY += beatArc * 2.2
+                tiltRad = 0.06 * Double(beatArc)
+            default: // Point Right + Hip Sway
+                liftY += beatArc * 2.2
+                tiltRad = -0.06 * Double(beatArc)
+            }
         }
     }
 
@@ -1456,8 +1490,11 @@ private func drawWhaleExcursion(
         }
     }
 
-    // Floating luminous ♪ ♫ music notes & neon sparkles during dance break!
+    // Floating luminous ♪ ♫ music notes, cyan hearts (on Hand-Heart beat!) & neon sparkles during dance break!
     if case .dance = action {
+        if isHeartBeat {
+            drawExcursionHeart(ctx: &ctx, center: CGPoint(x: center.x, y: drawY - spriteSize * 0.56), size: 6.2, color: Color(red: 0.42, green: 0.96, blue: 1.0).opacity(0.95))
+        }
         let notes = ["♪", "♫", "✦", "♪"]
         for i in 0..<notes.count {
             let ph = (t * 1.25 + Double(i) * 0.25).truncatingRemainder(dividingBy: 1.0)

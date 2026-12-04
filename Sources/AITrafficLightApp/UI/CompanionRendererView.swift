@@ -22,6 +22,8 @@ enum CompanionSpriteStore {
     static let laoxiangChickSprites: [IslandMood: NSImage] = loadSet(prefix: "laoxiang_heart_chick")
     static let claudeSprites: [IslandMood: NSImage] = loadSet(prefix: "claude")
     static let whaleSprites: [IslandMood: NSImage] = loadSet(prefix: "whale")
+    static let whaleRunFrames: [NSImage] = (1...4).compactMap { loadImage(named: "whale_run_\($0)") }
+    static let whaleDanceFrames: [NSImage] = (1...4).compactMap { loadImage(named: "whale_dance_\($0)") }
 
     private static func loadSet(prefix: String) -> [IslandMood: NSImage] {
         var map: [IslandMood: NSImage] = [:]
@@ -1928,13 +1930,61 @@ struct CompanionRendererView: View {
         if let baseSprite = CompanionSpriteStore.whaleSprites[mood] {
             let motion = computePetMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke)
             let activeSprite: NSImage
+            var overrideFacing: CGFloat? = nil
+
             if poke > 0.15 {
-                // Joyful wink pose when clicked/poked!
-                activeSprite = CompanionSpriteStore.whaleSprites[.done] ?? baseSprite
+                let dFrames = CompanionSpriteStore.whaleDanceFrames
+                activeSprite = dFrames.count >= 4 ? dFrames[3] : (CompanionSpriteStore.whaleSprites[.done] ?? baseSprite)
+                overrideFacing = 1.0
             } else {
-                activeSprite = baseSprite
+                switch mood {
+                case .working:
+                    let rFrames = CompanionSpriteStore.whaleRunFrames
+                    let dFrames = CompanionSpriteStore.whaleDanceFrames
+                    let localCycle = t.truncatingRemainder(dividingBy: 4.6)
+                    if localCycle > 3.1 && dFrames.count >= 4 {
+                        // Cute idol wave + hand-heart mini-dance inside the left box!
+                        let choreo = [0, 1, 2, 3]
+                        let idx = choreo[Int(floor((localCycle - 3.1) * 3.8)) % choreo.count]
+                        activeSprite = dFrames[idx]
+                        overrideFacing = 1.0
+                    } else if rFrames.count >= 4 {
+                        // True 4-frame arm-pumping leg-striding run cycle inside the left box!
+                        let runSeq = [0, 1, 3, 1]
+                        let idx = runSeq[Int(floor(t * 7.8)) % runSeq.count]
+                        activeSprite = rFrames[idx]
+                    } else {
+                        activeSprite = baseSprite
+                    }
+                case .done:
+                    // Joyful multi-frame idol dance celebrating completion right inside the box!
+                    let dFrames = CompanionSpriteStore.whaleDanceFrames
+                    if dFrames.count >= 4 {
+                        let choreo = [3, 1, 0, 1, 2, 3]
+                        let idx = choreo[Int(floor(t * 3.6)) % choreo.count]
+                        activeSprite = dFrames[idx]
+                        overrideFacing = 1.0
+                    } else {
+                        activeSprite = baseSprite
+                    }
+                case .idle, .attention:
+                    activeSprite = baseSprite
+                }
             }
-            drawWhaleMaidSprite(ctx: &ctx, sprite: activeSprite, motion: motion, w: w, s: s, t: t, mood: mood, poke: poke)
+
+            let finalMotion = overrideFacing.map { f in
+                PetMotion(
+                    offsetX: motion.offsetX,
+                    offsetY: motion.offsetY,
+                    scaleX: motion.scaleX,
+                    scaleY: motion.scaleY,
+                    tiltRad: motion.tiltRad,
+                    facing: f,
+                    isSecondaryBeat: motion.isSecondaryBeat
+                )
+            } ?? motion
+
+            drawWhaleMaidSprite(ctx: &ctx, sprite: activeSprite, motion: finalMotion, w: w, s: s, t: t, mood: mood, poke: poke)
             return
         }
         drawFallbackVectorWhale(ctx: &ctx, cx: w * 0.5, s: s, t: t, mood: mood, poke: poke)

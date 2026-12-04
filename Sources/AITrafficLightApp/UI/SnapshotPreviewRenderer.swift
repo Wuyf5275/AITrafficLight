@@ -230,20 +230,20 @@ enum SnapshotPreviewRenderer {
 
     private static var whalePerimeterSwimShowcaseView: some View {
         let frames: [(String, IslandMood, Double)] = [
-            ("1. 跳出左框 · 赛博少女跃出左框（左框留旋转蓝鲸光环 + 音符）", .working, 4.95),
-            ("2. 赛博轻跑 · 拖出青蓝数据流丝带穿越刘海正下方", .working, 7.10),
-            ("3. 霓虹热舞 · 停步打拍子欢呼热舞（脚下脉冲光环舞台 + ♪♫音符）", .working, 10.20),
-            ("4. 返场小舞 · 跑回左侧再来一段开心蹦跳舞", .working, 17.50),
-            ("5. 丝滑回框 · 落回左框果冻回弹 + 青蓝水花涟漪", .working, 21.56),
-            ("6. 待处理归位 · 一旦红灯提醒，立刻闪回左框进入黑丝警报", .attention, 10.20)
+            ("1. 真实摆臂奔跑 · 迈腿摆臂拖出青蓝数据流（4 帧循环）", .working, 7.00),
+            ("2. 女团热舞 · 举手挥舞叉腰眨眼（脚下脉冲霓虹舞台 + ♪♫）", .working, 10.60),
+            ("3. 女团热舞 · 双手胸前比心律动下蹲（头顶亮起青蓝爱心）", .working, 10.88),
+            ("4. 女团热舞 · 反手高指扭胯眨眼（左右手真正动起来）", .working, 11.15),
+            ("5. 女团热舞 · 双臂张开星形欢呼跳（长发飞扬）", .working, 11.95),
+            ("6. 丝滑回框 · 落回左框果冻回弹 + 青蓝水花涟漪", .working, 21.56)
         ]
 
         return VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("DeepSeek 大肥鱼 · 赛博少女全岛奔跑 & 霓虹热舞动效")
+                Text("DeepSeek 大肥鱼 · 真 8 帧连续摆臂跑步 & 赛博女团热舞")
                     .font(.system(size: 18, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
-                Text("跳出左框赛博轻跑 → 亮起霓虹舞台跟着节拍热舞（带 ♪♫ 音符）→ 涟漪回框，待处理瞬间归位")
+                Text("同套穿搭 4 帧摆臂跑步 + 4 帧女团热舞（挥手叉腰 / 双手比心 / 高指扭胯 / 张臂星形跳），告别僵硬纸片跳")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.white.opacity(0.68))
             }
