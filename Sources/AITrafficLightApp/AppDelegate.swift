@@ -162,9 +162,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(.separator())
 
+        let waitMinutes = MonitorCoordinator.redLightWaitMinutes
+        let waitLabel = waitMinutes > 0 ? "\(waitMinutes) 分钟" : "关闭"
+        let waitItem = NSMenuItem(
+            title: "红灯等待时间（\(waitLabel)）…",
+            action: #selector(configureRedLightWaitAction),
+            keyEquivalent: ""
+        )
+        waitItem.target = self
+        menu.addItem(waitItem)
+
         let greenCount = coordinator.greenCount
         let markAllItem = NSMenuItem(
-            title: greenCount > 0 ? "全部已完成标为已读 (\(greenCount))" : "全部已完成标为已读",
+            title: greenCount > 0 ? "全部绿灯标为已读 (\(greenCount))" : "全部绿灯标为已读",
             action: #selector(markAllGreenReadAction),
             keyEquivalent: ""
         )
@@ -473,6 +483,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func markAllGreenReadAction() {
         coordinator.markAllGreenRead()
+    }
+
+    @objc private func configureRedLightWaitAction() {
+        let alert = NSAlert()
+        alert.messageText = "红灯等待时间"
+        alert.informativeText = "输入等待分钟数，达到后将待处理红灯转为未读绿灯。输入 0 关闭。"
+        alert.addButton(withTitle: "保存")
+        alert.addButton(withTitle: "取消")
+
+        let input = NSTextField(string: String(MonitorCoordinator.redLightWaitMinutes))
+        input.frame.size.width = 160
+        input.alignment = .right
+        input.setAccessibilityLabel("等待分钟数")
+        alert.accessoryView = input
+        alert.window.initialFirstResponder = input
+
+        NSApp.activate()
+        while alert.runModal() == .alertFirstButtonReturn {
+            let value = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let minutes = Int(value), minutes >= 0 {
+                MonitorCoordinator.redLightWaitMinutes = minutes
+                coordinator.refreshNow()
+                return
+            }
+            alert.informativeText = "请输入 0 或正整数（单位为分钟）。"
+        }
     }
 
     @objc private func toggleClaudeHookAction() {

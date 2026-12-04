@@ -102,6 +102,11 @@ struct MonitorAndStateTests {
 
         store.markRead(task: first[0], now: Date(timeIntervalSince1970: 1012))
         #expect(store.reconcile(observed: [redObs]).isEmpty)
+        #expect(store.reconcile(
+            observed: [redObs],
+            now: Date(timeIntervalSince1970: 1080),
+            redLightTimeout: 60
+        ).isEmpty)
 
         let redObs2 = ObservedConversation(
             app: .claude,
@@ -112,6 +117,87 @@ struct MonitorAndStateTests {
             updatedAt: Date(timeIntervalSince1970: 1020)
         )
         #expect(store.reconcile(observed: [redObs2]).first?.state == .red)
+    }
+
+    @Test
+    func redLightTurnsGreenAtConfiguredTimeout() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let started = Date(timeIntervalSince1970: 1010)
+        let store = StateStore(storageURL: tempDir.appendingPathComponent("state.json"), initialNow: started)
+        let waiting = ObservedConversation(
+            app: .codex,
+            conversationId: "waiting",
+            title: "Waiting for input",
+            subtitle: "",
+            rawStatus: .needsInput(reason: "等待输入", stamp: started.timeIntervalSince1970),
+            updatedAt: started
+        )
+
+        let beforeTimeout = store.reconcile(observed: [waiting], now: started.addingTimeInterval(59), redLightTimeout: 60)
+        #expect(beforeTimeout.first?.state == .red)
+
+        let atTimeout = store.reconcile(observed: [waiting], now: started.addingTimeInterval(60), redLightTimeout: 60)
+        #expect(atTimeout.first?.state == .green)
+        #expect(atTimeout.first?.subtitle == "等待超时 · 等待输入")
+        #expect(atTimeout.first?.isTimedOutWaiting == true)
+
+        let later = started.addingTimeInterval(120)
+        #expect(store.reconcile(observed: [waiting], now: later, redLightTimeout: 60) == atTimeout)
+        #expect(store.reconcile(observed: [waiting], now: later).first?.state == .red)
+    }
+
+    @Test(arguments: [false, true])
+    func markingTimedOutWaitReadKeepsLaterNotifications(markAll: Bool) throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let started = Date(timeIntervalSince1970: 1010)
+        let storeURL = tempDir.appendingPathComponent("state.json")
+        let store = StateStore(storageURL: storeURL, initialNow: started)
+        let waiting = ObservedConversation(
+            app: .claude,
+            conversationId: "waiting",
+            title: "Waiting for permission",
+            subtitle: "",
+            rawStatus: .needsInput(reason: "等待审批", stamp: started.timeIntervalSince1970),
+            updatedAt: started
+        )
+        let readAt = started.addingTimeInterval(120)
+        let timedOut = try #require(store.reconcile(observed: [waiting], now: readAt, redLightTimeout: 60).first)
+        if markAll {
+            store.markAllGreenRead(currentTasks: [timedOut], now: readAt)
+        } else {
+            store.markRead(task: timedOut, now: readAt)
+        }
+
+        let reloaded = StateStore(storageURL: storeURL)
+        #expect(reloaded.reconcile(observed: [waiting], now: readAt, redLightTimeout: 60).isEmpty)
+
+        let finished = started.addingTimeInterval(90)
+        let completion = ObservedConversation(
+            app: waiting.app,
+            conversationId: waiting.conversationId,
+            title: waiting.title,
+            subtitle: "",
+            rawStatus: .completed(stamp: finished.timeIntervalSince1970),
+            updatedAt: finished
+        )
+        let completedTask = reloaded.reconcile(observed: [completion], now: readAt, redLightTimeout: 60).first
+        #expect(completedTask?.state == .green)
+        #expect(completedTask?.isTimedOutWaiting == false)
+
+        let nextStarted = readAt.addingTimeInterval(-1)
+        let nextWaiting = ObservedConversation(
+            app: waiting.app,
+            conversationId: waiting.conversationId,
+            title: waiting.title,
+            subtitle: "",
+            rawStatus: .needsInput(reason: "等待审批", stamp: nextStarted.timeIntervalSince1970),
+            updatedAt: nextStarted
+        )
+        #expect(reloaded.reconcile(observed: [nextWaiting], now: readAt, redLightTimeout: 60).first?.state == .red)
     }
 
     @Test
@@ -191,11 +277,14 @@ struct MonitorAndStateTests {
 
         let askLines = [
             #"{"type":"custom-title","customTitle":"Fix Auth Flow"}"#,
-            #"{"type":"assistant","timestamp":"2026-12-04T05:00:00Z","message":{"stop_reason":"tool_use","content":[{"type":"tool_use","name":"AskUserQuestion"}]}}"#
+            #"{"type":"assistant","timestamp":"2026-12-04T05:00:00Z","message":{"stop_reason":"tool_use","content":[{"type":"tool_use","name":"AskUserQuestion"}]}}"#,
+            #"{"type":"last-prompt","timestamp":"2026-12-04T05:01:00Z","lastPrompt":"Choose a plan"}"#,
         ]
         let parsedAsk = ClaudeMonitor.parseSessionTail(lines: askLines, fileMtime: recentMtime, now: now)
         #expect(parsedAsk.title == "Fix Auth Flow")
-        if case .needsInput = parsedAsk.status {} else {
+        if case .needsInput(_, let stamp) = parsedAsk.status {
+            #expect(stamp == DateParsing.parse("2026-12-04T05:00:00Z")?.timeIntervalSince1970)
+        } else {
             Issue.record("Expected needsInput, got \(parsedAsk.status)")
         }
 

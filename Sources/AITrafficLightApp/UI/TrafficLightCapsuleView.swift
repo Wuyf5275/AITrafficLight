@@ -131,7 +131,7 @@ struct TrafficLightCapsuleView: View {
                 isAnimating: greenPulse && coordinator.greenCount > 0,
                 isSelected: coordinator.isDrawerOpen && coordinator.selectedFilter == .green,
                 compact: compact,
-                helpText: "已完成 · 未读"
+                helpText: "未读（已完成或等待超时）"
             ) {
                 onTapLight(.green)
             }

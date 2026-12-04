@@ -38,7 +38,7 @@ public enum TaskLightState: String, Codable, CaseIterable, Sendable {
     public var displayTitle: String {
         switch self {
         case .red: return "待处理"
-        case .green: return "已完成 · 未读"
+        case .green: return "未读"
         case .yellow: return "进行中"
         }
     }
@@ -93,6 +93,7 @@ public struct TaskItem: Identifiable, Equatable, Sendable {
     public let stateTimestamp: TimeInterval
     public let updatedAt: Date
     public let projectName: String?
+    public let isTimedOutWaiting: Bool
 
     public var id: String { uniqueKey }
 
@@ -105,7 +106,8 @@ public struct TaskItem: Identifiable, Equatable, Sendable {
         state: TaskLightState,
         stateTimestamp: TimeInterval,
         updatedAt: Date,
-        projectName: String? = nil
+        projectName: String? = nil,
+        isTimedOutWaiting: Bool = false
     ) {
         self.uniqueKey = uniqueKey
         self.app = app
@@ -116,5 +118,6 @@ public struct TaskItem: Identifiable, Equatable, Sendable {
         self.stateTimestamp = stateTimestamp
         self.updatedAt = updatedAt
         self.projectName = projectName
+        self.isTimedOutWaiting = isTimedOutWaiting
     }
 }
