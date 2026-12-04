@@ -1210,20 +1210,19 @@ struct CompanionRendererView: View {
         }
     }
 
-    // MARK: - 5. DeepSeek 大肥鱼 (Blue Whale-Maid Chibi Character)
+    // MARK: - 5. DeepSeek 大肥鱼 (Cyber DeepSeek Girl: Skirt / Black / White Stockings + Neon FX)
 
     private func drawDeepSeekWhale(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, mood: IslandMood, poke: Double) {
         if let baseSprite = CompanionSpriteStore.whaleSprites[mood] {
+            let motion = computePetMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke)
             let activeSprite: NSImage
-            if mood == .attention {
-                let beat = computePetMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke).isSecondaryBeat
-                activeSprite = beat
-                    ? baseSprite
-                    : (CompanionSpriteStore.whaleSprites[.working] ?? baseSprite)
+            if poke > 0.15 {
+                // Joyful wink pose when clicked/poked!
+                activeSprite = CompanionSpriteStore.whaleSprites[.done] ?? baseSprite
             } else {
                 activeSprite = baseSprite
             }
-            drawWhaleMaidSprite(ctx: &ctx, sprite: activeSprite, w: w, s: s, patrolSpan: patrolSpan, t: t, mood: mood, poke: poke)
+            drawWhaleMaidSprite(ctx: &ctx, sprite: activeSprite, motion: motion, w: w, s: s, t: t, mood: mood, poke: poke)
             return
         }
         drawFallbackVectorWhale(ctx: &ctx, cx: w * 0.5, s: s, t: t, mood: mood, poke: poke)
@@ -1232,48 +1231,112 @@ struct CompanionRendererView: View {
     private func drawWhaleMaidSprite(
         ctx: inout GraphicsContext,
         sprite: NSImage,
+        motion m: PetMotion,
         w: CGFloat,
         s: CGFloat,
-        patrolSpan: CGFloat,
         t: Double,
         mood: IslandMood,
         poke: Double
     ) {
-        let m = computePetMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke)
         let cx = w * 0.5 + m.offsetX
         let cy = s * 0.54 + m.offsetY
 
-        // Soft oceanic blue glow following her motion
-        let glowColor: Color = (mood == .idle)
-            ? Color(red: 0.34, green: 0.62, blue: 1.0).opacity(0.20)
-            : (mood == .attention ? mood.accentColor.opacity(0.32) : Color(red: 0.30, green: 0.58, blue: 1.0).opacity(0.36))
-        let glowR = s * 0.48
-        ctx.fill(
-            Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
-            with: .radialGradient(
-                Gradient(colors: [glowColor, .clear]),
-                center: CGPoint(x: cx, y: cy),
-                startRadius: s * 0.04,
-                endRadius: glowR
-            )
-        )
+        let deepBlue = Color(red: 0.30, green: 0.44, blue: 1.0)
+        let neonCyan = Color(red: 0.22, green: 0.86, blue: 1.0)
+        let neonMint = Color(red: 0.24, green: 0.96, blue: 0.68)
+        let neonCoral = Color(red: 1.0, green: 0.30, blue: 0.40)
 
-        // Attention radar ripple ring behind her double-hop
-        if mood == .attention {
-            let rp = CGFloat(t.truncatingRemainder(dividingBy: 1.1) / 1.1)
-            let rr = s * (0.28 + rp * 0.28)
+        // State-specific cyber-neon backdrop FX!
+        switch mood {
+        case .idle:
+            // Soft breathing cyan-sapphire halo behind sleeping headphones girl
+            let breathGlow = 0.20 + 0.08 * sin(t * 2.1)
+            let glowR = s * 0.50
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
+                with: .radialGradient(
+                    Gradient(colors: [deepBlue.opacity(breathGlow), neonCyan.opacity(breathGlow * 0.45), .clear]),
+                    center: CGPoint(x: cx, y: cy),
+                    startRadius: s * 0.04,
+                    endRadius: glowR
+                )
+            )
+
+        case .working:
+            // Skirt look + Cyber compute neon-blue aura & holographic data-stream trail!
+            let glowR = s * 0.52
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
+                with: .radialGradient(
+                    Gradient(colors: [neonCyan.opacity(0.34), deepBlue.opacity(0.24), .clear]),
+                    center: CGPoint(x: cx, y: cy),
+                    startRadius: s * 0.05,
+                    endRadius: glowR
+                )
+            )
+            // Pulsing mini cyber-ring beneath her feet/trail
+            let pulseR = s * (0.34 + CGFloat(sin(t * 6.0)) * 0.035)
             ctx.stroke(
-                Path(ellipseIn: CGRect(x: cx - rr, y: cy - rr, width: rr * 2, height: rr * 2)),
-                with: .color(IslandMood.attention.accentColor.opacity(Double(1.0 - rp) * 0.65)),
-                lineWidth: max(0.9, s * 0.03)
+                Path(ellipseIn: CGRect(x: cx - pulseR, y: cy - pulseR * 0.85, width: pulseR * 2, height: pulseR * 1.7)),
+                with: .color(neonCyan.opacity(0.32)),
+                lineWidth: max(0.85, s * 0.025)
+            )
+            drawCyberDataTrail(ctx: &ctx, cx: cx, cy: cy, s: s, facing: m.facing, t: t, primary: neonCyan, secondary: deepBlue)
+
+        case .attention:
+            // Black stockings look + Dual-color Coral/DeepSeek-Blue cyber radar alert rings!
+            let glowR = s * 0.52
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
+                with: .radialGradient(
+                    Gradient(colors: [neonCoral.opacity(0.34), deepBlue.opacity(0.26), .clear]),
+                    center: CGPoint(x: cx, y: cy),
+                    startRadius: s * 0.05,
+                    endRadius: glowR
+                )
+            )
+            // Outer electric-blue radar ring + inner coral radar ring (phase offset!)
+            let rp1 = CGFloat(t.truncatingRemainder(dividingBy: 1.0) / 1.0)
+            let rp2 = CGFloat((t + 0.5).truncatingRemainder(dividingBy: 1.0) / 1.0)
+            let r1 = s * (0.26 + rp1 * 0.30)
+            let r2 = s * (0.26 + rp2 * 0.30)
+            ctx.stroke(
+                Path(ellipseIn: CGRect(x: cx - r1, y: cy - r1, width: r1 * 2, height: r1 * 2)),
+                with: .color(neonCoral.opacity(Double(1.0 - rp1) * 0.78)),
+                lineWidth: max(1.0, s * 0.032)
+            )
+            ctx.stroke(
+                Path(ellipseIn: CGRect(x: cx - r2, y: cy - r2, width: r2 * 2, height: r2 * 2)),
+                with: .color(neonCyan.opacity(Double(1.0 - rp2) * 0.72)),
+                lineWidth: max(0.9, s * 0.028)
+            )
+
+        case .done:
+            // White stockings look + Rotating DeepSeek neon aurora halo & celebration glow!
+            let glowR = s * 0.54
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
+                with: .radialGradient(
+                    Gradient(colors: [neonCyan.opacity(0.32), neonMint.opacity(0.26), .clear]),
+                    center: CGPoint(x: cx, y: cy),
+                    startRadius: s * 0.05,
+                    endRadius: glowR
+                )
+            )
+            let auroraR = s * 0.41
+            let auroraRect = CGRect(x: cx - auroraR, y: cy - auroraR, width: auroraR * 2, height: auroraR * 2)
+            ctx.stroke(
+                Path(ellipseIn: auroraRect),
+                with: .conicGradient(
+                    Gradient(colors: [deepBlue, neonCyan, neonMint, Color(red: 0.65, green: 0.52, blue: 1.0), deepBlue]),
+                    center: CGPoint(x: cx, y: cy),
+                    angle: Angle(radians: t * 2.8)
+                ),
+                style: StrokeStyle(lineWidth: max(1.2, s * 0.042), lineCap: .round)
             )
         }
 
-        // Shimmering aqua bubble trail following behind her while patrolling in .working!
-        if mood == .working {
-            drawMotionTrail(ctx: &ctx, cx: cx, cy: cy, s: s, facing: m.facing, t: t, color: Color(red: 0.45, green: 0.88, blue: 1.0), isBubbles: true)
-        }
-
+        // Draw animated cyber DeepSeek sprite
         let drawSide = s * (isCompactStage ? 0.98 : 0.96)
         ctx.drawLayer { layerCtx in
             layerCtx.translateBy(x: cx, y: cy)
@@ -1284,23 +1347,72 @@ struct CompanionRendererView: View {
             layerCtx.draw(resolved, in: rect)
         }
 
-        // Dynamic mood overlays anchored to her moving position
+        // Foreground neon accent overlays per mood
         switch mood {
         case .idle:
             drawSleepingZ(ctx: &ctx, origin: CGPoint(x: cx + s * 0.30, y: cy - s * 0.30), s: s, t: t)
             drawSleepingZ(ctx: &ctx, origin: CGPoint(x: cx + s * 0.38, y: cy - s * 0.36), s: s * 0.80, t: t + 1.35)
 
         case .working:
-            // Tiny rising aqua sparkle above her ahoge
-            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + m.facing * s * 0.30, y: cy - s * 0.32), radius: s * 0.062, color: Color(red: 0.45, green: 0.88, blue: 1.0), t: t * 1.4)
+            // Orbiting holographic cyan sparkle
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + m.facing * s * 0.34, y: cy - s * 0.32), radius: s * 0.072, color: neonCyan, t: t * 1.6)
 
         case .attention:
             drawAlertBadge(ctx: &ctx, center: CGPoint(x: cx + s * 0.35, y: cy - s * 0.32), radius: s * 0.125, t: t)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.34, y: cy - s * 0.24), radius: s * 0.068, color: neonCyan, t: t * 2.0)
 
         case .done:
-            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.36, y: cy - s * 0.28), radius: s * 0.088, color: Color(red: 0.45, green: 0.88, blue: 1.0), t: t)
-            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + s * 0.36, y: cy - s * 0.30), radius: s * 0.084, color: Color(red: 1.0, green: 0.88, blue: 0.34), t: t + 0.9)
-            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx, y: cy - s * 0.44), radius: s * 0.065, color: Color(red: 0.34, green: 0.96, blue: 0.68), t: t + 1.6)
+            // Rising neon cyber-fireworks diamonds & stars!
+            for i in 0..<2 {
+                let p = CGFloat((t * 0.95 + Double(i) * 0.5).truncatingRemainder(dividingBy: 1.0))
+                let dx = cx + (i == 0 ? s * 0.36 : -s * 0.36) + CGFloat(sin(t * 5.0 + Double(i) * 2.0)) * s * 0.03
+                let dy = cy - s * 0.16 - p * s * 0.30
+                let dr = s * (0.048 + (1.0 - p) * 0.025)
+                var diamond = Path()
+                diamond.move(to: CGPoint(x: dx, y: dy - dr))
+                diamond.addLine(to: CGPoint(x: dx + dr * 0.75, y: dy))
+                diamond.addLine(to: CGPoint(x: dx, y: dy + dr))
+                diamond.addLine(to: CGPoint(x: dx - dr * 0.75, y: dy))
+                diamond.closeSubpath()
+                let col = i == 0 ? neonCyan : neonMint
+                ctx.fill(diamond, with: .color(col.opacity(Double(sin(Double(p) * .pi)) * 0.95)))
+            }
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.36, y: cy - s * 0.28), radius: s * 0.086, color: neonCyan, t: t)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + s * 0.37, y: cy - s * 0.30), radius: s * 0.084, color: Color(red: 1.0, green: 0.88, blue: 0.34), t: t + 0.9)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx, y: cy - s * 0.45), radius: s * 0.068, color: neonMint, t: t + 1.6)
+        }
+    }
+
+    private func drawCyberDataTrail(
+        ctx: inout GraphicsContext,
+        cx: CGFloat,
+        cy: CGFloat,
+        s: CGFloat,
+        facing: CGFloat,
+        t: Double,
+        primary: Color,
+        secondary: Color
+    ) {
+        for i in 0..<4 {
+            let p = CGFloat((t * 2.1 + Double(i) * 0.25).truncatingRemainder(dividingBy: 1.0))
+            let tx = cx - facing * (s * 0.30 + p * s * 0.48)
+            let ty = cy + s * (0.14 - p * 0.42) + CGFloat(sin(t * 7.5 + Double(i) * 1.4)) * s * 0.045
+            let r = s * (0.040 + (1.0 - p) * 0.025)
+            let alpha = Double(sin(Double(p) * .pi)) * 0.95
+            if i % 2 == 0 {
+                // Glowing cyan cyber diamond
+                var d = Path()
+                d.move(to: CGPoint(x: tx, y: ty - r))
+                d.addLine(to: CGPoint(x: tx + r * 0.8, y: ty))
+                d.addLine(to: CGPoint(x: tx, y: ty + r))
+                d.addLine(to: CGPoint(x: tx - r * 0.8, y: ty))
+                d.closeSubpath()
+                ctx.fill(d, with: .color(primary.opacity(alpha)))
+            } else {
+                // Mini luminous cyber pixel square
+                let sq = CGRect(x: tx - r * 0.6, y: ty - r * 0.6, width: r * 1.2, height: r * 1.2)
+                ctx.fill(Path(roundedRect: sq, cornerRadius: r * 0.22), with: .color(secondary.opacity(alpha)))
+            }
         }
     }
 
