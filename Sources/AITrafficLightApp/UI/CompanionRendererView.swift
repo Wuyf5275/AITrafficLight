@@ -3,6 +3,7 @@ import SwiftUI
 
 private enum CompanionSpriteStore {
     static let ragdollSprites: [IslandMood: NSImage] = loadSet(prefix: "ragdoll")
+    static let claudeSprites: [IslandMood: NSImage] = loadSet(prefix: "claude")
     static let whaleSprites: [IslandMood: NSImage] = loadSet(prefix: "whale")
 
     private static func loadSet(prefix: String) -> [IslandMood: NSImage] {
@@ -90,7 +91,7 @@ struct CompanionRendererView: View {
             case .mochiGhost:
                 drawMochiGhost(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: time, mood: mood, poke: pokeBoost)
             case .appleAura:
-                drawAppleAura(ctx: &ctx, w: w, s: s, t: time, mood: mood, poke: pokeBoost)
+                drawAppleAura(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: time, mood: mood, poke: pokeBoost)
             case .deepseekWhale:
                 drawDeepSeekWhale(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: time, mood: mood, poke: pokeBoost)
             }
@@ -1081,9 +1082,170 @@ struct CompanionRendererView: View {
         ctx.stroke(midToe, with: .color(stroke), lineWidth: lw)
     }
 
-    // MARK: - 4. 苹果光效 (Apple Intelligence Liquid Aura)
+    // MARK: - 4. Claude 暖光少女 (Warm Terracotta-Amber Cyber Girl + Neon FX)
 
-    private func drawAppleAura(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, t: Double, mood: IslandMood, poke: Double) {
+    private func drawAppleAura(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, mood: IslandMood, poke: Double) {
+        if let baseSprite = CompanionSpriteStore.claudeSprites[mood] {
+            let motion = computePetMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke)
+            let activeSprite: NSImage = (poke > 0.15)
+                ? (CompanionSpriteStore.claudeSprites[.done] ?? baseSprite)
+                : baseSprite
+            drawClaudeGirlSprite(ctx: &ctx, sprite: activeSprite, motion: motion, w: w, s: s, t: t, mood: mood, poke: poke)
+            return
+        }
+        drawFallbackAppleAura(ctx: &ctx, w: w, s: s, t: t, mood: mood, poke: poke)
+    }
+
+    private func drawClaudeGirlSprite(
+        ctx: inout GraphicsContext,
+        sprite: NSImage,
+        motion m: PetMotion,
+        w: CGFloat,
+        s: CGFloat,
+        t: Double,
+        mood: IslandMood,
+        poke: Double
+    ) {
+        let cx = w * 0.5 + m.offsetX
+        let cy = s * 0.54 + m.offsetY
+
+        let terracotta = Color(red: 0.92, green: 0.48, blue: 0.24)
+        let champagne = Color(red: 1.0, green: 0.80, blue: 0.42)
+        let warmPeach = Color(red: 1.0, green: 0.64, blue: 0.46)
+        let neonCoral = Color(red: 1.0, green: 0.30, blue: 0.38)
+        let neonMint = Color(red: 0.32, green: 0.94, blue: 0.66)
+
+        // State-specific warm-amber cyber-neon backdrop FX (sibling to DeepSeek blue neon!)
+        switch mood {
+        case .idle:
+            let breathGlow = 0.22 + 0.08 * sin(t * 2.1)
+            let glowR = s * 0.50
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
+                with: .radialGradient(
+                    Gradient(colors: [terracotta.opacity(breathGlow), champagne.opacity(breathGlow * 0.48), .clear]),
+                    center: CGPoint(x: cx, y: cy),
+                    startRadius: s * 0.04,
+                    endRadius: glowR
+                )
+            )
+
+        case .working:
+            let glowR = s * 0.52
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
+                with: .radialGradient(
+                    Gradient(colors: [champagne.opacity(0.34), terracotta.opacity(0.24), .clear]),
+                    center: CGPoint(x: cx, y: cy),
+                    startRadius: s * 0.05,
+                    endRadius: glowR
+                )
+            )
+            let pulseR = s * (0.34 + CGFloat(sin(t * 6.0)) * 0.035)
+            ctx.stroke(
+                Path(ellipseIn: CGRect(x: cx - pulseR, y: cy - pulseR * 0.85, width: pulseR * 2, height: pulseR * 1.7)),
+                with: .color(champagne.opacity(0.36)),
+                lineWidth: max(0.85, s * 0.025)
+            )
+            drawCyberDataTrail(ctx: &ctx, cx: cx, cy: cy, s: s, facing: m.facing, t: t, primary: champagne, secondary: terracotta)
+
+        case .attention:
+            let glowR = s * 0.52
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
+                with: .radialGradient(
+                    Gradient(colors: [neonCoral.opacity(0.34), terracotta.opacity(0.26), .clear]),
+                    center: CGPoint(x: cx, y: cy),
+                    startRadius: s * 0.05,
+                    endRadius: glowR
+                )
+            )
+            // Dual-ring Coral-Red & Warm Champagne-Amber cyber radar!
+            let rp1 = CGFloat(t.truncatingRemainder(dividingBy: 1.0) / 1.0)
+            let rp2 = CGFloat((t + 0.5).truncatingRemainder(dividingBy: 1.0) / 1.0)
+            let r1 = s * (0.26 + rp1 * 0.30)
+            let r2 = s * (0.26 + rp2 * 0.30)
+            ctx.stroke(
+                Path(ellipseIn: CGRect(x: cx - r1, y: cy - r1, width: r1 * 2, height: r1 * 2)),
+                with: .color(neonCoral.opacity(Double(1.0 - rp1) * 0.78)),
+                lineWidth: max(1.0, s * 0.032)
+            )
+            ctx.stroke(
+                Path(ellipseIn: CGRect(x: cx - r2, y: cy - r2, width: r2 * 2, height: r2 * 2)),
+                with: .color(champagne.opacity(Double(1.0 - rp2) * 0.74)),
+                lineWidth: max(0.9, s * 0.028)
+            )
+
+        case .done:
+            let glowR = s * 0.54
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
+                with: .radialGradient(
+                    Gradient(colors: [champagne.opacity(0.32), neonMint.opacity(0.24), .clear]),
+                    center: CGPoint(x: cx, y: cy),
+                    startRadius: s * 0.05,
+                    endRadius: glowR
+                )
+            )
+            let auroraR = s * 0.41
+            let auroraRect = CGRect(x: cx - auroraR, y: cy - auroraR, width: auroraR * 2, height: auroraR * 2)
+            ctx.stroke(
+                Path(ellipseIn: auroraRect),
+                with: .conicGradient(
+                    Gradient(colors: [terracotta, champagne, neonMint, warmPeach, terracotta]),
+                    center: CGPoint(x: cx, y: cy),
+                    angle: Angle(radians: t * 2.8)
+                ),
+                style: StrokeStyle(lineWidth: max(1.2, s * 0.042), lineCap: .round)
+            )
+        }
+
+        // Draw animated Claude cyber-girl sprite
+        let drawSide = s * (isCompactStage ? 0.98 : 0.96)
+        ctx.drawLayer { layerCtx in
+            layerCtx.translateBy(x: cx, y: cy)
+            layerCtx.rotate(by: Angle(radians: m.tiltRad))
+            layerCtx.scaleBy(x: m.scaleX * m.facing, y: m.scaleY)
+            let resolved = layerCtx.resolve(Image(nsImage: sprite))
+            let rect = CGRect(x: -drawSide * 0.5, y: -drawSide * 0.5, width: drawSide, height: drawSide)
+            layerCtx.draw(resolved, in: rect)
+        }
+
+        // Foreground warm-amber overlays per mood
+        switch mood {
+        case .idle:
+            drawSleepingZ(ctx: &ctx, origin: CGPoint(x: cx + s * 0.30, y: cy - s * 0.30), s: s, t: t)
+            drawSleepingZ(ctx: &ctx, origin: CGPoint(x: cx + s * 0.38, y: cy - s * 0.36), s: s * 0.80, t: t + 1.35)
+
+        case .working:
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + m.facing * s * 0.34, y: cy - s * 0.32), radius: s * 0.072, color: champagne, t: t * 1.6)
+
+        case .attention:
+            drawAlertBadge(ctx: &ctx, center: CGPoint(x: cx + s * 0.35, y: cy - s * 0.32), radius: s * 0.125, t: t)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.34, y: cy - s * 0.24), radius: s * 0.068, color: champagne, t: t * 2.0)
+
+        case .done:
+            for i in 0..<2 {
+                let p = CGFloat((t * 0.95 + Double(i) * 0.5).truncatingRemainder(dividingBy: 1.0))
+                let dx = cx + (i == 0 ? s * 0.36 : -s * 0.36) + CGFloat(sin(t * 5.0 + Double(i) * 2.0)) * s * 0.03
+                let dy = cy - s * 0.16 - p * s * 0.30
+                let dr = s * (0.048 + (1.0 - p) * 0.025)
+                var diamond = Path()
+                diamond.move(to: CGPoint(x: dx, y: dy - dr))
+                diamond.addLine(to: CGPoint(x: dx + dr * 0.75, y: dy))
+                diamond.addLine(to: CGPoint(x: dx, y: dy + dr))
+                diamond.addLine(to: CGPoint(x: dx - dr * 0.75, y: dy))
+                diamond.closeSubpath()
+                let col = i == 0 ? champagne : warmPeach
+                ctx.fill(diamond, with: .color(col.opacity(Double(sin(Double(p) * .pi)) * 0.95)))
+            }
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.36, y: cy - s * 0.28), radius: s * 0.086, color: champagne, t: t)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + s * 0.37, y: cy - s * 0.30), radius: s * 0.084, color: terracotta, t: t + 0.9)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx, y: cy - s * 0.45), radius: s * 0.068, color: neonMint, t: t + 1.6)
+        }
+    }
+
+    private func drawFallbackAppleAura(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, t: Double, mood: IslandMood, poke: Double) {
         let center = CGPoint(x: w * 0.5, y: s * 0.5)
         let pulse = CGFloat(sin(t * (mood == .attention ? 5.2 : 2.6)))
         let pokeScale = 1.0 + CGFloat(sin(poke * .pi)) * 0.14
@@ -1747,9 +1909,12 @@ struct CompanionRendererView: View {
 
     private func drawPokeParticles(ctx: inout GraphicsContext, cx: CGFloat, s: CGFloat, progress: Double, theme: IslandTheme) {
         let alpha = max(0, 1.0 - progress)
-        let color = theme == .deepseekWhale
-            ? Color(red: 0.45, green: 0.86, blue: 1.0)
-            : Color(red: 1.0, green: 0.50, blue: 0.68)
+        let color: Color
+        switch theme {
+        case .deepseekWhale: color = Color(red: 0.45, green: 0.86, blue: 1.0)
+        case .appleAura: color = Color(red: 1.0, green: 0.72, blue: 0.34)
+        default: color = Color(red: 1.0, green: 0.50, blue: 0.68)
+        }
         for i in 0..<3 {
             let angle = -Double.pi * 0.75 + Double(i) * 0.45
             let dist = CGFloat(progress) * s * 0.36

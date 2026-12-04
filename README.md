@@ -15,7 +15,7 @@ Switch instantly from the expanded island strip or menu bar. Every companion ani
 1. **Bicolor Ragdoll Cat (`海双布偶猫`)** — Custom fluffy seal-bicolor Ragdoll cat with cozy loaf nap, signature serious `"盯"` stare, paw-tap attention alert, and smiling celebration.
 2. **Retro Pixel Shiba (`复古像素柴犬`)** — Razor-sharp pixel-art Shiba Inu with cream eyebrow dots, red bandana, trotting animation, and wagging tail.
 3. **Heart Chick (`元气爱心小鸡`)** — 60fps multi-part rigged sunny chick with tilted red heart comb, wagging 3 orange tail feathers, flapping chubby wings, pitter-patter running feet, chirping beak, and a beating big red heart.
-4. **Apple Aura (`苹果极简光效`)** — Pure Apple Intelligence iridescent aurora ring + Live Activity equalizer bars (no pet).
+4. **Claude Cyber Girl (`Claude 暖光少女`)** — Silver-cream wavy hair, glowing terracotta headphones & floating starburst halo with 4 animated poses and warm amber cyber-neon FX.
 5. **DeepSeek Cyber Girl (`DeepSeek 大肥鱼`)** — Luminous headphone & floating whale-halo cyber chibi girl across three outfit & neon FX states: pleated skirt with cyber data-stream (working), black stockings with dual coral/blue radar alert (attention), and white stockings with rotating neon aurora fireworks (done).
 
 ---
