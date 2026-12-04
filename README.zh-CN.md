@@ -49,7 +49,10 @@
 | **Codex Desktop** | `~/.codex/state_*.sqlite`<br>`~/.codex/sessions/**/rollout-*.jsonl`<br>可选 macOS 辅助功能（`AXUIElement`） | `task_started` / 工具执行 / `commentary` → 🟡<br>`request_user_input*` / 审批 / 云端侧边栏「需要用户输入」→ 🔴<br>`task_complete` / 云端收尾 → 🟢 | `codex://threads/<id>`<br>云端（`☁️`）对话及兜底采用 AX 侧边栏直达 |
 | **Claude Code Desktop** | `~/.claude/projects/*/*.jsonl`<br>可选实时 Hook 事件流 | `UserPromptSubmit` / `tool_use` → 🟡<br>`PermissionRequest` / `AskUserQuestion` / `ExitPlanMode` → 🔴<br>`Stop` / `end_turn` → 🟢 | `claude://resume?session=<uuid>`<br>`claude://code/continue?session=<local_id>`<br>`claude://code/needs-input?session=<local_id>` |
 
-> 💡 **Claude Code 实时审批 Hook（可选）**：在弹窗左下角或菜单栏点击 **「开启 Claude 实时审批 Hook」**，程序会安全无损地向 `~/.claude/settings.json` 追加通知 Hook（保留原有配置），从而在 Claude 请求权限审批时秒级亮红灯。
+> 💡 **Claude Code 实时审批 Hook（可选 —— 为什么只有 Claude 需要它？）**：
+> - **Gemini (Antigravity)** 与本地 **Codex** 的审批、提问状态都会直接写入本地 SQLite 或 JSONL 日志（**Codex 云端 `☁️`** 则通过辅助功能读取侧边栏），因此无需 Hook 即可亮红灯。
+> - **Claude Code** 的普通对话、多选提问（`AskUserQuestion`）和确认计划（`ExitPlanMode`）会写入 `.jsonl` 日志，但**弹出权限审批框（`PermissionRequest`）在你点击允许/拒绝之前不会写入日志**，仅读文件无法区分「还在执行」和「正卡在权限弹窗等你点」。
+> - 好在 Claude Code 官方提供了标准本地 **Hooks 机制**（`PermissionRequest`、`Notification`、`Stop`）。点击弹窗左下角或菜单栏的 **「开启 Claude 实时审批 Hook」**，程序会安全无损地向 `~/.claude/settings.json` 追加纯本地、不拦截操作的通知钩子（保留原有配置，可随时一键取消），绝不静默篡改用户配置。
 >
 > ☁️ **辅助功能权限说明（支持 Codex 云端 `☁️` 检测与 Antigravity 精确跳转）**：Codex 本地会话无需权限即可自动监控；点击弹窗右下角或菜单栏的 **「开启云端检测」** 并授予 macOS 辅助功能权限后，即可同时解锁 **Codex 云端（`☁️`）** 状态检测与直达，以及 **Gemini (Antigravity)** 点击卡片精确切换到对应侧边栏对话（而不只是把应用切到前台）。
 

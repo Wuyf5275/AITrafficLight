@@ -10,7 +10,11 @@
 
 ### 2026-12-04
 
-#### Subtle Recessed Capsule Housing for Notch Traffic Lights
+#### Document Why Only Claude Code Uses an Optional Real-Time Hook
+- **Problem**: Users may wonder why only Claude Code offers an optional Real-Time Hook toggle while Gemini (Antigravity) and Codex do not.
+- **Fix**: Added a clear explanation in `README.md` and `README.zh-CN.md`: Gemini and local Codex persist approval/input states directly to local DB/JSONL logs (and Codex Cloud uses Accessibility), whereas Claude Code does not flush `PermissionRequest` confirmation dialogs to JSONL until clicked; AITrafficLight therefore leverages Claude's official Hooks API as a purely local, reversible, opt-in toggle without silently editing `~/.claude/settings.json`.
+
+#### Subtle Recessed Capsule Housing for Notch Traffic Lights (`b8acee0`)
 - **Problem**: When all three lights were off or over dark menu bars/wallpapers, the unframed dots in Notch mode had weak visual definition and faded into the dark background.
 - **Fix**: Wrapped the three circular lights inside a subtle recessed capsule housing (`0.075` white fill with a `0.75pt` translucent border) inside the matte-black notch wing (`notchOverlap + 98` width), keeping seamless notch fusion while giving clear traffic-light framing.
 
@@ -65,7 +69,11 @@
 
 ### 2026-12-04
 
-#### 为刘海屏模式红绿灯新增内嵌胶囊灯槽边框
+#### 补充说明「为什么只有 Claude Code 需要开启实时审批 Hook」
+- **问题**：用户容易疑惑为什么只有 Claude Code 提供「开启 Claude 实时 Hook」按钮，而 Gemini (Antigravity) 与 Codex 没有。
+- **修复**：在 `README.md` 与 `README.zh-CN.md` 补充说明原因：Gemini 与本地 Codex 会把审批/提问状态直接写入本地数据库或 JSONL 日志（Codex 云端通过辅助功能读取），而 Claude Code 的 `PermissionRequest` 权限弹窗在点击前不会落盘日志；因此通过 Claude 官方 Hooks 接口做成纯本地、可逆、按需开启的开关，避免静默修改 `~/.claude/settings.json`。
+
+#### 为刘海屏模式红绿灯新增内嵌胶囊灯槽边框（`b8acee0`）
 - **问题**：全灭灯或在深色菜单栏/壁纸下，刘海屏模式无框的三个暗色圆点容易融入背景、红绿灯边界不够清晰。
 - **修复**：在纯黑刘海延伸翼片内部为三颗圆灯增加一层克制的内嵌胶囊灯槽（微弱白透底 + `0.75pt` 细描边，宽度调整为 `notchOverlap + 98`），既保持与物理刘海无缝一体，又显著提升熄灯与亮灯状态的精致度与可点击辨识度。
 
