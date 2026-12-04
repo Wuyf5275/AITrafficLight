@@ -83,13 +83,14 @@ struct TrafficLightCapsuleView: View {
         .background(
             ZStack {
                 VisualEffectView(material: .hudWindow, blendingMode: .behindWindow, emphasized: true)
-                Color.black.opacity(0.28)
+                Color(red: 0.08, green: 0.09, blue: 0.11).opacity(0.82)
             }
         )
+        .preferredColorScheme(.dark)
         .clipShape(Capsule())
         .overlay(
             Capsule()
-                .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
+                .strokeBorder(Color.white.opacity(0.22), lineWidth: 1)
         )
     }
 

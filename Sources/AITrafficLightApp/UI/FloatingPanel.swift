@@ -26,6 +26,7 @@ final class FloatingCapsulePanel: NSPanel {
         hidesOnDeactivate = false
         isMovableByWindowBackground = false
         becomesKeyOnlyIfNeeded = true
+        appearance = NSAppearance(named: .darkAqua)
     }
 
     override var canBecomeKey: Bool { false }
@@ -115,6 +116,7 @@ final class DrawerPanel: NSPanel {
         hasShadow = true
         hidesOnDeactivate = false
         becomesKeyOnlyIfNeeded = true
+        appearance = NSAppearance(named: .darkAqua)
     }
 
     override var canBecomeKey: Bool { true }

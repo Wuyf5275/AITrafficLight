@@ -10,9 +10,9 @@ struct TaskDrawerView: View {
     var body: some View {
         VStack(spacing: 0) {
             headerBar
-            Divider().overlay(Color.white.opacity(0.12))
+            Divider().overlay(Color.white.opacity(0.14))
             taskListArea
-            Divider().overlay(Color.white.opacity(0.12))
+            Divider().overlay(Color.white.opacity(0.14))
             footerBar
         }
         .frame(width: 424)
@@ -20,13 +20,14 @@ struct TaskDrawerView: View {
         .background(
             ZStack {
                 VisualEffectView(material: .hudWindow, blendingMode: .behindWindow, emphasized: true)
-                Color.black.opacity(0.32)
+                Color(red: 0.08, green: 0.09, blue: 0.11).opacity(0.84)
             }
         )
+        .preferredColorScheme(.dark)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+                .strokeBorder(Color.white.opacity(0.20), lineWidth: 1)
         )
     }
 
@@ -57,12 +58,12 @@ struct TaskDrawerView: View {
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: true)
                     }
-                    .foregroundStyle(Color(red: 0.19, green: 0.82, blue: 0.35))
+                    .foregroundStyle(Color(red: 0.34, green: 0.92, blue: 0.48))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
-                    .background(Color.green.opacity(0.16), in: Capsule())
+                    .background(Color.green.opacity(0.20), in: Capsule())
                     .overlay(
-                        Capsule().strokeBorder(Color.green.opacity(0.35), lineWidth: 0.75)
+                        Capsule().strokeBorder(Color.green.opacity(0.45), lineWidth: 0.75)
                     )
                 }
                 .buttonStyle(.plain)
@@ -122,11 +123,11 @@ struct TaskDrawerView: View {
                         .font(.system(size: 10.5))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: true)
-                        .foregroundStyle(.white.opacity(0.75))
+                        .foregroundStyle(.white.opacity(0.84))
                 }
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3.5)
-                .background(Color.white.opacity(0.07), in: Capsule())
+                .background(Color.white.opacity(0.10), in: Capsule())
             }
             .buttonStyle(.plain)
             .help("启用后 Claude Code 请求权限审批会实时亮红灯")
@@ -144,11 +145,11 @@ struct TaskDrawerView: View {
                         .font(.system(size: 10.5))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: true)
-                        .foregroundStyle(.white.opacity(0.75))
+                        .foregroundStyle(.white.opacity(0.84))
                 }
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3.5)
-                .background(Color.white.opacity(0.07), in: Capsule())
+                .background(Color.white.opacity(0.10), in: Capsule())
             }
             .buttonStyle(.plain)
             .help("授予系统辅助功能权限后，可检测 Codex 云端(☁️)对话的提问与审批红灯")
@@ -165,10 +166,10 @@ struct TaskDrawerView: View {
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: true)
                     }
-                    .foregroundStyle(.white.opacity(0.75))
+                    .foregroundStyle(.white.opacity(0.84))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3.5)
-                    .background(Color.white.opacity(0.07), in: Capsule())
+                    .background(Color.white.opacity(0.10), in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .help(coordinator.isNotchActive ? "切换为自由拖动悬浮" : "固定到刘海屏右侧")
@@ -245,13 +246,13 @@ private struct FilterPill: View {
                     .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: true)
-                    .foregroundStyle(.white.opacity(isSelected ? 0.95 : 0.68))
+                    .foregroundStyle(.white.opacity(isSelected ? 0.98 : 0.78))
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 5.5)
             .background(
                 Capsule()
-                    .fill(isSelected ? Color.white.opacity(0.18) : Color.white.opacity(0.06))
+                    .fill(isSelected ? Color.white.opacity(0.22) : Color.white.opacity(0.08))
             )
             .fixedSize(horizontal: true, vertical: true)
         }
@@ -283,24 +284,24 @@ private struct TaskRowView: View {
                                 .foregroundStyle(appTint)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1.5)
-                                .background(appTint.opacity(0.18), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                .background(appTint.opacity(0.22), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
 
                             Text(task.title)
                                 .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.95))
+                                .foregroundStyle(.white.opacity(0.96))
                                 .lineLimit(1)
                         }
 
                         HStack(spacing: 6) {
                             Text(justJumped ? "已打开对应应用" : task.subtitle)
                                 .font(.system(size: 11))
-                                .foregroundStyle(justJumped ? Color.green : .white.opacity(0.6))
+                                .foregroundStyle(justJumped ? Color(red: 0.34, green: 0.92, blue: 0.48) : .white.opacity(0.72))
                                 .lineLimit(1)
 
                             if let project = task.projectName, !project.isEmpty {
                                 Text("· \(project)")
                                     .font(.system(size: 10.5))
-                                    .foregroundStyle(.white.opacity(0.42))
+                                    .foregroundStyle(.white.opacity(0.56))
                                     .lineLimit(1)
                             }
 
@@ -308,7 +309,7 @@ private struct TaskRowView: View {
 
                             Text(relativeTimeString(from: task.updatedAt))
                                 .font(.system(size: 10.5, design: .rounded))
-                                .foregroundStyle(.white.opacity(0.45))
+                                .foregroundStyle(.white.opacity(0.62))
                         }
                     }
                 }
@@ -348,7 +349,11 @@ private struct TaskRowView: View {
         .padding(.vertical, 8)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(isHovered ? Color.white.opacity(0.11) : Color.white.opacity(0.05))
+                .fill(isHovered ? Color.white.opacity(0.14) : Color.white.opacity(0.075))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.6)
         )
         .onHover { hovering in
             isHovered = hovering
@@ -365,9 +370,9 @@ private struct TaskRowView: View {
 
     private var appTint: Color {
         switch task.app {
-        case .antigravity: return Color(red: 0.45, green: 0.62, blue: 1.0)
-        case .codex: return Color(red: 0.22, green: 0.82, blue: 0.76)
-        case .claude: return Color(red: 0.96, green: 0.62, blue: 0.36)
+        case .antigravity: return Color(red: 0.48, green: 0.68, blue: 1.0)
+        case .codex: return Color(red: 0.30, green: 0.90, blue: 0.84)
+        case .claude: return Color(red: 1.0, green: 0.68, blue: 0.42)
         }
     }
 

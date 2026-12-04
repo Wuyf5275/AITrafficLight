@@ -22,6 +22,7 @@ struct VisualEffectView: NSViewRepresentable {
         view.blendingMode = blendingMode
         view.state = .active
         view.isEmphasized = emphasized
+        view.appearance = NSAppearance(named: .darkAqua)
         return view
     }
 
@@ -30,5 +31,6 @@ struct VisualEffectView: NSViewRepresentable {
         nsView.blendingMode = blendingMode
         nsView.isEmphasized = emphasized
         nsView.state = .active
+        nsView.appearance = NSAppearance(named: .darkAqua)
     }
 }
