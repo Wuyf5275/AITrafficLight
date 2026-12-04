@@ -24,6 +24,7 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
     private var activeNeedsInputStamps: [String: TimeInterval] = [:]
     private var runningSince: [String: TimeInterval] = [:]
     private var cloudFinishedStamps: [String: TimeInterval] = [:]
+    private var lastNonEmptySnapshots: [SidebarThreadSnapshot] = []
 
     public init() {}
 
@@ -74,10 +75,28 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
         guard Self.isTrusted() else {
             return existingCodexConversations
         }
-        guard let snapshots = readCodexSidebarSnapshots() else {
+        let isCodexRunning = NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == "com.openai.codex" }
+        guard isCodexRunning else {
+            lock.lock()
+            lastNonEmptySnapshots.removeAll()
+            lock.unlock()
             return existingCodexConversations
         }
-        return merge(existingCodexConversations: existingCodexConversations, sidebarSnapshots: snapshots, now: now)
+
+        if let snapshots = readCodexSidebarSnapshots(), !snapshots.isEmpty {
+            lock.lock()
+            lastNonEmptySnapshots = snapshots
+            lock.unlock()
+            return merge(existingCodexConversations: existingCodexConversations, sidebarSnapshots: snapshots, now: now)
+        }
+
+        lock.lock()
+        let cached = lastNonEmptySnapshots
+        lock.unlock()
+        guard !cached.isEmpty else {
+            return existingCodexConversations
+        }
+        return merge(existingCodexConversations: existingCodexConversations, sidebarSnapshots: cached, now: now)
     }
 
     public func merge(
@@ -239,39 +258,71 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
         return merged
     }
 
+    public static func titleMatches(candidate: String, target: String) -> Bool {
+        let normCandidate = normalizeTitle(candidate).lowercased()
+        let normTarget = normalizeTitle(target).lowercased()
+        guard !normCandidate.isEmpty, !normTarget.isEmpty else { return false }
+        if normCandidate == normTarget {
+            return true
+        }
+        if normCandidate.count >= 8 && normTarget.count >= 8 {
+            return normTarget.hasPrefix(normCandidate) || normCandidate.hasPrefix(normTarget)
+        }
+        return false
+    }
+
     @MainActor
     public static func focusSidebarConversation(titled targetTitle: String) -> Bool {
         guard isTrusted(),
-              let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.openai.codex" }),
-              let mainWin = resolveMainWindow(for: app.processIdentifier, enableManualAX: true) else {
+              let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.openai.codex" }) else {
             return false
         }
-        let targetNorm = normalizeTitle(targetTitle)
-        var targetButton: AXUIElement?
-        var visited = 0
-
-        func walk(_ el: AXUIElement, depth: Int) {
-            if targetButton != nil || depth > 36 || visited > 4000 { return }
-            visited += 1
-
-            let sub = attrString(el, kAXSubroleAttribute)
-            if sub == "AXApplicationGroup" {
-                let (title, button) = extractGroupTitleAndButton(el)
-                if let title, normalizeTitle(title) == targetNorm, let button {
-                    targetButton = button
-                    return
-                }
-                return
-            }
-
-            for child in childrenOf(el) {
-                walk(child, depth: depth + 1)
-            }
+        let windows = resolveCandidateWindows(for: app.processIdentifier, enableManualAX: true)
+        guard !windows.isEmpty else {
+            return false
         }
 
-        walk(mainWin, depth: 0)
-        guard let targetButton else { return false }
-        return AXUIElementPerformAction(targetButton, kAXPressAction as CFString) == .success
+        let targetNorm = normalizeTitle(targetTitle).lowercased()
+        var exactMatch: (window: AXUIElement, button: AXUIElement)?
+        var fallbackMatch: (window: AXUIElement, button: AXUIElement)?
+        let deadline = Date().addingTimeInterval(0.45)
+
+        for window in windows {
+            if Date() >= deadline || exactMatch != nil { break }
+            var visited = 0
+
+            func walk(_ el: AXUIElement, depth: Int) {
+                if exactMatch != nil || depth > 36 || visited > 4000 || Date() >= deadline { return }
+                visited += 1
+
+                let sub = attrString(el, kAXSubroleAttribute)
+                if sub == "AXApplicationGroup" {
+                    let (title, button) = extractGroupTitleAndButton(el)
+                    if let title, let button {
+                        if normalizeTitle(title).lowercased() == targetNorm {
+                            exactMatch = (window, button)
+                            return
+                        }
+                        if fallbackMatch == nil && titleMatches(candidate: title, target: targetTitle) {
+                            fallbackMatch = (window, button)
+                        }
+                    }
+                    return
+                }
+
+                for child in childrenOf(el) {
+                    if Date() >= deadline || exactMatch != nil { break }
+                    walk(child, depth: depth + 1)
+                }
+            }
+
+            walk(window, depth: 0)
+        }
+
+        guard let target = exactMatch ?? fallbackMatch else { return false }
+        _ = AXUIElementPerformAction(target.window, kAXRaiseAction as CFString)
+        _ = AXUIElementPerformAction(target.button, "AXScrollToVisible" as CFString)
+        return AXUIElementPerformAction(target.button, kAXPressAction as CFString) == .success
     }
 
     private func readCodexSidebarSnapshots() -> [SidebarThreadSnapshot]? {
@@ -288,14 +339,18 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
         lock.unlock()
 
         guard let mainWin = Self.resolveMainWindow(for: pid, enableManualAX: shouldEnableAX) else {
+            lock.lock()
+            enabledManualAXPids.remove(pid)
+            lock.unlock()
             return nil
         }
 
         var snapshots: [SidebarThreadSnapshot] = []
         var visited = 0
+        let deadline = Date().addingTimeInterval(0.40)
 
         func walk(_ el: AXUIElement, depth: Int) {
-            if depth > 36 || visited > 4000 { return }
+            if depth > 36 || visited > 4000 || Date() >= deadline { return }
             visited += 1
 
             if Self.attrString(el, kAXSubroleAttribute) == "AXApplicationGroup" {
@@ -306,36 +361,57 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
             }
 
             for child in Self.childrenOf(el) {
+                if Date() >= deadline { break }
                 walk(child, depth: depth + 1)
             }
         }
 
         walk(mainWin, depth: 0)
+        if snapshots.isEmpty {
+            lock.lock()
+            enabledManualAXPids.remove(pid)
+            lock.unlock()
+        }
         return snapshots
     }
 
     private static func resolveMainWindow(for pid: pid_t, enableManualAX: Bool) -> AXUIElement? {
+        resolveCandidateWindows(for: pid, enableManualAX: enableManualAX).first
+    }
+
+    private static func resolveCandidateWindows(for pid: pid_t, enableManualAX: Bool) -> [AXUIElement] {
         let axApp = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(axApp, 0.25)
         if enableManualAX {
             AXUIElementSetAttributeValue(axApp, "AXManualAccessibility" as CFString, kCFBooleanTrue)
             AXUIElementSetAttributeValue(axApp, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        }
+
+        var candidates: [AXUIElement] = []
+        func appendUnique(_ el: AXUIElement) {
+            if !candidates.contains(where: { CFEqual($0, el) }) {
+                candidates.append(el)
+            }
         }
 
         for attr in [kAXMainWindowAttribute, kAXFocusedWindowAttribute] {
             var ref: CFTypeRef?
             if AXUIElementCopyAttributeValue(axApp, attr as CFString, &ref) == .success,
                let ref, CFGetTypeID(ref) == AXUIElementGetTypeID() {
-                return (ref as! AXUIElement)
+                appendUnique(ref as! AXUIElement)
             }
         }
 
         var windowsRef: CFTypeRef?
         if AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef) == .success,
-           let windows = windowsRef as? [AXUIElement],
-           let first = windows.first {
-            return first
+           let windows = windowsRef as? [AXUIElement] {
+            let standard = windows.filter { attrString($0, kAXSubroleAttribute) == kAXStandardWindowSubrole as String }
+            let others = windows.filter { attrString($0, kAXSubroleAttribute) != kAXStandardWindowSubrole as String }
+            for w in standard + others {
+                appendUnique(w)
+            }
         }
-        return nil
+        return candidates
     }
 
     private static func parseSidebarGroup(_ group: AXUIElement) -> SidebarThreadSnapshot? {
@@ -426,6 +502,7 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
     private static func normalizeTitle(_ raw: String) -> String {
         raw.replacingOccurrences(of: "\n", with: " ")
             .replacingOccurrences(of: "…", with: "")
+            .replacingOccurrences(of: "...", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

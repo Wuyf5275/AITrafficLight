@@ -33,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setupStatusBar()
         bindCoordinator()
         observeScreenChanges()
+        observeWorkspaceChanges()
 
         applyPanelLayout(immediate: true)
         coordinator.start()
@@ -271,7 +272,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let axTrusted = CodexAccessibilityMonitor.isTrusted()
         let axItem = NSMenuItem(
-            title: axTrusted ? "✓ 已开启 Codex 云端辅助检测" : "开启 Codex 云端辅助检测（需授权）",
+            title: axTrusted ? "✓ 已开启辅助功能（精确跳转 & 云端检测）" : "开启辅助功能（精确跳转 & 云端检测）",
             action: #selector(requestAccessibilityPermissionAction),
             keyEquivalent: ""
         )
@@ -342,6 +343,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     self.coordinator.dockMode = .topIsland
                 }
                 self.applyPanelLayout(immediate: true)
+            }
+            .store(in: &cancellables)
+    }
+
+    private func observeWorkspaceChanges() {
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        wsCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)
+            .merge(with: wsCenter.publisher(for: NSWorkspace.activeSpaceDidChangeNotification))
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.coordinator.refreshNow()
+                if self.islandPanel.isVisible {
+                    self.islandPanel.orderFrontRegardless()
+                }
             }
             .store(in: &cancellables)
     }

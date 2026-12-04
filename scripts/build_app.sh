@@ -55,6 +55,8 @@ cat > "$CONTENTS_DIR/Info.plist" << 'PLIST'
     <string>14.0</string>
     <key>LSUIElement</key>
     <true/>
+    <key>NSAppSleepDisabled</key>
+    <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>

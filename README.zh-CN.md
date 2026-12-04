@@ -1,4 +1,4 @@
-[English](./README.md) | **简体中文**
+[English](./README.md) | **简体中文** | [更新日志](./CHANGELOG.md)
 
 # 🏝️ AI 灵动岛（AINotchIsland）
 

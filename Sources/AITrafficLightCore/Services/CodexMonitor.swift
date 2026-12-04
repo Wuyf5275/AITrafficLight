@@ -4,6 +4,8 @@ public final class CodexMonitor: @unchecked Sendable {
     public let baseDirectory: URL
     private let sqliteReader: SQLiteReader
     private let tailReader: TailFileReader
+    private let cacheLock = NSLock()
+    private var lastSuccessfulResults: [ObservedConversation] = []
 
     public init(
         baseDirectory: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex", isDirectory: true),
@@ -35,7 +37,12 @@ public final class CodexMonitor: @unchecked Sendable {
         ORDER BY updated_at DESC
         LIMIT 35
         """
-        let rows = sqliteReader.query(databasePath: dbPath, sql: sql)
+        guard let rows = sqliteReader.queryOptional(databasePath: dbPath, sql: sql) else {
+            cacheLock.lock()
+            let cached = lastSuccessfulResults
+            cacheLock.unlock()
+            return cached
+        }
         var results: [ObservedConversation] = []
         results.reserveCapacity(rows.count)
 
@@ -89,6 +96,9 @@ public final class CodexMonitor: @unchecked Sendable {
             ))
         }
 
+        cacheLock.lock()
+        lastSuccessfulResults = results
+        cacheLock.unlock()
         return results
     }
 

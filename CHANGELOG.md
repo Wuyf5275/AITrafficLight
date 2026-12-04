@@ -1,0 +1,105 @@
+[English](#english) | [简体中文](#简体中文)
+
+# 📋 Changelog / 更新日志
+
+---
+
+<a id="english"></a>
+
+## English
+
+### 2026-12-04
+
+#### Keep Lights Lit Across Idle WAL Checkpoints & Space Switches (`5c41e6f`)
+- **Problem**:
+  - When Antigravity or Codex went idle and SQLite checkpointed/closed, the WAL companion files (`-shm` / `-wal`) were removed from disk. Plain `SQLITE_OPEN_READONLY` then failed `sqlite3_prepare_v2` with `SQLITE_CANTOPEN (14)`, returning empty results so unread green lights vanished until a new conversation write recreated `-shm`/`-wal`.
+  - Switching macOS Spaces temporarily hid Codex's window from Accessibility queries, causing Codex Cloud (`☁️`) lights to disappear until switching back.
+- **Fix**:
+  - Added `SQLiteReader.queryOptional` with a strict read-only URI fallback (`?mode=ro&immutable=1`) when `-wal` is absent or empty (zero bytes).
+  - Retained the last valid conversation snapshot in `AntigravityMonitor` and `CodexMonitor` whenever a transient DB read error (`nil`) occurs.
+  - Retained the last non-empty `CodexAccessibilityMonitor` sidebar snapshot while `ChatGPT.app` remains running across Space switches.
+
+#### Exact Conversation Jumping for Antigravity, Claude Code & Codex (`850253c`)
+- **Problem**:
+  - Clicking an **Antigravity (Gemini)** task sent an unimplemented `antigravity://conversation/<id>` URL, bringing Antigravity forward without opening the target conversation.
+  - Clicking a **Claude Code** CLI session (bare UUID) sent `claude://code/continue?session=<uuid>`, which Claude Desktop rejected because `/continue` and `/needs-input` only accept `local_*` IDs or `last`.
+  - **Codex** Accessibility sidebar jumping only checked `windows.first` and exact titles, missing truncated sidebar titles or multi-window setups.
+- **Fix**:
+  - Added `AntigravityAccessibilityJumper` to scan `AXStandardWindow`/main windows and `AXPress` the sidebar `AXLink` matching `AXURL` `/c/<id>` (with title-prefix fallback).
+  - Routed Claude sessions accurately by ID format: `claude://resume?session=<uuid>` for CLI UUIDs, `claude://code/(needs-input|continue)?session=local_*` for desktop local IDs, and `claude://code/<id>` for `cse_`/`session_` IDs.
+  - Hardened `CodexAccessibilityMonitor.focusSidebarConversation` with multi-window scanning, `AXRaise`/`AXScrollToVisible`, and truncated-title matching as a fallback to `codex://threads/<id>` and for Cloud (`ax:`) threads.
+
+#### macOS Accessibility Setup & Update Refresh Guide (`08444f5`, `6820347`)
+- **Problem**:
+  - Users installing or updating from GitHub needed clear instructions on enabling Accessibility permission and refreshing it after rebuilds.
+- **Fix**:
+  - Added step-by-step Accessibility instructions in `README.md` and `README.zh-CN.md`, explicitly noting that after `git pull` + `./scripts/build_app.sh` updates, toggling the switch off and back on does **not** work due to ad-hoc code-signature changes — users must remove (`-`) the old entry and re-add (`+`) `/Applications/AITrafficLight.app`.
+
+#### Prevent macOS App Nap & Accessibility IPC Hangs (`3e29086`)
+- **Problem**:
+  - macOS App Nap could pause background polling while working in other apps, and synchronous AX calls could stall if a target app was busy.
+- **Fix**:
+  - Disabled App Nap (`NSAppSleepDisabled = true` + `ProcessInfo.beginActivity`), moved polling to a background `DispatchSourceTimer`, added `250ms` AX messaging timeouts and a `400ms` tree-walk deadline, and added instant refresh on app/Space switches.
+
+#### Dark Smoked-Glass Contrast on Light Backgrounds (`43d6aea`)
+- **Problem**:
+  - The drawer looked washed out and hard to read over white/light windows.
+- **Fix**:
+  - Forced `.darkAqua` appearance on panels and `VisualEffectView`, deepened the smoked-glass backdrop, and increased text/badge contrast.
+
+#### Codex Cloud (`☁️`) Monitoring & Async Input Red State (`c09624f`, `55976b4`)
+- **Problem**:
+  - Codex Cloud (`☁️`) threads have no local rollout logs, and `request_user_input_async` returned an immediate `{"accepted":true}` ack that cleared the Red state prematurely.
+- **Fix**:
+  - Added `CodexAccessibilityMonitor` to detect Cloud (`☁️`) red/yellow/green states from the Codex sidebar, kept async user-input prompts Red until user reply or completion, and renamed the Red filter to **待处理**.
+
+---
+
+<a id="简体中文"></a>
+
+## 简体中文
+
+### 2026-12-04
+
+#### 修复数据库闲置或切换桌面空间后灯光突然熄灭（`5c41e6f`）
+- **问题**：
+  - Antigravity / Codex 进入闲置并完成 SQLite WAL checkpoint 后，会删除伴随的 `-shm` / `-wal` 文件；此时普通只读模式（`SQLITE_OPEN_READONLY`）在 `sqlite3_prepare_v2` 会报 `14 (SQLITE_CANTOPEN)` 错误并返回空列表，导致未读绿灯突然熄灭，直到下次发起对话重新写入数据库才恢复亮灯。
+  - 切换 macOS 桌面空间时暂时读不到 Codex 窗口，也会让 Codex 云端（`☁️`）灯短暂消失。
+- **修复**：
+  - 在 `SQLiteReader.queryOptional` 中新增兜底：当 `-wal` 不存在或为空时自动改用只读 URI `?mode=ro&immutable=1` 读取，不触发 `-shm` 报错。
+  - `AntigravityMonitor` 与 `CodexMonitor` 在遇到瞬时数据库读取失败（返回 `nil`）时保留上一次有效任务快照。
+  - `CodexAccessibilityMonitor` 在 `ChatGPT.app` 仍运行但切换空间一时读不到侧边栏时，保留上一次非空侧边栏快照。
+
+#### 修复 Gemini (Antigravity)、Claude Code 与 Codex 点击直达对应对话（`850253c`）
+- **问题**：
+  - 点击 **Gemini (Antigravity)** 任务发送了应用未实现的 `antigravity://conversation/<id>`，只能把应用切到前台、不会切到对应对话。
+  - 点击 **Claude Code** 本地 CLI 会话（裸 UUID）发送了 `claude://code/continue?session=<uuid>`，但桌面端只接受 `local_*` 或 `last`。
+  - **Codex** 辅助功能点击侧边栏仅扫描首个窗口且要求标题完全一致，标题截断或多窗口时会漏点。
+- **修复**：
+  - 新增 `AntigravityAccessibilityJumper`，遍历 `AXStandardWindow` / 主窗口，匹配 `AXURL` 中的 `/c/<id>` 并执行 `AXPress`（支持标题前缀兜底）。
+  - 按会话 ID 格式精准路由 Claude 深链：裸 UUID 走 `claude://resume?session=<uuid>`，`local_*` 走 `/needs-input` 或 `/continue`，`cse_`/`session_` 走 `claude://code/<id>`。
+  - 加固 `CodexAccessibilityMonitor.focusSidebarConversation`，支持多窗口扫描、`AXRaise` / `AXScrollToVisible` 与截断标题匹配。
+
+#### 完善 macOS 辅助功能开启与更新刷新指引（`08444f5`、`6820347`）
+- **问题**：
+  - 其他用户拉取更新并重编译后，仅在辅助功能列表关掉开关再打开会导致权限依然失效。
+- **修复**：
+  - 在中英文 README 中补充完整步骤，并明确说明：`git pull` 重新编译后会改变 ad-hoc 签名哈希，必须先点 **`-`** 删除旧条目再点 **`+`** 重新添加 `/Applications/AITrafficLight.app`。
+
+#### 修复后台 App Nap 休眠与辅助功能 IPC 卡顿（`3e29086`）
+- **问题**：
+  - 切到其他软件工作时后台轮询可能被 macOS App Nap 降频，目标应用卡顿时 AX 调用可能阻塞。
+- **修复**：
+  - 配置 `NSAppSleepDisabled = true` 与 `ProcessInfo.beginActivity` 防休眠，改用后台 `DispatchSourceTimer` 轮询，增加 `250ms` AX 超时与 `400ms` 遍历上限，并在切换应用/桌面空间时立即刷新。
+
+#### 优化浅色/白色屏幕背景下的弹窗对比度（`43d6aea`）
+- **问题**：
+  - 在纯白背景下弹窗毛玻璃会泛白、文字不清。
+- **修复**：
+  - 强制所有浮窗与 `VisualEffectView` 使用 `.darkAqua` 深色外观并加深烟熏玻璃底色，提高文字与标签对比度。
+
+#### 新增 Codex 云端（`☁️`）监控与异步提问保持红灯（`c09624f`、`55976b4`）
+- **问题**：
+  - Codex 云端（`☁️`）会话没有本地 rollout 日志，且异步提问工具会立即返回 `{"accepted":true}` 导致红灯误消。
+- **修复**：
+  - 新增 `CodexAccessibilityMonitor` 读取 Codex 侧边栏云端状态；对异步提问保持红灯直到用户回复或任务完成；红灯筛选标签统一命名为「待处理」。

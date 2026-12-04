@@ -748,7 +748,7 @@ struct DynamicIslandView: View {
                     Circle()
                         .fill(coordinator.isAccessibilityTrusted ? IslandMood.done.accentColor : Color.orange)
                         .frame(width: 5.5, height: 5.5)
-                    Text(coordinator.isAccessibilityTrusted ? "云端已开" : "开云端检测")
+                    Text(coordinator.isAccessibilityTrusted ? "辅助已开" : "开辅助权限")
                         .font(.system(size: 10.2, weight: .medium))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: true)
@@ -760,7 +760,7 @@ struct DynamicIslandView: View {
                 .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.65))
             }
             .buttonStyle(.plain)
-            .help("授予辅助功能权限后可监控 Codex 云端对话")
+            .help("授予辅助功能权限后，支持 Antigravity 精确跳转具体对话与 Codex 云端对话检测（每次重新打包更新后需在系统设置中先点「-」删除再点「+」重新添加）")
 
             Spacer(minLength: 2)
 

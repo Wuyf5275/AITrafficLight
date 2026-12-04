@@ -4,6 +4,8 @@ public final class AntigravityMonitor: @unchecked Sendable {
     public let baseDirectory: URL
     private let sqliteReader: SQLiteReader
     private let tailReader: TailFileReader
+    private let cacheLock = NSLock()
+    private var lastSuccessfulResults: [ObservedConversation] = []
 
     public init(
         baseDirectory: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".gemini/antigravity", isDirectory: true),
@@ -25,7 +27,12 @@ public final class AntigravityMonitor: @unchecked Sendable {
         ORDER BY last_modified_time DESC
         LIMIT 40
         """
-        let rows = sqliteReader.query(databasePath: dbPath, sql: sql)
+        guard let rows = sqliteReader.queryOptional(databasePath: dbPath, sql: sql) else {
+            cacheLock.lock()
+            let cached = lastSuccessfulResults
+            cacheLock.unlock()
+            return cached
+        }
         var results: [ObservedConversation] = []
         results.reserveCapacity(rows.count)
 
@@ -94,6 +101,9 @@ public final class AntigravityMonitor: @unchecked Sendable {
             ))
         }
 
+        cacheLock.lock()
+        lastSuccessfulResults = results
+        cacheLock.unlock()
         return results
     }
 
