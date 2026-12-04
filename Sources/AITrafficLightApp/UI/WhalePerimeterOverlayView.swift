@@ -98,10 +98,9 @@ enum IslandExcursionClock {
     }
 
     /// Whether the left-wing compact box should hide the main character sprite and show the cozy "away" marker
-    /// instead (so there is NEVER a duplicate character while out running laps!).
-    /// DeepSeek keeps its cyber girl inside the left wing while the blue whale swims out for 2 laps.
+    /// instead (so there is NEVER a duplicate character while out running/dancing laps across all 5 skins!).
     static func hidesLeftWingPet(at t: Double, mood: IslandMood, theme: IslandTheme) -> Bool {
-        guard theme != .deepseekWhale else { return false }
+        _ = theme
         return phase(at: t, mood: mood).isOutside
     }
 }
@@ -1230,7 +1229,13 @@ private func drawClaudeExcursion(
     }
 }
 
-// MARK: - 5. DeepSeek 大肥鱼: Cyber Girl Stays in Left Wing + Chubby Blue Whale Swims Out for 2 Laps & Dives Back In!
+// MARK: - 5. DeepSeek 大肥鱼: Cyber Girl Hops Out -> Runs with Neon Data Ribbon -> Cyber Idol Dance Break (♪ ♫) -> Encore -> Hops Back In!
+
+private enum DeepSeekGirlExcursionAction {
+    case hopPortal(progress: Double, isExit: Bool)
+    case run(facing: CGFloat)
+    case dance(progress: Double)
+}
 
 private func drawWhaleExcursion(
     ctx: inout GraphicsContext,
@@ -1241,358 +1246,233 @@ private func drawWhaleExcursion(
     isExpanded: Bool,
     poke: Double
 ) {
-    let total = sampler.totalLength
-    let baseHug: CGFloat = isExpanded ? 7.2 : 6.2
-    let waveFreq = 4.8
-    let waveAmp: CGFloat = 2.2
-    let tailFreq = 10.8
-    let trailLen = min(122, total * 0.36)
-    let primaryGlow = Color(red: 0.24, green: 0.86, blue: 1.0)
-    let secondaryGlow = Color(red: 0.25, green: 0.46, blue: 1.0)
-    let sparkleColor = Color(red: 0.66, green: 0.96, blue: 1.0)
-    let whaleLen: CGFloat = isExpanded ? 30 : 26
-    let whaleHeight: CGFloat = isExpanded ? 18.5 : 16.0
+    let xMin = sampler.xLeft + max(10, sampler.radius * 0.65)
+    let xMax = sampler.xRight - max(10, sampler.radius * 0.65)
+    let span = max(40, xMax - xMin)
+    let girlSize: CGFloat = isExpanded ? 35 : 31
+    let groundY = sampler.yBottom + (isExpanded ? 32.0 : 29.5)
+    let restY = groundY - girlSize * 0.48
+    let homeFrac = min(max((leftHome.x - xMin) / span, 0.06), 0.22)
+    let startPt = CGPoint(x: xMin + homeFrac * span, y: restY)
 
-    let startDist = min(total * 0.12, sampler.lenLeftVert + sampler.lenLeftArc + 28)
-    let startSample = sampler.sample(at: startDist)
-    let startPt = startSample.offset(outward: baseHug)
+    let primaryCyan = Color(red: 0.24, green: 0.86, blue: 1.0)
+    let electricBlue = Color(red: 0.25, green: 0.46, blue: 1.0)
+    let neonMint = Color(red: 0.36, green: 0.96, blue: 0.86)
+
+    var center = startPt
+    var spriteSize = girlSize
+    var action: DeepSeekGirlExcursionAction
 
     switch phase {
     case .atHome:
         return
-
     case .exiting(let p):
         let e = CGFloat(smoothStep(p))
-        let pt = CGPoint(
+        let arc = CGFloat(sin(p * .pi)) * 9.5
+        center = CGPoint(
             x: leftHome.x + (startPt.x - leftHome.x) * e,
-            y: leftHome.y + (startPt.y - leftHome.y) * e + CGFloat(sin(p * .pi)) * 4.0
+            y: leftHome.y + (startPt.y - leftHome.y) * e - arc
         )
-        let s = 0.45 + 0.55 * e
-        drawPortalSparklePuff(ctx: &ctx, at: leftHome, progress: p, color: primaryGlow)
-        drawChubbyDeepSeekWhale(
-            ctx: &ctx,
-            center: pt,
-            angle: 0.28 * Double(1.0 - e),
-            dir: 1,
-            length: whaleLen * s,
-            height: whaleHeight * s,
-            t: t,
-            tailFreq: tailFreq,
-            glowColor: primaryGlow,
-            poke: poke
-        )
+        spriteSize = (isExpanded ? 30 : 27) + (girlSize - (isExpanded ? 30 : 27)) * e
+        action = .hopPortal(progress: p, isExit: true)
+        drawPortalSparklePuff(ctx: &ctx, at: leftHome, progress: p, color: primaryCyan)
 
     case .returning(let p):
         let e = CGFloat(smoothStep(p))
-        let pt = CGPoint(
+        let arc = CGFloat(sin(p * .pi)) * 10.0
+        center = CGPoint(
             x: startPt.x + (leftHome.x - startPt.x) * e,
-            y: startPt.y + (leftHome.y - startPt.y) * e - CGFloat(sin(p * .pi)) * 5.0
+            y: startPt.y + (leftHome.y - startPt.y) * e - arc
         )
-        let s = 1.0 - 0.55 * e
-        drawPortalSparklePuff(ctx: &ctx, at: leftHome, progress: p, color: primaryGlow, isReturnLanding: true)
-        drawChubbyDeepSeekWhale(
-            ctx: &ctx,
-            center: pt,
-            angle: -0.28 * Double(e),
-            dir: -1,
-            length: whaleLen * s,
-            height: whaleHeight * s,
-            t: t,
-            tailFreq: tailFreq,
-            glowColor: primaryGlow,
-            poke: poke
-        )
+        spriteSize = girlSize - (girlSize - (isExpanded ? 30 : 27)) * e
+        action = .hopPortal(progress: p, isExit: false)
+        drawPortalSparklePuff(ctx: &ctx, at: leftHome, progress: p, color: primaryCyan, isReturnLanding: true)
 
     case .roaming(let p, _):
-        // Smooth 2-lap swim: 0..0.25 (left->right), 0.25..0.50 (right->left), 0.50..0.75 (left->right), 0.75..1.00 (right->left)!
-        let lapAngle = p * 4.0 * .pi
-        let norm = 0.5 - 0.5 * cos(lapAngle)
-        let minFrac = startDist / total
-        let maxFrac: CGFloat = 0.96
-        let u = minFrac + CGFloat(norm) * (maxFrac - minFrac)
-        let dist = u * total
-        let dir: CGFloat = sin(lapAngle) >= 0 ? 1.0 : -1.0
-        let swimWave = CGFloat(sin(t * waveFreq)) * waveAmp + CGFloat(sin(poke * .pi)) * 3.5
-
-        drawWhaleRimShimmer(ctx: &ctx, sampler: sampler, whaleDist: dist, dir: dir, trailLen: trailLen, primary: primaryGlow, secondary: secondaryGlow)
-        drawWhaleOceanWake(ctx: &ctx, sampler: sampler, whaleDist: dist, dir: dir, trailLen: trailLen, baseHug: baseHug, waveFreq: waveFreq, waveAmp: waveAmp, primary: primaryGlow, secondary: secondaryGlow, sparkle: sparkleColor, t: t)
-
-        let whaleSample = sampler.sample(at: dist)
-        let whaleCenter = whaleSample.offset(outward: baseHug + swimWave)
-        let pitchWobble = sin(t * waveFreq - 0.6) * 0.11 * Double(dir)
-
-        drawChubbyDeepSeekWhale(
-            ctx: &ctx,
-            center: whaleCenter,
-            angle: whaleSample.forwardAngle + pitchWobble,
-            dir: dir,
-            length: whaleLen,
-            height: whaleHeight,
-            t: t,
-            tailFreq: tailFreq,
-            glowColor: primaryGlow,
-            poke: poke
-        )
-    }
-}
-
-private func drawWhaleRimShimmer(
-    ctx: inout GraphicsContext,
-    sampler: IslandPerimeterSampler,
-    whaleDist: CGFloat,
-    dir: CGFloat,
-    trailLen: CGFloat,
-    primary: Color,
-    secondary: Color
-) {
-    let steps = 32
-    let leadLen: CGFloat = 20
-    let startD = min(max(0, whaleDist - dir * trailLen), sampler.totalLength)
-    let endD = min(max(0, whaleDist + dir * leadLen), sampler.totalLength)
-    guard abs(endD - startD) > 2 else { return }
-
-    var rimPath = Path()
-    var firstPt = CGPoint.zero
-    var lastPt = CGPoint.zero
-    for i in 0...steps {
-        let frac = CGFloat(i) / CGFloat(steps)
-        let d = startD + (endD - startD) * frac
-        let pt = sampler.sample(at: d).offset(outward: 0.5)
-        if i == 0 {
-            rimPath.move(to: pt)
-            firstPt = pt
+        // 15.3s Run & Cyber-Idol Dance show across the entire Dynamic Island:
+        // 1) Cyber dash left -> center-right -> 2) Idol dance break with neon stage & music notes
+        // 3) Cyber dash right -> left -> 4) Mini encore dance -> 5) Quick step to return launch!
+        let rightStage: CGFloat = 0.78
+        if p < 0.22 {
+            let f = smoothStep(p / 0.22)
+            let x = homeFrac + CGFloat(f) * (rightStage - homeFrac)
+            center = CGPoint(x: xMin + x * span, y: restY)
+            action = .run(facing: 1)
+        } else if p < 0.48 {
+            let dp = (p - 0.22) / 0.26
+            // Cute slight rhythmic side-step while dancing on stage!
+            let sideStep = CGFloat(sin(dp * .pi * 4.0)) * 5.0
+            center = CGPoint(x: xMin + rightStage * span + sideStep, y: restY)
+            action = .dance(progress: dp)
+        } else if p < 0.70 {
+            let f = smoothStep((p - 0.48) / 0.22)
+            let x = rightStage - CGFloat(f) * (rightStage - homeFrac)
+            center = CGPoint(x: xMin + x * span, y: restY)
+            action = .run(facing: -1)
+        } else if p < 0.90 {
+            let dp = (p - 0.70) / 0.20
+            let sideStep = CGFloat(sin(dp * .pi * 3.0)) * 4.0
+            center = CGPoint(x: xMin + (homeFrac + 0.08) * span + sideStep, y: restY)
+            action = .dance(progress: dp)
         } else {
-            rimPath.addLine(to: pt)
+            let f = smoothStep((p - 0.90) / 0.10)
+            let x = (homeFrac + 0.08) - CGFloat(f) * 0.08
+            center = CGPoint(x: xMin + x * span, y: restY)
+            action = .run(facing: -1)
         }
-        lastPt = pt
     }
 
-    let outerGrad = Gradient(stops: [
-        .init(color: secondary.opacity(0.0), location: 0.0),
-        .init(color: secondary.opacity(0.28), location: 0.45),
-        .init(color: primary.opacity(0.42), location: 0.84),
-        .init(color: primary.opacity(0.0), location: 1.0)
-    ])
-    let coreGrad = Gradient(stops: [
-        .init(color: secondary.opacity(0.0), location: 0.0),
-        .init(color: secondary.opacity(0.55), location: 0.50),
-        .init(color: primary.opacity(0.82), location: 0.85),
-        .init(color: primary.opacity(0.0), location: 1.0)
-    ])
+    var sprite: NSImage?
+    var flipX: CGFloat = 1
+    var liftY: CGFloat = CGFloat(sin(poke * .pi)) * 9.5
+    var scaleX: CGFloat = 1.0
+    var scaleY: CGFloat = 1.0
+    var tiltRad: Double = 0
 
-    ctx.stroke(rimPath, with: .linearGradient(outerGrad, startPoint: firstPt, endPoint: lastPt), style: StrokeStyle(lineWidth: 5.0, lineCap: .round, lineJoin: .round))
-    ctx.stroke(rimPath, with: .linearGradient(coreGrad, startPoint: firstPt, endPoint: lastPt), style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
-}
+    if poke > 0.12 {
+        sprite = CompanionSpriteStore.whaleSprites[.done] ?? CompanionSpriteStore.whaleSprites[.working]
+        scaleX = 1.06
+        scaleY = 1.08
+    } else {
+        switch action {
+        case .hopPortal(let p, let isExit):
+            sprite = CompanionSpriteStore.whaleSprites[.done] ?? CompanionSpriteStore.whaleSprites[.working]
+            flipX = isExit ? 1 : -1
+            let s = CGFloat(sin(p * .pi))
+            scaleX = 1.0 - s * 0.05
+            scaleY = 1.0 + s * 0.09
+            tiltRad = (isExit ? 1.0 : -1.0) * Double(cos(p * .pi)) * 0.16
 
-private func drawWhaleOceanWake(
-    ctx: inout GraphicsContext,
-    sampler: IslandPerimeterSampler,
-    whaleDist: CGFloat,
-    dir: CGFloat,
-    trailLen: CGFloat,
-    baseHug: CGFloat,
-    waveFreq: Double,
-    waveAmp: CGFloat,
-    primary: Color,
-    secondary: Color,
-    sparkle: Color,
-    t: Double
-) {
-    let segments = 32
-    let tailStartDist = whaleDist - dir * 9.0
+        case .run(let facing):
+            sprite = CompanionSpriteStore.whaleSprites[.working] ?? CompanionSpriteStore.whaleSprites[.done]
+            flipX = facing
+            let step = CGFloat(abs(sin(t * 9.2)))
+            liftY += step * 4.2
+            scaleX = 1.0 + (1.0 - step) * 0.06 - step * 0.04
+            scaleY = 1.0 - (1.0 - step) * 0.05 + step * 0.07
+            tiltRad = Double(facing) * (0.05 + Double(sin(t * 9.2)) * 0.07)
 
-    var spine: [(pt: CGPoint, normal: CGVector, frac: CGFloat)] = []
-    spine.reserveCapacity(segments + 1)
-    for i in 0...segments {
-        let frac = CGFloat(i) / CGFloat(segments)
-        let d = tailStartDist - dir * (trailLen * frac)
-        guard d >= 0 && d <= sampler.totalLength else { break }
-        let sample = sampler.sample(at: d)
-        let wakeRipple = CGFloat(sin(t * waveFreq - Double(frac) * 5.2)) * (waveAmp * (1.0 - frac * 0.45))
-        spine.append((sample.offset(outward: baseHug + wakeRipple), sample.outwardNormal, frac))
+        case .dance:
+            // Lively rhythm-synced 2-pose cyber-idol dance alternating celebratory jump (.done) & cute wave (.attention)!
+            let beatPhase = t * 3.4
+            let beatIdx = Int(floor(beatPhase))
+            let beatFrac = beatPhase.truncatingRemainder(dividingBy: 1.0)
+            let useCheer = (beatIdx % 3 != 2)
+            sprite = useCheer
+                ? (CompanionSpriteStore.whaleSprites[.done] ?? CompanionSpriteStore.whaleSprites[.working])
+                : (CompanionSpriteStore.whaleSprites[.attention] ?? CompanionSpriteStore.whaleSprites[.done])
+            // Playful left-right mirror flip every 2 beats like idol choreography!
+            flipX = (beatIdx % 2 == 0) ? 1 : -1
+            let hop = CGFloat(abs(sin(beatFrac * .pi)))
+            liftY += hop * (isExpanded ? 7.0 : 5.8)
+            scaleX = 1.0 + (1.0 - hop) * 0.08 - hop * 0.04
+            scaleY = 1.0 - (1.0 - hop) * 0.06 + hop * 0.09
+            tiltRad = sin(t * 6.8) * 0.19
+        }
     }
 
-    if spine.count >= 2, let headPt = spine.first?.pt, let endPt = spine.last?.pt {
-        func taperedRibbonPath(maxHalfWidth: CGFloat) -> Path {
-            var upper: [CGPoint] = []
-            var lower: [CGPoint] = []
-            for node in spine {
-                let hw = maxHalfWidth * pow(1.0 - node.frac, 1.15)
-                upper.append(CGPoint(x: node.pt.x - node.normal.dx * hw, y: node.pt.y - node.normal.dy * hw))
-                lower.append(CGPoint(x: node.pt.x + node.normal.dx * hw, y: node.pt.y + node.normal.dy * hw))
+    drawBottomRimShimmer(ctx: &ctx, sampler: sampler, cx: center.x, color: primaryCyan)
+
+    // Stage floor effects when roaming
+    if case .roaming = phase {
+        switch action {
+        case .run(let facing):
+            // Silky DeepSeek cyber-cyan data wake ribbon & trailing sparkles
+            drawHorizontalWakeRibbon(
+                ctx: &ctx,
+                startX: center.x - facing * 10,
+                y: groundY - 8,
+                facing: facing,
+                length: 86,
+                minX: xMin,
+                maxX: xMax,
+                primary: primaryCyan,
+                secondary: electricBlue
+            )
+            for i in 0..<4 {
+                let ph = (t * 1.45 + Double(i) * 0.25).truncatingRemainder(dividingBy: 1.0)
+                let sx = center.x - facing * (12 + CGFloat(ph) * 68)
+                guard sx >= xMin && sx <= xMax else { continue }
+                let sy = groundY - 9 + CGFloat(sin(ph * .pi * 2 + Double(i))) * 4.5
+                let col = i % 2 == 0 ? primaryCyan : neonMint
+                drawExcursionStar(ctx: &ctx, center: CGPoint(x: sx, y: sy), radius: 2.8, color: col.opacity(sin(ph * .pi) * 0.94))
             }
-            var path = Path()
-            path.move(to: upper[0])
-            for pt in upper.dropFirst() { path.addLine(to: pt) }
-            for pt in lower.reversed() { path.addLine(to: pt) }
-            path.closeSubpath()
-            return path
+
+        case .dance:
+            // Glowing pulsing neon cyber-idol stage ring beneath her dancing feet!
+            let pulse = CGFloat(0.5 + 0.5 * sin(t * 8.0))
+            let ringW = spriteSize * (0.95 + pulse * 0.22)
+            let ringH: CGFloat = 6.5 + pulse * 1.6
+            let stageRect = CGRect(x: center.x - ringW * 0.5, y: groundY - ringH * 0.5, width: ringW, height: ringH)
+            ctx.fill(
+                Path(ellipseIn: stageRect),
+                with: .radialGradient(
+                    Gradient(colors: [primaryCyan.opacity(0.42), electricBlue.opacity(0.18), .clear]),
+                    center: CGPoint(x: center.x, y: groundY),
+                    startRadius: 1,
+                    endRadius: ringW * 0.55
+                )
+            )
+            ctx.stroke(
+                Path(ellipseIn: stageRect),
+                with: .linearGradient(
+                    Gradient(colors: [primaryCyan.opacity(0.92), neonMint.opacity(0.85), electricBlue.opacity(0.92)]),
+                    startPoint: CGPoint(x: stageRect.minX, y: groundY),
+                    endPoint: CGPoint(x: stageRect.maxX, y: groundY)
+                ),
+                lineWidth: 1.25
+            )
+            // Soft outer beat-pulse echo ring
+            let echoP = CGFloat((t * 1.9).truncatingRemainder(dividingBy: 1.0))
+            let echoW = ringW + echoP * 14
+            let echoH = ringH + echoP * 4
+            ctx.stroke(
+                Path(ellipseIn: CGRect(x: center.x - echoW * 0.5, y: groundY - echoH * 0.5, width: echoW, height: echoH)),
+                with: .color(primaryCyan.opacity(Double(1.0 - echoP) * 0.65)),
+                lineWidth: 1.0
+            )
+
+        case .hopPortal:
+            break
         }
 
+        // Ground shadow
+        let sScale = max(0.45, 1.0 - liftY / 20.0)
         ctx.fill(
-            taperedRibbonPath(maxHalfWidth: 4.4),
-            with: .linearGradient(
-                Gradient(stops: [
-                    .init(color: primary.opacity(0.42), location: 0.0),
-                    .init(color: secondary.opacity(0.25), location: 0.55),
-                    .init(color: secondary.opacity(0.0), location: 1.0)
-                ]),
-                startPoint: headPt,
-                endPoint: endPt
-            )
-        )
-        ctx.fill(
-            taperedRibbonPath(maxHalfWidth: 1.55),
-            with: .linearGradient(
-                Gradient(stops: [
-                    .init(color: Color.white.opacity(0.72), location: 0.0),
-                    .init(color: primary.opacity(0.78), location: 0.35),
-                    .init(color: primary.opacity(0.0), location: 1.0)
-                ]),
-                startPoint: headPt,
-                endPoint: endPt
-            )
+            Path(ellipseIn: CGRect(x: center.x - 9 * sScale, y: groundY - 1.8, width: 18 * sScale, height: 3.4)),
+            with: .color(Color.black.opacity(0.24 * Double(sScale)))
         )
     }
 
-    // Floating ocean bubbles & cyber sparkles
-    for i in 0..<7 {
-        let cycle = (t * 1.05 + Double(i) / 7.0).truncatingRemainder(dividingBy: 1.0)
-        let frac = CGFloat(cycle)
-        let d = tailStartDist - dir * (trailLen * (0.08 + frac * 0.92))
-        guard d >= 0 && d <= sampler.totalLength else { continue }
-        let sample = sampler.sample(at: d)
-        let pt = sample.offset(outward: baseHug + CGFloat(sin(Double(i) * 2.7 + t * 2.1)) * 3.8 + frac * 2.6)
-        let alpha = sin(cycle * .pi) * 0.92
-
-        if i % 3 == 0 {
-            drawExcursionStar(ctx: &ctx, center: pt, radius: 2.4 + (1.0 - frac) * 1.4, color: sparkle.opacity(alpha))
-        } else {
-            let br: CGFloat = 1.6 + CGFloat(i % 3) * 0.65
-            let rect = CGRect(x: pt.x - br, y: pt.y - br, width: br * 2, height: br * 2)
-            ctx.fill(Path(ellipseIn: rect), with: .color(primary.opacity(alpha * 0.30)))
-            ctx.stroke(Path(ellipseIn: rect), with: .color(Color.white.opacity(alpha * 0.82)), lineWidth: 0.7)
-            ctx.fill(Path(ellipseIn: CGRect(x: pt.x - br * 0.45, y: pt.y - br * 0.45, width: br * 0.55, height: br * 0.55)), with: .color(Color.white.opacity(alpha * 0.92)))
+    // Draw DeepSeek Cyber Girl crisp die-cut sprite
+    let drawY = center.y - liftY
+    if let img = sprite {
+        let resolved = ctx.resolve(Image(nsImage: img))
+        ctx.drawLayer { layer in
+            layer.translateBy(x: center.x, y: drawY)
+            layer.rotate(by: .radians(tiltRad))
+            layer.scaleBy(x: flipX * scaleX, y: scaleY)
+            layer.draw(resolved, in: CGRect(x: -spriteSize * 0.5, y: -spriteSize * 0.5, width: spriteSize, height: spriteSize))
         }
     }
-}
 
-private func drawChubbyDeepSeekWhale(
-    ctx: inout GraphicsContext,
-    center: CGPoint,
-    angle: Double,
-    dir: CGFloat,
-    length: CGFloat,
-    height: CGFloat,
-    t: Double,
-    tailFreq: Double,
-    glowColor: Color,
-    poke: Double
-) {
-    let tailSwing = CGFloat(sin(t * tailFreq)) * 0.24
-    let finFlap = CGFloat(sin(t * tailFreq - 0.9)) * 0.26
-    let squash = 1.0 + CGFloat(sin(t * tailFreq * 0.5)) * 0.035 + CGFloat(sin(poke * .pi)) * 0.12
-
-    ctx.drawLayer { layer in
-        layer.translateBy(x: center.x, y: center.y)
-        layer.rotate(by: .radians(angle))
-        layer.scaleBy(x: dir * squash, y: 1.0 / sqrt(squash))
-
-        let w = length
-        let h = height
-
-        // Luminous outer aura
-        layer.fill(
-            Path(ellipseIn: CGRect(x: -w * 0.58, y: -h * 0.64, width: w * 1.18, height: h * 1.28)),
-            with: .radialGradient(
-                Gradient(colors: [glowColor.opacity(0.54), Color(red: 0.18, green: 0.44, blue: 1.0).opacity(0.18), Color.clear]),
-                center: .zero,
-                startRadius: 2,
-                endRadius: w * 0.66
-            )
-        )
-
-        // Swishing split whale tail
-        layer.drawLayer { tailCtx in
-            tailCtx.translateBy(x: -w * 0.34, y: h * 0.02)
-            tailCtx.rotate(by: .radians(Double(tailSwing)))
-            var tail = Path()
-            tail.move(to: CGPoint(x: 0, y: -h * 0.14))
-            tail.addCurve(to: CGPoint(x: -w * 0.24, y: -h * 0.42), control1: CGPoint(x: -w * 0.10, y: -h * 0.34), control2: CGPoint(x: -w * 0.18, y: -h * 0.48))
-            tail.addQuadCurve(to: CGPoint(x: -w * 0.14, y: -h * 0.02), control: CGPoint(x: -w * 0.26, y: -h * 0.16))
-            tail.addQuadCurve(to: CGPoint(x: -w * 0.22, y: h * 0.34), control: CGPoint(x: -w * 0.25, y: h * 0.16))
-            tail.addCurve(to: CGPoint(x: 0, y: h * 0.14), control1: CGPoint(x: -w * 0.15, y: h * 0.40), control2: CGPoint(x: -w * 0.08, y: h * 0.26))
-            tail.closeSubpath()
-            tailCtx.fill(tail, with: .linearGradient(Gradient(colors: [Color(red: 0.38, green: 0.72, blue: 1.0), Color(red: 0.16, green: 0.40, blue: 0.94)]), startPoint: CGPoint(x: 0, y: -h * 0.4), endPoint: CGPoint(x: -w * 0.2, y: h * 0.35)))
-            tailCtx.stroke(tail, with: .color(Color(red: 0.09, green: 0.20, blue: 0.56).opacity(0.75)), lineWidth: 0.85)
-        }
-
-        // Plump chubby whale body
-        var body = Path()
-        body.move(to: CGPoint(x: -w * 0.38, y: 0))
-        body.addCurve(to: CGPoint(x: w * 0.44, y: -h * 0.04), control1: CGPoint(x: -w * 0.18, y: -h * 0.62), control2: CGPoint(x: w * 0.40, y: -h * 0.64))
-        body.addCurve(to: CGPoint(x: w * 0.14, y: h * 0.44), control1: CGPoint(x: w * 0.48, y: h * 0.26), control2: CGPoint(x: w * 0.34, y: h * 0.44))
-        body.addCurve(to: CGPoint(x: -w * 0.38, y: 0), control1: CGPoint(x: -w * 0.08, y: h * 0.44), control2: CGPoint(x: -w * 0.26, y: h * 0.24))
-        body.closeSubpath()
-
-        layer.fill(
-            body,
-            with: .linearGradient(
-                Gradient(colors: [Color(red: 0.44, green: 0.78, blue: 1.0), Color(red: 0.22, green: 0.50, blue: 1.0), Color(red: 0.14, green: 0.34, blue: 0.88)]),
-                startPoint: CGPoint(x: w * 0.1, y: -h * 0.52),
-                endPoint: CGPoint(x: 0, y: h * 0.46)
-            )
-        )
-
-        layer.drawLayer { bellyLayer in
-            bellyLayer.clip(to: body)
-            var belly = Path()
-            belly.move(to: CGPoint(x: w * 0.46, y: h * 0.18))
-            belly.addQuadCurve(to: CGPoint(x: -w * 0.18, y: h * 0.26), control: CGPoint(x: w * 0.14, y: h * 0.10))
-            belly.addLine(to: CGPoint(x: -w * 0.24, y: h * 0.52))
-            belly.addLine(to: CGPoint(x: w * 0.50, y: h * 0.52))
-            belly.closeSubpath()
-            bellyLayer.fill(belly, with: .linearGradient(Gradient(colors: [Color(red: 0.94, green: 0.98, blue: 1.0), Color(red: 0.76, green: 0.89, blue: 1.0)]), startPoint: CGPoint(x: 0, y: h * 0.12), endPoint: CGPoint(x: 0, y: h * 0.48)))
-            bellyLayer.fill(Path(ellipseIn: CGRect(x: -w * 0.04, y: -h * 0.42, width: w * 0.34, height: h * 0.18)), with: .color(Color.white.opacity(0.38)))
-        }
-
-        layer.stroke(body, with: .color(Color(red: 0.08, green: 0.19, blue: 0.54).opacity(0.84)), lineWidth: 0.9)
-        layer.stroke(body, with: .color(Color.white.opacity(0.32)), lineWidth: 0.45)
-
-        // Side fin
-        layer.drawLayer { finCtx in
-            finCtx.translateBy(x: w * 0.04, y: h * 0.18)
-            finCtx.rotate(by: .radians(Double(finFlap) + 0.22))
-            let fin = Path(ellipseIn: CGRect(x: -w * 0.12, y: -h * 0.06, width: w * 0.17, height: h * 0.22))
-            finCtx.fill(fin, with: .color(Color(red: 0.24, green: 0.54, blue: 1.0)))
-            finCtx.stroke(fin, with: .color(Color(red: 0.08, green: 0.20, blue: 0.56).opacity(0.75)), lineWidth: 0.75)
-        }
-
-        // Cute starry eye, rosy cheek & smile
-        let eyeX = w * 0.21
-        let eyeY = -h * 0.03
-        let er: CGFloat = 1.95
-        layer.fill(Path(ellipseIn: CGRect(x: eyeX - er, y: eyeY - er, width: er * 2, height: er * 2)), with: .color(Color(red: 0.06, green: 0.10, blue: 0.26)))
-        layer.fill(Path(ellipseIn: CGRect(x: eyeX - er * 0.55, y: eyeY - er * 0.65, width: er * 0.85, height: er * 0.85)), with: .color(.white))
-        layer.fill(Path(ellipseIn: CGRect(x: eyeX - 2.6, y: eyeY + 2.0, width: 3.6, height: 2.0)), with: .color(Color(red: 1.0, green: 0.56, blue: 0.72).opacity(0.62)))
-        var smile = Path()
-        smile.move(to: CGPoint(x: w * 0.28, y: h * 0.14))
-        smile.addQuadCurve(to: CGPoint(x: w * 0.40, y: h * 0.10), control: CGPoint(x: w * 0.35, y: h * 0.20))
-        layer.stroke(smile, with: .color(Color(red: 0.10, green: 0.22, blue: 0.52).opacity(0.85)), style: StrokeStyle(lineWidth: 0.9, lineCap: .round))
-
-        // Blowhole water-spout droplets
-        let spoutPhase = (t * 0.95).truncatingRemainder(dividingBy: 1.0)
-        if spoutPhase < 0.58 || poke > 0.1 {
-            let p = CGFloat(min(1.0, spoutPhase / 0.58))
-            let alpha = sin(Double(p) * .pi) * 0.94
-            let baseX = w * 0.14
-            let baseY = -h * 0.44
-            for side in [-1.0, 1.0] {
-                let sgn = CGFloat(side)
-                let dx = sgn * (1.8 + p * 4.2)
-                let dy = -(1.8 + p * 5.0 - p * p * 1.4)
-                let dr: CGFloat = 1.65 - p * 0.55
-                layer.fill(Path(ellipseIn: CGRect(x: baseX + dx - dr, y: baseY + dy - dr, width: dr * 2, height: dr * 2)), with: .color(Color(red: 0.58, green: 0.94, blue: 1.0).opacity(alpha)))
+    // Floating luminous ♪ ♫ music notes & neon sparkles during dance break!
+    if case .dance = action {
+        let notes = ["♪", "♫", "✦", "♪"]
+        for i in 0..<notes.count {
+            let ph = (t * 1.25 + Double(i) * 0.25).truncatingRemainder(dividingBy: 1.0)
+            let side: CGFloat = (i % 2 == 0) ? -1 : 1
+            let nx = center.x + side * (11 + CGFloat(i / 2) * 5) + CGFloat(sin(ph * .pi * 2 + Double(i))) * 3.0
+            let ny = drawY - spriteSize * 0.22 - CGFloat(ph) * 13.0
+            let alpha = sin(ph * .pi) * 0.95
+            let col = i % 2 == 0 ? primaryCyan : neonMint
+            if notes[i] == "✦" {
+                drawExcursionStar(ctx: &ctx, center: CGPoint(x: nx, y: ny), radius: 2.8, color: Color.white.opacity(alpha))
+            } else {
+                let noteText = Text(notes[i])
+                    .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(col.opacity(alpha))
+                ctx.draw(noteText, at: CGPoint(x: nx, y: ny))
             }
         }
     }

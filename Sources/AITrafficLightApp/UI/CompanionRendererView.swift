@@ -431,7 +431,38 @@ struct CompanionRendererView: View {
             }
 
         case .deepseekWhale:
-            break
+            // Glowing rotating DeepSeek neon halo ring + floating ♪ note inside left box while she runs & dances outside!
+            let cx = w * 0.5
+            let cy = s * 0.54 + CGFloat(sin(t * 2.8)) * 1.0
+            let glowR: CGFloat = 12.5
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.72, width: glowR * 2, height: glowR * 1.44)),
+                with: .radialGradient(
+                    Gradient(colors: [Color(red: 0.24, green: 0.82, blue: 1.0).opacity(0.32), .clear]),
+                    center: CGPoint(x: cx, y: cy),
+                    startRadius: 1,
+                    endRadius: glowR
+                )
+            )
+            let haloRect = CGRect(x: cx - 9.0, y: cy - 3.6, width: 18.0, height: 7.2)
+            ctx.stroke(
+                Path(ellipseIn: haloRect),
+                with: .linearGradient(
+                    Gradient(colors: [Color(red: 0.24, green: 0.88, blue: 1.0), Color(red: 0.34, green: 0.50, blue: 1.0), Color(red: 0.42, green: 0.96, blue: 0.88)]),
+                    startPoint: CGPoint(x: haloRect.minX, y: cy),
+                    endPoint: CGPoint(x: haloRect.maxX, y: cy)
+                ),
+                lineWidth: 1.6
+            )
+            let orbAng = t * 2.4
+            let ox = cx + CGFloat(cos(orbAng)) * 9.0
+            let oy = cy + CGFloat(sin(orbAng)) * 3.6
+            ctx.fill(Path(ellipseIn: CGRect(x: ox - 2.0, y: oy - 2.0, width: 4.0, height: 4.0)), with: .color(.white))
+            let noteY = cy - 4.0 - CGFloat(abs(sin(t * 3.0))) * 2.5
+            ctx.draw(
+                Text("♪").font(.system(size: 8.5, weight: .bold, design: .rounded)).foregroundStyle(Color(red: 0.48, green: 0.94, blue: 1.0).opacity(0.92)),
+                at: CGPoint(x: cx + 11.5, y: noteY)
+            )
         }
     }
 

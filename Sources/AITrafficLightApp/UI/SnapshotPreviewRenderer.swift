@@ -61,7 +61,7 @@ enum SnapshotPreviewRenderer {
             ("像素萌宠 · 进行中绕岛像素冲刺（左侧留像素肉垫，带金橙像素流）", .pixelPet, .working, 7.60),
             ("老乡爱心小鸡 · 进行中绕岛巡游（左侧留小红心，带红金爱心拖尾）", .mochiGhost, .working, 8.20),
             ("Claude · 进行中绕岛暖橘巡游（左侧留星芒，带暖金光流）", .appleAura, .working, 7.80),
-            ("DeepSeek 大肥鱼 · 左框保留少女，发光蓝鲸游出绕岛两圈", .deepseekWhale, .working, 8.40),
+            ("DeepSeek 大肥鱼 · 进行中赛博热舞舞台（左框留蓝鲸光环，带发光舞台与音符）", .deepseekWhale, .working, 10.20),
             ("回框瞬间特效 · 跳回左框果冻回弹 + 双重涟漪光环 + 爱心星光迸发", .minimalCat, .working, 21.56),
             ("待处理规则 · 一旦出现红灯提醒，立刻回到左框进入待处理状态", .minimalCat, .attention, 8.50)
         ]
@@ -230,19 +230,20 @@ enum SnapshotPreviewRenderer {
 
     private static var whalePerimeterSwimShowcaseView: some View {
         let frames: [(String, IslandMood, Double)] = [
-            ("进行中 · 从左框游出（t=5.0s）", .working, 5.0),
-            ("进行中 · 穿越刘海正下方（t=7.2s）", .working, 7.2),
-            ("进行中 · 贴近右侧红绿灯弯角转身（t=8.9s）", .working, 8.9),
-            ("进行中 · 第二圈回游收尾（t=19.8s）", .working, 19.8),
-            ("待处理 · 蓝鲸立刻收起，回到左框醒目红蓝警报", .attention, 8.0)
+            ("1. 跳出左框 · 赛博少女跃出左框（左框留旋转蓝鲸光环 + 音符）", .working, 4.95),
+            ("2. 赛博轻跑 · 拖出青蓝数据流丝带穿越刘海正下方", .working, 7.10),
+            ("3. 霓虹热舞 · 停步打拍子欢呼热舞（脚下脉冲光环舞台 + ♪♫音符）", .working, 10.20),
+            ("4. 返场小舞 · 跑回左侧再来一段开心蹦跳舞", .working, 17.50),
+            ("5. 丝滑回框 · 落回左框果冻回弹 + 青蓝水花涟漪", .working, 21.56),
+            ("6. 待处理归位 · 一旦红灯提醒，立刻闪回左框进入黑丝警报", .attention, 10.20)
         ]
 
-        return VStack(alignment: .leading, spacing: 18) {
+        return VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("DeepSeek 大肥鱼 · 沿灵动岛全轮廓环游动效")
+                Text("DeepSeek 大肥鱼 · 赛博少女全岛奔跑 & 霓虹热舞动效")
                     .font(.system(size: 18, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
-                Text("左侧大肥鱼少女保留 + 发光蓝鲸沿整个灵动岛边缘来回畅游（完全点击穿透，不挡红绿灯和浏览器标签）")
+                Text("跳出左框赛博轻跑 → 亮起霓虹舞台跟着节拍热舞（带 ♪♫ 音符）→ 涟漪回框，待处理瞬间归位")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.white.opacity(0.68))
             }
@@ -291,9 +292,9 @@ enum SnapshotPreviewRenderer {
                     )
                     .frame(height: 32)
                     Color(red: 0.78, green: 0.92, blue: 0.96)
-                        .frame(height: 30)
+                        .frame(height: 38)
                 }
-                .frame(width: 560, height: 62)
+                .frame(width: 560, height: 70)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                 DynamicIslandView(
@@ -310,7 +311,7 @@ enum SnapshotPreviewRenderer {
                 WhalePerimeterOverlayView(coordinator: coord, staticTime: time)
                     .frame(width: overlayW, height: overlayH, alignment: .top)
             }
-            .frame(width: 560, height: 62, alignment: .top)
+            .frame(width: 560, height: 70, alignment: .top)
         }
     }
 

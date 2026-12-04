@@ -16,7 +16,7 @@ Switch instantly from the expanded island strip or menu bar. Every companion ani
 2. **Retro Pixel Shiba (`复古像素柴犬`)** — Razor-sharp pixel-art Shiba Inu with cream eyebrow dots, red bandana, trotting animation, and wagging tail.
 3. **Laoxiang Heart Chick (`老乡爱心小鸡`)** — Chibi figurine golden-haired chick girl with plush red heart headband, feathered yellow-red dress, 3 orange tail feathers, and plush red heart across 4 animated poses with red-gold heart sparkle trails, dual radar alerts, and rotating aurora halo.
 4. **Claude Cyber Girl (`Claude 暖光少女`)** — Silver-cream wavy hair, glowing terracotta headphones & floating starburst halo with 4 animated poses and warm amber cyber-neon FX.
-5. **DeepSeek Cyber Girl & Swimming Whale (`DeepSeek 大肥鱼`)** — Keeps the luminous-headphone cyber chibi girl on the left wing (pleated skirt / black stockings / white stockings across states) PLUS a click-through glowing chubby blue whale that swims along the entire Dynamic Island perimeter (left curve → beneath the notch → right corner, and around the expanded card) with silky ocean wake ribbons, bubbles, sonar pulses, and water spouts.
+5. **DeepSeek Cyber Girl (`DeepSeek 大肥鱼`)** — Luminous-headphone cyber chibi girl across three outfit states (pleated skirt / black stockings / white stockings); during active work she hops out of the left wing to sprint across the Dynamic Island and perform a **cyber-idol dance break with pulsing neon stage rings and floating ♪ ♫ music notes**, then hops back into the box with an elastic ripple splash (instantly returning on attention alerts).
 
 ---
 
