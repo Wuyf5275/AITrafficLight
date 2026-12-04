@@ -488,6 +488,12 @@ struct MonitorAndStateTests {
 
         let antigravityTask = makeTask(app: .antigravity, id: "5db9a090-a7fb-46b9-9afe-500f2ac5e42b", title: "微信拆Tab修后复测", state: .green)
         #expect(AppJumper.deepLinkURL(for: antigravityTask) == nil)
+
+        let workBuddy = makeTask(app: .workBuddy, id: "session-123", title: "WorkBuddy", state: .green)
+        #expect(AppJumper.deepLinkURL(for: workBuddy)?.absoluteString == "workbuddy://chat/session-123")
+
+        let workBuddyEscaped = makeTask(app: .workBuddy, id: "会话/1?#", title: "WorkBuddy", state: .red)
+        #expect(AppJumper.deepLinkURL(for: workBuddyEscaped)?.absoluteString == "workbuddy://chat/%E4%BC%9A%E8%AF%9D%2F1%3F%23")
     }
 
     @Test

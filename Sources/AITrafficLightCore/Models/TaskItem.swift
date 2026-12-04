@@ -4,12 +4,14 @@ public enum AIApp: String, Codable, CaseIterable, Sendable {
     case antigravity
     case codex
     case claude
+    case workBuddy = "workbuddy"
 
     public var displayName: String {
         switch self {
         case .antigravity: return "Antigravity"
         case .codex: return "Codex"
         case .claude: return "Claude Code"
+        case .workBuddy: return "WorkBuddy"
         }
     }
 
@@ -18,6 +20,7 @@ public enum AIApp: String, Codable, CaseIterable, Sendable {
         case .antigravity: return "Gemini"
         case .codex: return "Codex"
         case .claude: return "Claude"
+        case .workBuddy: return "WorkBuddy"
         }
     }
 }

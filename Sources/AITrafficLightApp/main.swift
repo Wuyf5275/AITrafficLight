@@ -8,6 +8,7 @@ if CommandLine.arguments.contains("--dump-once") {
     let codexLocal = CodexMonitor().poll(now: now)
     let codex = CodexAccessibilityMonitor().poll(existingCodexConversations: codexLocal, now: now)
     let claude = ClaudeMonitor().poll(now: now)
+    let workBuddy = WorkBuddyMonitor().poll(now: now)
 
     let tempStoreURL = FileManager.default.temporaryDirectory
         .appendingPathComponent("aitrafficlight-dump-\(UUID().uuidString).json")
@@ -15,11 +16,11 @@ if CommandLine.arguments.contains("--dump-once") {
     let storeURL = StateStore.defaultStorageURL()
     let store = StateStore(storageURL: FileManager.default.fileExists(atPath: storeURL.path) ? storeURL : tempStoreURL,
                            initialNow: now.addingTimeInterval(-3600))
-    let tasks = store.reconcile(observed: agy + codex + claude)
+    let tasks = store.reconcile(observed: agy + codex + claude + workBuddy)
     try? FileManager.default.removeItem(at: tempStoreURL)
 
     print("=== Observed Raw Counts ===")
-    print("Antigravity: \(agy.count), Codex: \(codex.count), Claude: \(claude.count)")
+    print("Antigravity: \(agy.count), Codex: \(codex.count), Claude: \(claude.count), WorkBuddy: \(workBuddy.count)")
     print("=== Reconciled Traffic Light Tasks (\(tasks.count)) ===")
     for t in tasks.prefix(30) {
         print("[\(t.state.rawValue.uppercased())] [\(t.app.displayName)] \(t.title) | \(t.subtitle) | id=\(t.conversationId)")
