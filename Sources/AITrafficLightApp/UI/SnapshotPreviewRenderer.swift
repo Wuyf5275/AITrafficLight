@@ -58,10 +58,10 @@ enum SnapshotPreviewRenderer {
     private static var allSkinsExcursionShowcaseView: some View {
         let rows: [(String, IslandTheme, IslandMood, Double)] = [
             ("多多 · 进行中绕岛奔跑（左侧留毛线球小窝，奔跑带粉脚印+小蝴蝶）", .minimalCat, .working, 6.85),
-            ("像素萌宠 · 进行中绕岛像素冲刺（左侧留像素肉垫，带金橙像素流）", .pixelPet, .working, 7.60),
-            ("老乡爱心小鸡 · 进行中绕岛巡游（左侧留小红心，带红金爱心拖尾）", .mochiGhost, .working, 8.20),
-            ("Claude · 进行中绕岛暖橘巡游（左侧留星芒，带暖金光流）", .appleAura, .working, 7.80),
-            ("DeepSeek 大肥鱼 · 进行中赛博热舞舞台（左框留蓝鲸光环，带发光舞台与音符）", .deepseekWhale, .working, 10.20),
+            ("GPT · 进行中绕岛巡游（左框留 OpenAI 六瓣星结 Logo，带银白光流）", .pixelPet, .working, 7.60),
+            ("Gemini · 进行中绕岛巡游（左框留蓝紫四芒星 Logo，带星光拖尾）", .mochiGhost, .working, 8.20),
+            ("Claude · 进行中绕岛暖橘巡游（左框留八角星芒 Logo，带暖金光流）", .appleAura, .working, 7.80),
+            ("DeepSeek · 进行中绕岛赛博巡游（左框留蓝色小鲸鱼 Logo，带发光舞台与音符）", .deepseekWhale, .working, 10.20),
             ("回框瞬间特效 · 跳回左框果冻回弹 + 双重涟漪光环 + 爱心星光迸发", .minimalCat, .working, 21.56),
             ("待处理规则 · 一旦出现红灯提醒，立刻回到左框进入待处理状态", .minimalCat, .attention, 8.50)
         ]
@@ -240,7 +240,7 @@ enum SnapshotPreviewRenderer {
 
         return VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("DeepSeek 大肥鱼 · 真 8 帧连续摆臂跑步 & 赛博女团热舞")
+                Text("DeepSeek · 低像素鲸鱼少女绕岛巡游 & 蓝色小鲸鱼左框 Logo")
                     .font(.system(size: 18, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
                 Text("同套穿搭 4 帧摆臂跑步 + 4 帧女团热舞（挥手叉腰 / 双手比心 / 高指扭胯 / 张臂星形跳），告别僵硬纸片跳")
@@ -322,11 +322,11 @@ enum SnapshotPreviewRenderer {
                 .font(.system(size: 16, weight: .bold, design: .rounded))
                 .foregroundStyle(.white)
 
-            filmstripRow(title: "老乡爱心小鸡 · 进行中（活力小跑转身 + 小红心星光拖尾）", theme: .mochiGhost, mood: .working, times: frames)
-            filmstripRow(title: "老乡爱心小鸡 · 待处理（双连跳招手 + 红金双色脉冲雷达环）", theme: .mochiGhost, mood: .attention, times: [0.08, 0.18, 0.50, 0.82, 1.10])
-            filmstripRow(title: "老乡爱心小鸡 · 已完成（举高大爱心欢呼 + 旋转红金极光环）", theme: .mochiGhost, mood: .done, times: frames)
-            filmstripRow(title: "Claude · 进行中（百褶裙穿搭 + 暖金星芒数据流巡逻）", theme: .appleAura, mood: .working, times: frames)
-            filmstripRow(title: "大肥鱼 · 进行中（百褶裙穿搭 + 赛博青蓝数据流巡逻）", theme: .deepseekWhale, mood: .working, times: frames)
+            filmstripRow(title: "GPT · 进行中（黑白绘本少女敲电脑 + 银白光流）", theme: .pixelPet, mood: .working, times: frames)
+            filmstripRow(title: "Gemini · 进行中（蓝紫星芒少女敲电脑 + 星光流）", theme: .mochiGhost, mood: .working, times: frames)
+            filmstripRow(title: "Gemini · 待处理（举牌提醒 + 蓝紫珊瑚脉冲雷达环）", theme: .mochiGhost, mood: .attention, times: [0.08, 0.18, 0.50, 0.82, 1.10])
+            filmstripRow(title: "Claude · 进行中（暖橘星芒少女敲电脑 + 暖金数据流）", theme: .appleAura, mood: .working, times: frames)
+            filmstripRow(title: "DeepSeek · 进行中（低像素鲸鱼少女敲电脑 + 青蓝数据流）", theme: .deepseekWhale, mood: .working, times: frames)
         }
         .padding(22)
         .background(Color(red: 0.09, green: 0.11, blue: 0.16))
@@ -374,7 +374,7 @@ enum SnapshotPreviewRenderer {
                 Text("AI 灵动岛 · 5 款皮肤 × 4 种动态表情")
                     .font(.system(size: 20, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
-                Text("多多 · 复古像素柴犬 · 老乡爱心小鸡 · Claude 暖光少女 · DeepSeek 大肥鱼")
+                Text("多多 · GPT · Gemini · Claude · DeepSeek")
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.60))
             }
@@ -443,9 +443,9 @@ enum SnapshotPreviewRenderer {
                 .foregroundStyle(.white)
 
             notchBarDemoRow(label: "多多 · 空闲打盹（刘海双耳）", theme: .minimalCat, mood: .idle, mode: .notch)
-            notchBarDemoRow(label: "复古像素柴犬 · 进行中（刘海双耳）", theme: .pixelPet, mood: .working, mode: .notch)
-            notchBarDemoRow(label: "DeepSeek 大肥鱼 · 待处理+进行中+已完成（刘海双耳）", theme: .deepseekWhale, mood: .attention, mode: .notch)
-            notchBarDemoRow(label: "老乡爱心小鸡 · 已完成庆祝（顶置灵动岛）", theme: .mochiGhost, mood: .done, mode: .topIsland)
+            notchBarDemoRow(label: "GPT · 进行中（刘海双耳 + OpenAI 六瓣星结）", theme: .pixelPet, mood: .working, mode: .notch)
+            notchBarDemoRow(label: "DeepSeek · 待处理+进行中+已完成（刘海双耳）", theme: .deepseekWhale, mood: .attention, mode: .notch)
+            notchBarDemoRow(label: "Gemini · 已完成庆祝（顶置灵动岛）", theme: .mochiGhost, mood: .done, mode: .topIsland)
             notchBarDemoRow(label: "Claude 暖光少女 · 多状态并行（自由悬浮胶囊）", theme: .appleAura, mood: .attention, mode: .floating)
         }
         .padding(26)

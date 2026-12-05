@@ -19,7 +19,8 @@ enum CompanionSpriteStore {
         }
         return map
     }()
-    static let laoxiangChickSprites: [IslandMood: NSImage] = loadSet(prefix: "laoxiang_heart_chick")
+    static let gptSprites: [IslandMood: NSImage] = loadSet(prefix: "gpt")
+    static let geminiSprites: [IslandMood: NSImage] = loadSet(prefix: "gemini")
     static let claudeSprites: [IslandMood: NSImage] = loadSet(prefix: "claude")
     static let whaleSprites: [IslandMood: NSImage] = loadSet(prefix: "whale")
 
@@ -184,8 +185,8 @@ struct CompanionRendererView: View {
         }
         switch theme {
         case .minimalCat: return (Color(red: 1.0, green: 0.56, blue: 0.74), Color(red: 1.0, green: 0.84, blue: 0.44))
-        case .pixelPet: return (Color(red: 1.0, green: 0.72, blue: 0.24), Color(red: 1.0, green: 0.90, blue: 0.48))
-        case .mochiGhost: return (Color(red: 1.0, green: 0.34, blue: 0.32), Color(red: 1.0, green: 0.82, blue: 0.30))
+        case .pixelPet: return (Color(red: 0.94, green: 0.96, blue: 1.0), Color(red: 0.68, green: 0.72, blue: 0.80))
+        case .mochiGhost: return (Color(red: 0.36, green: 0.58, blue: 1.0), Color(red: 0.74, green: 0.48, blue: 1.0))
         case .appleAura: return (Color(red: 0.98, green: 0.62, blue: 0.34), Color(red: 1.0, green: 0.84, blue: 0.52))
         case .deepseekWhale: return (Color(red: 0.26, green: 0.86, blue: 1.0), Color(red: 0.34, green: 0.54, blue: 1.0))
         }
@@ -233,15 +234,12 @@ struct CompanionRendererView: View {
             let py = cy + CGFloat(sin(ang)) * dist * 0.75 - CGFloat(p) * 2.5
             let col = (i % 2 == 0 ? c1 : c2).opacity(fade * 0.94)
 
-            if theme == .pixelPet && !isUrgent {
-                let sz: CGFloat = 2.6 * CGFloat(1.0 - p * 0.35)
-                ctx.fill(Path(CGRect(x: px - sz * 0.5, y: py - sz * 0.5, width: sz, height: sz)), with: .color(col))
-            } else if theme == .deepseekWhale && !isUrgent && i % 2 == 0 {
+            if theme == .deepseekWhale && !isUrgent && i % 2 == 0 {
                 // Shimmering ocean water-splash bubble
                 let br: CGFloat = 2.0 * CGFloat(1.0 - p * 0.3)
                 ctx.fill(Path(ellipseIn: CGRect(x: px - br, y: py - br, width: br * 2, height: br * 2)), with: .color(c1.opacity(fade * 0.32)))
                 ctx.stroke(Path(ellipseIn: CGRect(x: px - br, y: py - br, width: br * 2, height: br * 2)), with: .color(Color.white.opacity(fade * 0.88)), lineWidth: 0.75)
-            } else if (theme == .minimalCat || theme == .mochiGhost) && i % 2 == 0 {
+            } else if theme == .minimalCat && i % 2 == 0 {
                 // Cute mini heart splash
                 let hs: CGFloat = 4.6 * CGFloat(1.0 - p * 0.3)
                 var h = Path()
@@ -381,37 +379,77 @@ struct CompanionRendererView: View {
             drawDuoduoCozyNest(ctx: &ctx, w: w, s: s, t: t, mood: mood, poke: poke)
 
         case .pixelPet:
-            // Cute pulsing 8-bit golden pixel paw emblem while Shiba runs around the island
+            // Authentic slowly-rotating monochrome OpenAI 6-loop hexagonal blossom knot logo
             let cx = w * 0.5
-            let cy = s * 0.54 + CGFloat(sin(t * 3.0)) * 1.2
-            let pulse = 0.72 + 0.25 * sin(t * 3.8)
-            let pCol = Color(red: 1.0, green: 0.74, blue: 0.30).opacity(pulse)
-            let pLight = Color(red: 1.0, green: 0.92, blue: 0.64).opacity(pulse)
-            ctx.fill(Path(CGRect(x: cx - 5, y: cy - 1, width: 10, height: 6)), with: .color(pCol))
-            ctx.fill(Path(CGRect(x: cx - 3, y: cy + 1, width: 6, height: 3)), with: .color(pLight))
-            for ox in [-6.0, -1.5, 3.0] {
-                ctx.fill(Path(CGRect(x: cx + CGFloat(ox), y: cy - 5.5, width: 3.0, height: 3.0)), with: .color(pCol))
+            let cy = s * 0.52
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: cx - 12.5, y: cy - 10.5, width: 25, height: 21)),
+                with: .radialGradient(Gradient(colors: [Color.white.opacity(0.24), .clear]), center: CGPoint(x: cx, y: cy), startRadius: 1, endRadius: 12.5)
+            )
+            let rot = t * 0.62
+            let petalR: CGFloat = 3.55
+            let centerDist: CGFloat = 3.55
+            ctx.drawLayer { layer in
+                layer.translateBy(x: cx, y: cy)
+                layer.rotate(by: .radians(rot))
+                for i in 0..<6 {
+                    let ang = Double(i) * (.pi / 3.0)
+                    layer.drawLayer { pLayer in
+                        pLayer.rotate(by: .radians(ang))
+                        // Rounded hexagonal interlocking loop (OpenAI blossom silhouette)
+                        var loop = Path()
+                        loop.move(to: CGPoint(x: -1.4, y: -2.0))
+                        loop.addLine(to: CGPoint(x: 2.3, y: -2.0))
+                        loop.addArc(
+                            center: CGPoint(x: 2.3, y: -centerDist - 1.25),
+                            radius: petalR * 0.78,
+                            startAngle: .degrees(90),
+                            endAngle: .degrees(-120),
+                            clockwise: true
+                        )
+                        loop.addLine(to: CGPoint(x: -1.4, y: -2.0))
+                        pLayer.stroke(
+                            loop,
+                            with: .color(Color.white.opacity(0.92)),
+                            style: StrokeStyle(lineWidth: 1.28, lineCap: .round, lineJoin: .round)
+                        )
+                    }
+                }
             }
 
         case .mochiGhost:
-            // Soft pulsing warm red-gold mini heart emblem while Laoxiang Heart Chick runs laps
+            // Glowing Google Gemini iridescent blue-violet curved 4-point sparkle logo
             let cx = w * 0.5
-            let cy = s * 0.54 + CGFloat(sin(t * 2.8)) * 1.2
-            let pulse = CGFloat(1.0 + sin(t * 4.2) * 0.10)
+            let cy = s * 0.52
+            let pulse = CGFloat(1.0 + sin(t * 2.8) * 0.08)
             ctx.fill(
-                Path(ellipseIn: CGRect(x: cx - 12, y: cy - 10, width: 24, height: 20)),
-                with: .radialGradient(Gradient(colors: [Color(red: 1.0, green: 0.36, blue: 0.30).opacity(0.32), .clear]), center: CGPoint(x: cx, y: cy), startRadius: 1, endRadius: 12)
+                Path(ellipseIn: CGRect(x: cx - 13, y: cy - 11, width: 26, height: 22)),
+                with: .radialGradient(
+                    Gradient(colors: [Color(red: 0.44, green: 0.56, blue: 1.0).opacity(0.36), Color(red: 0.72, green: 0.44, blue: 1.0).opacity(0.18), .clear]),
+                    center: CGPoint(x: cx, y: cy),
+                    startRadius: 1,
+                    endRadius: 13
+                )
             )
-            let hs: CGFloat = 11.5 * pulse
-            var h = Path()
-            h.move(to: CGPoint(x: cx, y: cy + hs * 0.45))
-            h.addCurve(to: CGPoint(x: cx - hs * 0.55, y: cy - hs * 0.15), control1: CGPoint(x: cx - hs * 0.48, y: cy + hs * 0.20), control2: CGPoint(x: cx - hs * 0.62, y: cy - hs * 0.02))
-            h.addArc(center: CGPoint(x: cx - hs * 0.27, y: cy - hs * 0.18), radius: hs * 0.28, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: false)
-            h.addArc(center: CGPoint(x: cx + hs * 0.27, y: cy - hs * 0.18), radius: hs * 0.28, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: false)
-            h.addCurve(to: CGPoint(x: cx, y: cy + hs * 0.45), control1: CGPoint(x: cx + hs * 0.62, y: cy - hs * 0.02), control2: CGPoint(x: cx + hs * 0.48, y: cy + hs * 0.20))
-            h.closeSubpath()
-            ctx.fill(h, with: .color(Color(red: 1.0, green: 0.32, blue: 0.30).opacity(0.92)))
-            ctx.stroke(h, with: .color(Color(red: 1.0, green: 0.84, blue: 0.34).opacity(0.85)), lineWidth: 0.9)
+            let r: CGFloat = 8.2 * pulse
+            var gem = Path()
+            gem.move(to: CGPoint(x: cx, y: cy - r))
+            gem.addQuadCurve(to: CGPoint(x: cx + r, y: cy), control: CGPoint(x: cx + r * 0.14, y: cy - r * 0.14))
+            gem.addQuadCurve(to: CGPoint(x: cx, y: cy + r), control: CGPoint(x: cx + r * 0.14, y: cy + r * 0.14))
+            gem.addQuadCurve(to: CGPoint(x: cx - r, y: cy), control: CGPoint(x: cx - r * 0.14, y: cy + r * 0.14))
+            gem.addQuadCurve(to: CGPoint(x: cx, y: cy - r), control: CGPoint(x: cx - r * 0.14, y: cy - r * 0.14))
+            gem.closeSubpath()
+            ctx.fill(
+                gem,
+                with: .linearGradient(
+                    Gradient(colors: [Color(red: 0.30, green: 0.62, blue: 1.0), Color(red: 0.58, green: 0.44, blue: 1.0), Color(red: 0.86, green: 0.48, blue: 1.0)]),
+                    startPoint: CGPoint(x: cx - r, y: cy - r),
+                    endPoint: CGPoint(x: cx + r, y: cy + r)
+                )
+            )
+            ctx.stroke(gem, with: .color(Color.white.opacity(0.45)), lineWidth: 0.6)
+            // Satellite mini sparkle
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + 7.2, y: cy - 5.4), radius: 2.3, color: Color(red: 0.82, green: 0.88, blue: 1.0).opacity(0.85), t: t * 1.4)
 
         case .appleAura:
             // Slowly rotating Claude warm terracotta starburst emblem while she glides around the island
@@ -431,37 +469,67 @@ struct CompanionRendererView: View {
             }
 
         case .deepseekWhale:
-            // Glowing rotating DeepSeek neon halo ring + floating ♪ note inside left box while she runs & dances outside!
+            // Authentic DeepSeek smiling blue whale logo gently bobbing inside the left wing!
             let cx = w * 0.5
-            let cy = s * 0.54 + CGFloat(sin(t * 2.8)) * 1.0
-            let glowR: CGFloat = 12.5
+            let cy = s * 0.54 + CGFloat(sin(t * 2.6)) * 1.0
+            let glowR: CGFloat = 13.0
             ctx.fill(
-                Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.72, width: glowR * 2, height: glowR * 1.44)),
+                Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.75, width: glowR * 2, height: glowR * 1.50)),
                 with: .radialGradient(
-                    Gradient(colors: [Color(red: 0.24, green: 0.82, blue: 1.0).opacity(0.32), .clear]),
+                    Gradient(colors: [Color(red: 0.28, green: 0.52, blue: 1.0).opacity(0.38), Color(red: 0.22, green: 0.82, blue: 1.0).opacity(0.16), .clear]),
                     center: CGPoint(x: cx, y: cy),
                     startRadius: 1,
                     endRadius: glowR
                 )
             )
-            let haloRect = CGRect(x: cx - 9.0, y: cy - 3.6, width: 18.0, height: 7.2)
-            ctx.stroke(
-                Path(ellipseIn: haloRect),
-                with: .linearGradient(
-                    Gradient(colors: [Color(red: 0.24, green: 0.88, blue: 1.0), Color(red: 0.34, green: 0.50, blue: 1.0), Color(red: 0.42, green: 0.96, blue: 0.88)]),
-                    startPoint: CGPoint(x: haloRect.minX, y: cy),
-                    endPoint: CGPoint(x: haloRect.maxX, y: cy)
-                ),
-                lineWidth: 1.6
-            )
-            let orbAng = t * 2.4
-            let ox = cx + CGFloat(cos(orbAng)) * 9.0
-            let oy = cy + CGFloat(sin(orbAng)) * 3.6
-            ctx.fill(Path(ellipseIn: CGRect(x: ox - 2.0, y: oy - 2.0, width: 4.0, height: 4.0)), with: .color(.white))
-            let noteY = cy - 4.0 - CGFloat(abs(sin(t * 3.0))) * 2.5
-            ctx.draw(
-                Text("♪").font(.system(size: 8.5, weight: .bold, design: .rounded)).foregroundStyle(Color(red: 0.48, green: 0.94, blue: 1.0).opacity(0.92)),
-                at: CGPoint(x: cx + 11.5, y: noteY)
+            ctx.drawLayer { wl in
+                wl.translateBy(x: cx, y: cy)
+                // Plump DeepSeek whale silhouette facing right with upturned twin tail fluke on the upper-left
+                var body = Path()
+                body.move(to: CGPoint(x: -5.2, y: 2.2))
+                // Left tail stalk rising into twin fluke
+                body.addCurve(to: CGPoint(x: -8.6, y: -3.2), control1: CGPoint(x: -7.4, y: 1.2), control2: CGPoint(x: -7.8, y: -1.4))
+                body.addQuadCurve(to: CGPoint(x: -5.8, y: -3.8), control: CGPoint(x: -8.0, y: -5.2))
+                body.addQuadCurve(to: CGPoint(x: -3.6, y: -5.4), control: CGPoint(x: -5.0, y: -5.2))
+                body.addQuadCurve(to: CGPoint(x: -4.2, y: -1.2), control: CGPoint(x: -2.4, y: -3.2))
+                // Smooth arched whale back & plump rounded head
+                body.addCurve(to: CGPoint(x: 7.4, y: -2.2), control1: CGPoint(x: -1.4, y: -5.6), control2: CGPoint(x: 5.4, y: -6.2))
+                body.addCurve(to: CGPoint(x: 8.0, y: 3.4), control1: CGPoint(x: 9.2, y: -0.2), control2: CGPoint(x: 9.2, y: 2.2))
+                // Plump curved whale belly & chin
+                body.addCurve(to: CGPoint(x: -5.2, y: 2.2), control1: CGPoint(x: 4.8, y: 5.8), control2: CGPoint(x: -2.2, y: 5.4))
+                body.closeSubpath()
+
+                wl.fill(
+                    body,
+                    with: .linearGradient(
+                        Gradient(colors: [Color(red: 0.30, green: 0.45, blue: 1.0), Color(red: 0.24, green: 0.72, blue: 1.0)]),
+                        startPoint: CGPoint(x: -8, y: -5),
+                        endPoint: CGPoint(x: 8, y: 5)
+                    )
+                )
+                wl.stroke(body, with: .color(Color.white.opacity(0.45)), lineWidth: 0.55)
+
+                // Cute side pectoral fin accent
+                var fin = Path()
+                fin.move(to: CGPoint(x: 0.5, y: 2.2))
+                fin.addQuadCurve(to: CGPoint(x: -2.6, y: 5.4), control: CGPoint(x: -0.4, y: 5.2))
+                fin.addQuadCurve(to: CGPoint(x: 2.4, y: 3.4), control: CGPoint(x: 0.4, y: 4.8))
+                fin.closeSubpath()
+                wl.fill(fin, with: .color(Color(red: 0.20, green: 0.36, blue: 0.94)))
+
+                // Soft white belly shine & cute whale eye
+                var belly = Path()
+                belly.move(to: CGPoint(x: 2.4, y: 3.4))
+                belly.addQuadCurve(to: CGPoint(x: 7.2, y: 2.0), control: CGPoint(x: 5.2, y: 3.8))
+                wl.stroke(belly, with: .color(Color.white.opacity(0.75)), style: StrokeStyle(lineWidth: 0.9, lineCap: .round))
+                wl.fill(Path(ellipseIn: CGRect(x: 4.0, y: -0.9, width: 1.7, height: 1.7)), with: .color(.white))
+            }
+            // Subtle floating cyan bubble/droplet
+            let dropP = CGFloat((t * 1.1).truncatingRemainder(dividingBy: 1.0))
+            let dropAlpha = sin(Double(dropP) * .pi) * 0.85
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: cx + 2.5 - 1.1, y: cy - 5.5 - dropP * 4.5, width: 2.2, height: 2.2)),
+                with: .color(Color(red: 0.52, green: 0.90, blue: 1.0).opacity(dropAlpha))
             )
         }
     }
@@ -961,167 +1029,87 @@ struct CompanionRendererView: View {
         }
     }
 
-    // MARK: - 2. 像素萌宠 — 复古像素柴犬 (Retro Pixel Shiba)
+    // MARK: - 2. GPT (Monochrome Black & White Storybook Blossom Girl)
 
     private func drawPixelShiba(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, mood: IslandMood, poke: Double) {
-        let gridCols: CGFloat = 13.0
-        // Snap pixel size to 0.5pt Retina grid so small 27pt notch icons stay big, bold, and razor-sharp
-        let px = max(1.0, floor((s * 2.0) / gridCols) / 2.0)
-        let boardW = px * 14.0
-        let m = computePetMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke)
-        let ox = floor(((w - boardW) * 0.5 + m.offsetX) * 2.0) / 2.0
-
-        let frameTick = Int(floor(t * (mood == .working ? 7.5 : 4.2)))
-        let bouncePx: CGFloat
-        switch mood {
-        case .idle:
-            bouncePx = (Int(floor(t * 1.6)) % 2 == 0) ? 0 : 0.45
-        case .working:
-            bouncePx = (frameTick % 2 == 0) ? 0 : -1.1
-        case .attention:
-            bouncePx = m.isSecondaryBeat ? -1.8 : 0.0
-        case .done:
-            bouncePx = (frameTick % 2 == 0) ? -1.3 : 0.0
+        if let baseSprite = CompanionSpriteStore.gptSprites[mood] {
+            let motion = computeStorybookMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke)
+            let activeSprite: NSImage = (poke > 0.15)
+                ? (((pokeNonce % 2 == 0) ? CompanionSpriteStore.gptSprites[.done] : CompanionSpriteStore.gptSprites[.attention]) ?? baseSprite)
+                : baseSprite
+            drawStorybookMascotSprite(
+                ctx: &ctx,
+                sprite: activeSprite,
+                motion: motion,
+                w: w,
+                s: s,
+                t: t,
+                mood: mood,
+                primary: Color(red: 0.92, green: 0.94, blue: 0.98),
+                secondary: Color(red: 0.64, green: 0.69, blue: 0.78),
+                accent: Color(red: 0.80, green: 0.90, blue: 1.0)
+            )
+            return
         }
-        let pokeShift: CGFloat = poke > 0.15 ? -1.5 * CGFloat(sin(poke * .pi)) : 0
-        let oy = floor((s - boardW) * 0.5 + (bouncePx + pokeShift) * px)
-
-        let blinkCycle = t.truncatingRemainder(dividingBy: 3.4)
-        let isBlinking = (mood == .idle || mood == .working) && blinkCycle > 3.22
-
-        let tailUp = (mood == .working || mood == .done || poke > 0.2) ? (frameTick % 2 == 0) : false
-        let trotAlt = (mood == .working) && (frameTick % 2 == 1)
-
-        // 14 cols x 13 rows pixel Shiba Inu sprite
-        let eyeRow: String
-        if mood == .done || poke > 0.25 {
-            eyeRow = "..OOCOOOOCOO.." // happy squinting cheeks lift
-        } else if isBlinking || (mood == .idle && Int(floor(t * 0.8)) % 3 == 0) {
-            eyeRow = "..OOKOOOOOK..." // fallback handled below
-        } else {
-            eyeRow = "..OOKOOOOOK..."
-        }
-        _ = eyeRow
-
-        var rows: [String] = [
-            "..............",
-            "..............",
-            "...DO....OD...",
-            "..DOO....OOD..",
-            "..OOOOOOOOOO..",
-            "..OOCOOOOOCO..",
-            "..OOKOOOOOKO..",
-            "..CPCCKKCCPC..",
-            "...CCCCCCCC...",
-            "...RRRGGRRR...",
-            "...OOCCCCOO...",
-            trotAlt ? "..CC...CC....." : "...CC....CC...",
-            ".............."
-        ]
-
-        // Mood-driven eye & happy tongue expressions
-        if mood == .done || poke > 0.25 {
-            rows[5] = "..OOKOOOOOKO.."
-            rows[6] = "..OOCOOOOOCO.."
-            rows[7] = "..CPCCPKCCPC.."
-        } else if isBlinking {
-            rows[6] = "..OODOOOODOO.."
-        }
-
-        // Curled wagging pixel tail on right side (col 11/12)
-        if tailUp {
-            rows[8] = "...CCCCCCCC.O."
-            rows[9] = "...RRRGGRRRO.."
-        } else {
-            rows[9] = "...RRRGGRRR.O."
-            rows[10] = "...OOCCCCOOO.."
-        }
-
-        // Color palette (warm golden Shiba)
-        let palette: [Character: Color] = [
-            "O": Color(red: 0.96, green: 0.65, blue: 0.24),
-            "D": Color(red: 0.78, green: 0.45, blue: 0.13),
-            "C": Color(red: 1.0, green: 0.96, blue: 0.88),
-            "K": Color(red: 0.12, green: 0.09, blue: 0.08),
-            "P": Color(red: 1.0, green: 0.56, blue: 0.66),
-            "R": Color(red: 0.98, green: 0.30, blue: 0.36),
-            "G": Color(red: 1.0, green: 0.85, blue: 0.26)
-        ]
-
-        for (rIdx, row) in rows.enumerated() {
-            for (cIdx, ch) in row.enumerated() {
-                guard let color = palette[ch] else { continue }
-                let rect = CGRect(
-                    x: ox + CGFloat(cIdx) * px,
-                    y: oy + CGFloat(rIdx) * px,
-                    width: px,
-                    height: px
-                )
-                ctx.fill(Path(rect), with: .color(color))
-            }
-        }
-
-        // Crisp eye shine pixel when awake (not blinking / not done)
-        if !isBlinking && mood != .done && poke <= 0.25 {
-            let shine = Color.white.opacity(0.92)
-            for eyeCol in [4, 9] {
-                let rect = CGRect(
-                    x: ox + CGFloat(eyeCol) * px,
-                    y: oy + 6.0 * px,
-                    width: max(1, px * 0.42),
-                    height: max(1, px * 0.42)
-                )
-                ctx.fill(Path(rect), with: .color(shine))
-            }
-        }
-
-        // Pixel overlays per mood
-        switch mood {
-        case .idle:
-            let zStep = Int(floor(t * 1.5)) % 3
-            let zColor = Color(red: 0.76, green: 0.85, blue: 1.0).opacity(0.82)
-            let zy = oy + CGFloat(1 - zStep / 2) * px
-            ctx.fill(Path(CGRect(x: ox + 11 * px, y: zy, width: px * 2, height: px * 0.65)), with: .color(zColor))
-            ctx.fill(Path(CGRect(x: ox + 11.7 * px, y: zy + px * 0.65, width: px * 0.7, height: px * 0.65)), with: .color(zColor))
-            ctx.fill(Path(CGRect(x: ox + 11 * px, y: zy + px * 1.3, width: px * 2, height: px * 0.65)), with: .color(zColor))
-
-        case .working:
-            let sparkColor = Color(red: 0.35, green: 0.88, blue: 1.0)
-            let p1 = CGFloat(frameTick % 3)
-            ctx.fill(Path(CGRect(x: ox + (1 + p1) * px, y: oy + 1 * px, width: px, height: px)), with: .color(sparkColor))
-            ctx.fill(Path(CGRect(x: ox + (12 - p1) * px, y: oy + 0.5 * px, width: px, height: px)), with: .color(Color(red: 1.0, green: 0.84, blue: 0.25)))
-
-        case .attention:
-            // Pixel coral exclamation sign at top-right
-            let blinkOn = (Int(floor(t * 5.0)) % 2 == 0)
-            let redColor = blinkOn ? Color(red: 1.0, green: 0.30, blue: 0.34) : Color(red: 1.0, green: 0.56, blue: 0.42)
-            ctx.fill(Path(CGRect(x: ox + 11 * px, y: oy + 0 * px, width: px * 1.4, height: px * 2.5)), with: .color(redColor))
-            ctx.fill(Path(CGRect(x: ox + 11 * px, y: oy + 3.1 * px, width: px * 1.4, height: px * 1.2)), with: .color(redColor))
-
-        case .done:
-            // Pixel golden star & mint sparkle
-            let starColor = Color(red: 1.0, green: 0.88, blue: 0.30)
-            let sy = oy + ((frameTick % 2 == 0) ? 0.5 * px : 1.0 * px)
-            ctx.fill(Path(CGRect(x: ox + 11 * px, y: sy, width: px, height: px * 3)), with: .color(starColor))
-            ctx.fill(Path(CGRect(x: ox + 10 * px, y: sy + px, width: px * 3, height: px)), with: .color(starColor))
-        }
+        drawFallbackAppleAura(ctx: &ctx, w: w, s: s, t: t, mood: mood, poke: poke)
     }
 
-    // MARK: - 3. 老乡爱心小鸡 (Chibi Heart-Chick Girl + Warm Red/Gold Heart FX)
+    // MARK: - 3. Gemini (Starlight Periwinkle-Violet Storybook Sparkle Girl)
 
     private func drawMochiGhost(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, mood: IslandMood, poke: Double) {
-        if let baseSprite = CompanionSpriteStore.laoxiangChickSprites[mood] {
-            let motion = computePetMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke)
+        if let baseSprite = CompanionSpriteStore.geminiSprites[mood] {
+            let motion = computeStorybookMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke)
             let activeSprite: NSImage = (poke > 0.15)
-                ? (CompanionSpriteStore.laoxiangChickSprites[.done] ?? baseSprite)
+                ? (((pokeNonce % 2 == 0) ? CompanionSpriteStore.geminiSprites[.done] : CompanionSpriteStore.geminiSprites[.attention]) ?? baseSprite)
                 : baseSprite
-            drawHeartChickGirlSprite(ctx: &ctx, sprite: activeSprite, motion: motion, w: w, s: s, t: t, mood: mood, poke: poke)
+            drawStorybookMascotSprite(
+                ctx: &ctx,
+                sprite: activeSprite,
+                motion: motion,
+                w: w,
+                s: s,
+                t: t,
+                mood: mood,
+                primary: Color(red: 0.42, green: 0.62, blue: 1.0),
+                secondary: Color(red: 0.72, green: 0.48, blue: 1.0),
+                accent: Color(red: 0.92, green: 0.62, blue: 1.0)
+            )
             return
         }
         drawFallbackVectorChick(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: t, mood: mood, poke: poke)
     }
 
-    private func drawHeartChickGirlSprite(
+    private func computeStorybookMotion(t: Double, s: CGFloat, patrolSpan: CGFloat, mood: IslandMood, poke: Double) -> PetMotion {
+        if poke > 0.15 {
+            let hop = CGFloat(sin(poke * .pi))
+            return PetMotion(
+                offsetX: 0,
+                offsetY: -hop * s * 0.10,
+                scaleX: 1.0 + hop * 0.05,
+                scaleY: 1.0 + hop * 0.07,
+                tiltRad: sin(poke * .pi * 2.0) * 0.075,
+                facing: 1.0,
+                isSecondaryBeat: false
+            )
+        }
+        switch mood {
+        case .idle:
+            let breath = CGFloat(sin(t * 2.0))
+            return PetMotion(offsetX: 0, offsetY: breath * s * 0.015, scaleX: 1.0 + breath * 0.022, scaleY: 1.0 - breath * 0.024, tiltRad: 0, facing: 1.0, isSecondaryBeat: false)
+        case .working:
+            let tap = CGFloat(abs(sin(t * 8.6)))
+            let sway = sin(t * 2.8)
+            return PetMotion(offsetX: CGFloat(sway) * min(patrolSpan * 0.18, s * 0.09), offsetY: -tap * s * 0.032, scaleX: 1.0 + tap * 0.022, scaleY: 1.0 - tap * 0.026, tiltRad: sway * 0.04, facing: 1.0, isSecondaryBeat: false)
+        case .attention:
+            let bounce = CGFloat(abs(sin(t * 5.6)))
+            return PetMotion(offsetX: 0, offsetY: -bounce * s * 0.068, scaleX: 1.0 - bounce * 0.028, scaleY: 1.0 + bounce * 0.044, tiltRad: sin(t * 5.6) * 0.06, facing: 1.0, isSecondaryBeat: false)
+        case .done:
+            let sway = sin(t * 3.1)
+            return PetMotion(offsetX: 0, offsetY: -CGFloat(abs(sin(t * 3.1))) * s * 0.04, scaleX: 1.0, scaleY: 1.0 + CGFloat(abs(sway)) * 0.024, tiltRad: sway * 0.06, facing: 1.0, isSecondaryBeat: false)
+        }
+    }
+
+    private func drawStorybookMascotSprite(
         ctx: inout GraphicsContext,
         sprite: NSImage,
         motion m: PetMotion,
@@ -1129,18 +1117,15 @@ struct CompanionRendererView: View {
         s: CGFloat,
         t: Double,
         mood: IslandMood,
-        poke: Double
+        primary: Color,
+        secondary: Color,
+        accent: Color
     ) {
         let cx = w * 0.5 + m.offsetX
         let cy = s * 0.54 + m.offsetY
+        let neonCoral = Color(red: 1.0, green: 0.30, blue: 0.38)
+        let neonMint = Color(red: 0.32, green: 0.94, blue: 0.66)
 
-        let sunnyGold = Color(red: 1.0, green: 0.80, blue: 0.28)
-        let warmOrange = Color(red: 1.0, green: 0.58, blue: 0.18)
-        let heartRed = Color(red: 0.96, green: 0.24, blue: 0.24)
-        let rosePink = Color(red: 1.0, green: 0.46, blue: 0.62)
-        let neonMint = Color(red: 0.30, green: 0.94, blue: 0.66)
-
-        // State-specific warm-gold & heart-red FX (sibling to Claude & DeepSeek!)
         switch mood {
         case .idle:
             let breathGlow = 0.22 + 0.08 * sin(t * 2.1)
@@ -1148,19 +1133,18 @@ struct CompanionRendererView: View {
             ctx.fill(
                 Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
                 with: .radialGradient(
-                    Gradient(colors: [sunnyGold.opacity(breathGlow), rosePink.opacity(breathGlow * 0.45), .clear]),
+                    Gradient(colors: [primary.opacity(breathGlow), secondary.opacity(breathGlow * 0.48), .clear]),
                     center: CGPoint(x: cx, y: cy),
                     startRadius: s * 0.04,
                     endRadius: glowR
                 )
             )
-
         case .working:
             let glowR = s * 0.52
             ctx.fill(
                 Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
                 with: .radialGradient(
-                    Gradient(colors: [sunnyGold.opacity(0.34), warmOrange.opacity(0.24), .clear]),
+                    Gradient(colors: [primary.opacity(0.32), secondary.opacity(0.22), .clear]),
                     center: CGPoint(x: cx, y: cy),
                     startRadius: s * 0.05,
                     endRadius: glowR
@@ -1169,55 +1153,43 @@ struct CompanionRendererView: View {
             let pulseR = s * (0.34 + CGFloat(sin(t * 6.0)) * 0.035)
             ctx.stroke(
                 Path(ellipseIn: CGRect(x: cx - pulseR, y: cy - pulseR * 0.85, width: pulseR * 2, height: pulseR * 1.7)),
-                with: .color(sunnyGold.opacity(0.36)),
+                with: .color(primary.opacity(0.34)),
                 lineWidth: max(0.85, s * 0.025)
             )
-            drawHeartSparkleTrail(ctx: &ctx, cx: cx, cy: cy, s: s, facing: m.facing, t: t, heartColor: heartRed, sparkColor: sunnyGold)
-
+            drawCyberDataTrail(ctx: &ctx, cx: cx, cy: cy, s: s, facing: m.facing, t: t, primary: primary, secondary: secondary)
         case .attention:
             let glowR = s * 0.52
             ctx.fill(
                 Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
                 with: .radialGradient(
-                    Gradient(colors: [heartRed.opacity(0.36), sunnyGold.opacity(0.26), .clear]),
+                    Gradient(colors: [neonCoral.opacity(0.34), primary.opacity(0.24), .clear]),
                     center: CGPoint(x: cx, y: cy),
                     startRadius: s * 0.05,
                     endRadius: glowR
                 )
             )
-            // Dual-ring Heart-Red & Sunny-Gold radar pulse!
             let rp1 = CGFloat(t.truncatingRemainder(dividingBy: 1.0) / 1.0)
             let rp2 = CGFloat((t + 0.5).truncatingRemainder(dividingBy: 1.0) / 1.0)
             let r1 = s * (0.26 + rp1 * 0.30)
             let r2 = s * (0.26 + rp2 * 0.30)
-            ctx.stroke(
-                Path(ellipseIn: CGRect(x: cx - r1, y: cy - r1, width: r1 * 2, height: r1 * 2)),
-                with: .color(heartRed.opacity(Double(1.0 - rp1) * 0.78)),
-                lineWidth: max(1.0, s * 0.032)
-            )
-            ctx.stroke(
-                Path(ellipseIn: CGRect(x: cx - r2, y: cy - r2, width: r2 * 2, height: r2 * 2)),
-                with: .color(sunnyGold.opacity(Double(1.0 - rp2) * 0.74)),
-                lineWidth: max(0.9, s * 0.028)
-            )
-
+            ctx.stroke(Path(ellipseIn: CGRect(x: cx - r1, y: cy - r1, width: r1 * 2, height: r1 * 2)), with: .color(neonCoral.opacity(Double(1.0 - rp1) * 0.78)), lineWidth: max(1.0, s * 0.032))
+            ctx.stroke(Path(ellipseIn: CGRect(x: cx - r2, y: cy - r2, width: r2 * 2, height: r2 * 2)), with: .color(primary.opacity(Double(1.0 - rp2) * 0.72)), lineWidth: max(0.9, s * 0.028))
         case .done:
             let glowR = s * 0.54
             ctx.fill(
                 Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
                 with: .radialGradient(
-                    Gradient(colors: [sunnyGold.opacity(0.32), rosePink.opacity(0.26), .clear]),
+                    Gradient(colors: [primary.opacity(0.32), accent.opacity(0.24), .clear]),
                     center: CGPoint(x: cx, y: cy),
                     startRadius: s * 0.05,
                     endRadius: glowR
                 )
             )
             let auroraR = s * 0.41
-            let auroraRect = CGRect(x: cx - auroraR, y: cy - auroraR, width: auroraR * 2, height: auroraR * 2)
             ctx.stroke(
-                Path(ellipseIn: auroraRect),
+                Path(ellipseIn: CGRect(x: cx - auroraR, y: cy - auroraR, width: auroraR * 2, height: auroraR * 2)),
                 with: .conicGradient(
-                    Gradient(colors: [heartRed, sunnyGold, neonMint, rosePink, heartRed]),
+                    Gradient(colors: [primary, secondary, neonMint, accent, primary]),
                     center: CGPoint(x: cx, y: cy),
                     angle: Angle(radians: t * 2.8)
                 ),
@@ -1225,8 +1197,7 @@ struct CompanionRendererView: View {
             )
         }
 
-        // Draw animated Heart-Chick Girl sprite
-        let drawSide = s * (isCompactStage ? 0.98 : 0.96)
+        let drawSide = s * (isCompactStage ? 1.06 : 1.04)
         ctx.drawLayer { layerCtx in
             layerCtx.translateBy(x: cx, y: cy)
             layerCtx.rotate(by: Angle(radians: m.tiltRad))
@@ -1236,32 +1207,18 @@ struct CompanionRendererView: View {
             layerCtx.draw(resolved, in: rect)
         }
 
-        // Foreground heart & sparkle overlays per mood
         switch mood {
         case .idle:
-            drawSleepingZ(ctx: &ctx, origin: CGPoint(x: cx + s * 0.30, y: cy - s * 0.30), s: s, t: t)
-            drawSleepingZ(ctx: &ctx, origin: CGPoint(x: cx + s * 0.38, y: cy - s * 0.36), s: s * 0.80, t: t + 1.35)
-
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.34, y: cy - s * 0.28), radius: s * 0.056, color: primary.opacity(0.68), t: t * 0.9)
         case .working:
-            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + m.facing * s * 0.34, y: cy - s * 0.30), radius: s * 0.072, color: sunnyGold, t: t * 1.6)
-
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + s * 0.34, y: cy - s * 0.32), radius: s * 0.068, color: primary, t: t * 1.6)
         case .attention:
-            drawAlertBadge(ctx: &ctx, center: CGPoint(x: cx + s * 0.35, y: cy - s * 0.32), radius: s * 0.125, t: t)
-            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.34, y: cy - s * 0.24), radius: s * 0.068, color: sunnyGold, t: t * 2.0)
-
+            drawAlertBadge(ctx: &ctx, center: CGPoint(x: cx + s * 0.36, y: cy - s * 0.33), radius: s * 0.115, t: t)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + s * 0.32, y: cy + s * 0.22), radius: s * 0.062, color: accent, t: t * 2.0)
         case .done:
-            // Rising mini floating red hearts + golden & mint celebration stars!
-            for i in 0..<2 {
-                let p = CGFloat((t * 0.88 + Double(i) * 0.5).truncatingRemainder(dividingBy: 1.0))
-                let hx = cx + (i == 0 ? s * 0.35 : -s * 0.35) + CGFloat(sin(t * 5.0 + Double(i) * 2.0)) * s * 0.03
-                let hy = cy - s * 0.18 - p * s * 0.28
-                let hPath = makeHeartPath(center: CGPoint(x: hx, y: hy), width: s * (0.125 + (1.0 - p) * 0.035), height: s * (0.11 + (1.0 - p) * 0.03))
-                let col = i == 0 ? heartRed : rosePink
-                ctx.fill(hPath, with: .color(col.opacity(Double(sin(Double(p) * .pi)) * 0.96)))
-            }
-            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.36, y: cy - s * 0.28), radius: s * 0.086, color: sunnyGold, t: t)
-            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + s * 0.37, y: cy - s * 0.30), radius: s * 0.084, color: warmOrange, t: t + 0.9)
-            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx, y: cy - s * 0.45), radius: s * 0.068, color: neonMint, t: t + 1.6)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.36, y: cy - s * 0.28), radius: s * 0.084, color: primary, t: t)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + s * 0.37, y: cy - s * 0.30), radius: s * 0.082, color: accent, t: t + 0.9)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx, y: cy - s * 0.45), radius: s * 0.066, color: neonMint, t: t + 1.6)
         }
     }
 
@@ -1632,15 +1589,77 @@ struct CompanionRendererView: View {
         ctx.stroke(midToe, with: .color(stroke), lineWidth: lw)
     }
 
-    // MARK: - 4. Claude 暖光少女 (Warm Terracotta-Amber Cyber Girl + Neon FX)
+    // MARK: - 4. Claude 暖光少女 (Warm Storybook Cream & Terracotta Programmer Girl)
 
     private func drawAppleAura(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, mood: IslandMood, poke: Double) {
         if let baseSprite = CompanionSpriteStore.claudeSprites[mood] {
             let motion = computePetMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke)
-            let activeSprite: NSImage = (poke > 0.15)
-                ? (CompanionSpriteStore.claudeSprites[.done] ?? baseSprite)
-                : baseSprite
-            drawClaudeGirlSprite(ctx: &ctx, sprite: activeSprite, motion: motion, w: w, s: s, t: t, mood: mood, poke: poke)
+            let activeSprite: NSImage
+            var customOffsetX = motion.offsetX
+            var customOffsetY = motion.offsetY
+            var customScaleX = motion.scaleX
+            var customScaleY = motion.scaleY
+            var customTilt = motion.tiltRad
+            let facing: CGFloat = 1.0 // Preserve hand-drawn zZz, starburst hairpin, laptop & "!" paddle orientation
+
+            if poke > 0.15 {
+                let pickTea = (pokeNonce % 2 == 0)
+                activeSprite = (pickTea ? CompanionSpriteStore.claudeSprites[.done] : CompanionSpriteStore.claudeSprites[.attention]) ?? baseSprite
+                let hop = CGFloat(sin(poke * .pi))
+                customOffsetX = 0
+                customOffsetY = -hop * s * 0.10
+                customScaleX = 1.0 + hop * 0.05
+                customScaleY = 1.0 + hop * 0.07
+                customTilt = sin(poke * .pi * 2.0) * 0.075
+            } else {
+                activeSprite = baseSprite
+                switch mood {
+                case .idle:
+                    // Cozy gentle breathing tucked under her terracotta starburst blanket
+                    let breath = CGFloat(sin(t * 2.0))
+                    customOffsetX = 0
+                    customOffsetY = breath * s * 0.015
+                    customScaleX = 1.0 + breath * 0.022
+                    customScaleY = 1.0 - breath * 0.024
+                    customTilt = 0
+                case .working:
+                    // Focused rhythmic laptop typing bounce + gentle warm sway
+                    let tap = CGFloat(abs(sin(t * 8.6)))
+                    let sway = sin(t * 2.8)
+                    customOffsetX = CGFloat(sway) * min(patrolSpan * 0.18, s * 0.09)
+                    customOffsetY = -tap * s * 0.032
+                    customScaleX = 1.0 + tap * 0.022
+                    customScaleY = 1.0 - tap * 0.026
+                    customTilt = sway * 0.04
+                case .attention:
+                    // Cute earnest paddle-waving bounce!
+                    let bounce = CGFloat(abs(sin(t * 5.6)))
+                    customOffsetX = 0
+                    customOffsetY = -bounce * s * 0.068
+                    customScaleX = 1.0 - bounce * 0.028
+                    customScaleY = 1.0 + bounce * 0.044
+                    customTilt = sin(t * 5.6) * 0.06
+                case .done:
+                    // Joyful hot-tea celebration sway!
+                    let sway = sin(t * 3.1)
+                    customOffsetX = 0
+                    customOffsetY = -CGFloat(abs(sin(t * 3.1))) * s * 0.04
+                    customScaleX = 1.0
+                    customScaleY = 1.0 + CGFloat(abs(sway)) * 0.024
+                    customTilt = sway * 0.06
+                }
+            }
+
+            let finalMotion = PetMotion(
+                offsetX: customOffsetX,
+                offsetY: customOffsetY,
+                scaleX: customScaleX,
+                scaleY: customScaleY,
+                tiltRad: customTilt,
+                facing: facing,
+                isSecondaryBeat: motion.isSecondaryBeat
+            )
+            drawClaudeGirlSprite(ctx: &ctx, sprite: activeSprite, motion: finalMotion, w: w, s: s, t: t, mood: mood, poke: poke)
             return
         }
         drawFallbackAppleAura(ctx: &ctx, w: w, s: s, t: t, mood: mood, poke: poke)
@@ -1750,8 +1769,8 @@ struct CompanionRendererView: View {
             )
         }
 
-        // Draw animated Claude cyber-girl sprite
-        let drawSide = s * (isCompactStage ? 0.98 : 0.96)
+        // Draw animated Claude storybook sprite (crisp warm paper sticker fill)
+        let drawSide = s * (isCompactStage ? 1.06 : 1.04)
         ctx.drawLayer { layerCtx in
             layerCtx.translateBy(x: cx, y: cy)
             layerCtx.rotate(by: Angle(radians: m.tiltRad))
@@ -1764,15 +1783,16 @@ struct CompanionRendererView: View {
         // Foreground warm-amber overlays per mood
         switch mood {
         case .idle:
-            drawSleepingZ(ctx: &ctx, origin: CGPoint(x: cx + s * 0.30, y: cy - s * 0.30), s: s, t: t)
-            drawSleepingZ(ctx: &ctx, origin: CGPoint(x: cx + s * 0.38, y: cy - s * 0.36), s: s * 0.80, t: t + 1.35)
+            // Storybook idle sprite already has hand-drawn zZz — add a soft warm firefly glint instead of duplicate Zzz
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.34, y: cy - s * 0.28), radius: s * 0.056, color: champagne.opacity(0.68), t: t * 0.9)
 
         case .working:
-            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + m.facing * s * 0.34, y: cy - s * 0.32), radius: s * 0.072, color: champagne, t: t * 1.6)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + s * 0.34, y: cy - s * 0.32), radius: s * 0.068, color: champagne, t: t * 1.6)
 
         case .attention:
-            drawAlertBadge(ctx: &ctx, center: CGPoint(x: cx + s * 0.35, y: cy - s * 0.32), radius: s * 0.125, t: t)
-            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.34, y: cy - s * 0.24), radius: s * 0.068, color: champagne, t: t * 2.0)
+            // Position red alert dot on upper-right so her hand-drawn "!" wooden paddle on upper-left stays 100% clear!
+            drawAlertBadge(ctx: &ctx, center: CGPoint(x: cx + s * 0.36, y: cy - s * 0.33), radius: s * 0.115, t: t)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + s * 0.32, y: cy + s * 0.22), radius: s * 0.062, color: champagne, t: t * 2.0)
 
         case .done:
             for i in 0..<2 {
@@ -2523,7 +2543,9 @@ struct CompanionRendererView: View {
         switch theme {
         case .deepseekWhale: color = Color(red: 0.45, green: 0.86, blue: 1.0)
         case .appleAura: color = Color(red: 1.0, green: 0.72, blue: 0.34)
-        default: color = Color(red: 1.0, green: 0.50, blue: 0.68)
+        case .mochiGhost: color = Color(red: 0.62, green: 0.52, blue: 1.0)
+        case .pixelPet: color = Color(red: 0.92, green: 0.94, blue: 1.0)
+        case .minimalCat: color = Color(red: 1.0, green: 0.50, blue: 0.68)
         }
         for i in 0..<3 {
             let angle = -Double.pi * 0.75 + Double(i) * 0.45

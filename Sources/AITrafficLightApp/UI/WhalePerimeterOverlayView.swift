@@ -905,7 +905,7 @@ private func drawDuoduoButterfly(ctx: inout GraphicsContext, x: CGFloat, y: CGFl
     ctx.fill(Path(ellipseIn: CGRect(x: x - 0.8, y: y - 2.5, width: 1.6, height: 5.0)), with: .color(.white))
 }
 
-// MARK: - 2. 像素萌宠 (Retro Pixel Shiba): Hop Out -> 2 Crisp 8-Bit Gallop Laps -> Hop Back In
+// MARK: - 2. GPT (Monochrome Storybook Blossom Girl): Hop Out -> 2 Sleek Silver-White Stream Laps -> Hop Back In
 
 private func drawPixelShibaExcursion(
     ctx: inout GraphicsContext,
@@ -916,119 +916,22 @@ private func drawPixelShibaExcursion(
     isExpanded: Bool,
     poke: Double
 ) {
-    let xMin = sampler.xLeft + max(10, sampler.radius * 0.65)
-    let xMax = sampler.xRight - max(10, sampler.radius * 0.65)
-    let span = max(40, xMax - xMin)
-    let shibaSize: CGFloat = isExpanded ? 26 : 23
-    let groundY = sampler.yBottom + (isExpanded ? 26.0 : 24.0)
-    let restY = groundY - shibaSize * 0.50
-    let homeFrac = min(max((leftHome.x - xMin) / span, 0.06), 0.22)
-    let startPt = CGPoint(x: xMin + homeFrac * span, y: restY)
-
-    var center = startPt
-    var facing: CGFloat = 1
-    var liftY: CGFloat = CGFloat(sin(poke * .pi)) * 8.0
-    var isRoaming = false
-
-    switch phase {
-    case .atHome:
-        return
-    case .exiting(let p):
-        let e = CGFloat(smoothStep(p))
-        center = CGPoint(x: leftHome.x + (startPt.x - leftHome.x) * e, y: leftHome.y + (startPt.y - leftHome.y) * e - CGFloat(sin(p * .pi)) * 9)
-        facing = 1
-        drawPortalSparklePuff(ctx: &ctx, at: leftHome, progress: p, color: Color(red: 1.0, green: 0.72, blue: 0.28))
-    case .returning(let p):
-        let e = CGFloat(smoothStep(p))
-        center = CGPoint(x: startPt.x + (leftHome.x - startPt.x) * e, y: startPt.y + (leftHome.y - startPt.y) * e - CGFloat(sin(p * .pi)) * 9)
-        facing = -1
-        drawPortalSparklePuff(ctx: &ctx, at: leftHome, progress: p, color: Color(red: 1.0, green: 0.80, blue: 0.34), isReturnLanding: true)
-    case .roaming(let p, _):
-        isRoaming = true
-        let patrol = sampleTwoLapPatrol(progress: p, homeFrac: homeFrac)
-        center = CGPoint(x: xMin + patrol.normX * span, y: restY)
-        facing = patrol.facing
-        let runBounce = CGFloat(abs(sin(t * 10.5))) * 3.4
-        liftY += patrol.isTurnaroundHop ? patrol.hopArc * 8.5 : runBounce
-    }
-
-    drawBottomRimShimmer(ctx: &ctx, sampler: sampler, cx: center.x, color: Color(red: 1.0, green: 0.72, blue: 0.26))
-
-    if isRoaming {
-        // Pixelated 8-bit gold-orange spark trail!
-        for i in 1...5 {
-            let px = center.x - facing * CGFloat(i) * 12.0
-            guard px >= xMin - 2 && px <= xMax + 2 else { continue }
-            let py = groundY - 5.0 + CGFloat(sin(t * 9.0 - Double(i))) * 2.5
-            let sz: CGFloat = i % 2 == 0 ? 3.0 : 2.2
-            let col = i % 2 == 0 ? Color(red: 1.0, green: 0.84, blue: 0.28) : Color(red: 1.0, green: 0.56, blue: 0.24)
-            ctx.fill(Path(CGRect(x: px - sz * 0.5, y: py - sz * 0.5, width: sz, height: sz)), with: .color(col.opacity(Double(1.0 - CGFloat(i) / 6.0) * 0.9)))
-        }
-        let sScale = max(0.5, 1.0 - liftY / 18.0)
-        ctx.fill(
-            Path(ellipseIn: CGRect(x: center.x - 8 * sScale, y: groundY - 1.5, width: 16 * sScale, height: 3.0)),
-            with: .color(Color.black.opacity(0.24 * Double(sScale)))
-        )
-    }
-
-    // Crisp 10x10 procedural pixel-art Shiba Inu
-    let u = shibaSize / 10.0
-    let stepAlt = Int(floor(t * 9.5)) % 2 == 0
-    let fur = Color(red: 0.96, green: 0.62, blue: 0.24)
-    let furDark = Color(red: 0.78, green: 0.42, blue: 0.14)
-    let cream = Color(red: 1.0, green: 0.94, blue: 0.84)
-    let scarf = Color(red: 0.96, green: 0.30, blue: 0.34)
-    let ink = Color(red: 0.12, green: 0.09, blue: 0.08)
-
-    ctx.drawLayer { layer in
-        layer.translateBy(x: center.x, y: center.y - liftY)
-        layer.scaleBy(x: facing, y: 1)
-
-        // Subtle crisp dark outline backdrop for light wallpaper legibility
-        func px(_ gx: Int, _ gy: Int, _ gw: Int = 1, _ gh: Int = 1, _ c: Color) {
-            let rect = CGRect(x: (CGFloat(gx) - 5.0) * u, y: (CGFloat(gy) - 5.0) * u, width: CGFloat(gw) * u, height: CGFloat(gh) * u)
-            layer.fill(Path(rect), with: .color(c))
-        }
-
-        // White sticker glow behind pixel dog
-        layer.fill(
-            Path(roundedRect: CGRect(x: -5.2 * u, y: -4.4 * u, width: 10.4 * u, height: 9.2 * u), cornerRadius: 3),
-            with: .color(Color.white.opacity(0.24))
-        )
-
-        // Wagging curled tail (rear = left side since facing +x)
-        px(0, stepAlt ? 3 : 2, 2, 2, furDark)
-        px(1, 4, 1, 2, fur)
-        // Ears
-        px(3, 0, 2, 2, furDark)
-        px(7, 0, 2, 2, furDark)
-        // Head & body
-        px(2, 2, 7, 4, fur)
-        px(2, 5, 6, 3, fur)
-        // Cream face mask & eyebrows
-        px(4, 3, 1, 1, cream)
-        px(7, 3, 1, 1, cream)
-        px(4, 5, 4, 2, cream)
-        px(3, 6, 4, 2, cream)
-        // Eyes & nose (looking forward to +x)
-        px(5, 4, 1, 1, ink)
-        px(8, 4, 1, 1, ink)
-        px(7, 5, 1, 1, ink)
-        // Red bandana collar
-        px(2, 6, 6, 1, scarf)
-        px(5, 6, 2, 1, Color(red: 1.0, green: 0.86, blue: 0.34))
-        // Animated trotting pixel legs
-        if stepAlt {
-            px(2, 8, 2, 2, cream)
-            px(7, 8, 2, 2, cream)
-        } else {
-            px(3, 8, 2, 2, cream)
-            px(6, 8, 2, 2, cream)
-        }
-    }
+    drawStorybookGirlExcursion(
+        ctx: &ctx,
+        sampler: sampler,
+        leftHome: leftHome,
+        phase: phase,
+        t: t,
+        isExpanded: isExpanded,
+        poke: poke,
+        sprites: CompanionSpriteStore.gptSprites,
+        primary: Color(red: 0.94, green: 0.96, blue: 1.0),
+        secondary: Color(red: 0.58, green: 0.63, blue: 0.72),
+        sparkleAlt: Color(red: 0.82, green: 0.88, blue: 0.98)
+    )
 }
 
-// MARK: - 3. 老乡爱心小鸡 (Laoxiang Heart Chick): Hop Out -> 2 Red-Gold Heart Laps -> Hop Back In
+// MARK: - 3. Gemini (Starlight Periwinkle-Violet Storybook Girl): Hop Out -> 2 Starlight Comet Laps -> Hop Back In
 
 private func drawLaoxiangChickExcursion(
     ctx: inout GraphicsContext,
@@ -1039,19 +942,47 @@ private func drawLaoxiangChickExcursion(
     isExpanded: Bool,
     poke: Double
 ) {
+    drawStorybookGirlExcursion(
+        ctx: &ctx,
+        sampler: sampler,
+        leftHome: leftHome,
+        phase: phase,
+        t: t,
+        isExpanded: isExpanded,
+        poke: poke,
+        sprites: CompanionSpriteStore.geminiSprites,
+        primary: Color(red: 0.42, green: 0.64, blue: 1.0),
+        secondary: Color(red: 0.72, green: 0.46, blue: 1.0),
+        sparkleAlt: Color(red: 0.92, green: 0.66, blue: 1.0)
+    )
+}
+
+private func drawStorybookGirlExcursion(
+    ctx: inout GraphicsContext,
+    sampler: IslandPerimeterSampler,
+    leftHome: CGPoint,
+    phase: IslandExcursionPhase,
+    t: Double,
+    isExpanded: Bool,
+    poke: Double,
+    sprites: [IslandMood: NSImage],
+    primary: Color,
+    secondary: Color,
+    sparkleAlt: Color
+) {
     let xMin = sampler.xLeft + max(10, sampler.radius * 0.65)
     let xMax = sampler.xRight - max(10, sampler.radius * 0.65)
     let span = max(40, xMax - xMin)
-    let chickSize: CGFloat = isExpanded ? 34 : 30
+    let girlSize: CGFloat = isExpanded ? 34 : 30
     let groundY = sampler.yBottom + (isExpanded ? 31.5 : 29.0)
-    let restY = groundY - chickSize * 0.48
+    let restY = groundY - girlSize * 0.48
     let homeFrac = min(max((leftHome.x - xMin) / span, 0.06), 0.22)
     let startPt = CGPoint(x: xMin + homeFrac * span, y: restY)
 
     var center = startPt
     var facing: CGFloat = 1
     var liftY: CGFloat = CGFloat(sin(poke * .pi)) * 9.0
-    var useDonePose = poke > 0.12
+    var useWavePose = poke > 0.12
     var isRoaming = false
 
     switch phase {
@@ -1059,29 +990,28 @@ private func drawLaoxiangChickExcursion(
         return
     case .exiting(let p):
         let e = CGFloat(smoothStep(p))
-        center = CGPoint(x: leftHome.x + (startPt.x - leftHome.x) * e, y: leftHome.y + (startPt.y - leftHome.y) * e - CGFloat(sin(p * .pi)) * 9.5)
-        useDonePose = true
-        drawPortalSparklePuff(ctx: &ctx, at: leftHome, progress: p, color: Color(red: 1.0, green: 0.40, blue: 0.36))
+        center = CGPoint(x: leftHome.x + (startPt.x - leftHome.x) * e, y: leftHome.y + (startPt.y - leftHome.y) * e - CGFloat(sin(p * .pi)) * 9.2)
+        drawPortalSparklePuff(ctx: &ctx, at: leftHome, progress: p, color: primary)
     case .returning(let p):
         let e = CGFloat(smoothStep(p))
-        center = CGPoint(x: startPt.x + (leftHome.x - startPt.x) * e, y: startPt.y + (leftHome.y - startPt.y) * e - CGFloat(sin(p * .pi)) * 9.5)
+        center = CGPoint(x: startPt.x + (leftHome.x - startPt.x) * e, y: startPt.y + (leftHome.y - startPt.y) * e - CGFloat(sin(p * .pi)) * 9.2)
         facing = -1
-        useDonePose = true
-        drawPortalSparklePuff(ctx: &ctx, at: leftHome, progress: p, color: Color(red: 1.0, green: 0.80, blue: 0.30), isReturnLanding: true)
+        useWavePose = true
+        drawPortalSparklePuff(ctx: &ctx, at: leftHome, progress: p, color: secondary, isReturnLanding: true)
     case .roaming(let p, _):
         isRoaming = true
         let patrol = sampleTwoLapPatrol(progress: p, homeFrac: homeFrac)
         center = CGPoint(x: xMin + patrol.normX * span, y: restY)
         facing = patrol.facing
         if patrol.isTurnaroundHop {
-            useDonePose = true
-            liftY += patrol.hopArc * 9.5
+            useWavePose = true
+            liftY += patrol.hopArc * 9.2
         } else {
-            liftY += CGFloat(abs(sin(t * 9.2))) * 4.2
+            liftY += CGFloat(abs(sin(t * 8.2))) * 3.8
         }
     }
 
-    drawBottomRimShimmer(ctx: &ctx, sampler: sampler, cx: center.x, color: Color(red: 1.0, green: 0.42, blue: 0.34))
+    drawBottomRimShimmer(ctx: &ctx, sampler: sampler, cx: center.x, color: primary)
 
     if isRoaming {
         drawHorizontalWakeRibbon(
@@ -1089,24 +1019,19 @@ private func drawLaoxiangChickExcursion(
             startX: center.x - facing * 10,
             y: groundY - 8,
             facing: facing,
-            length: 76,
+            length: 84,
             minX: xMin,
             maxX: xMax,
-            primary: Color(red: 1.0, green: 0.38, blue: 0.36),
-            secondary: Color(red: 1.0, green: 0.78, blue: 0.26)
+            primary: primary,
+            secondary: secondary
         )
-        // Trailing mini red hearts & warm golden stars
         for i in 0..<4 {
-            let ph = (t * 1.3 + Double(i) * 0.25).truncatingRemainder(dividingBy: 1.0)
-            let hx = center.x - facing * (12 + CGFloat(ph) * 62)
-            guard hx >= xMin && hx <= xMax else { continue }
-            let hy = groundY - 9 - CGFloat(sin(ph * .pi)) * 7 + CGFloat(i % 2 == 0 ? -2 : 2)
-            let alpha = sin(ph * .pi) * 0.92
-            if i % 2 == 0 {
-                drawExcursionHeart(ctx: &ctx, center: CGPoint(x: hx, y: hy), size: 5.2, color: Color(red: 1.0, green: 0.28, blue: 0.30).opacity(alpha))
-            } else {
-                drawExcursionStar(ctx: &ctx, center: CGPoint(x: hx, y: hy), radius: 2.7, color: Color(red: 1.0, green: 0.84, blue: 0.30).opacity(alpha))
-            }
+            let ph = (t * 1.4 + Double(i) * 0.25).truncatingRemainder(dividingBy: 1.0)
+            let sx = center.x - facing * (12 + CGFloat(ph) * 68)
+            guard sx >= xMin && sx <= xMax else { continue }
+            let sy = groundY - 9 + CGFloat(sin(ph * .pi * 2 + Double(i))) * 4.5
+            let col = i % 2 == 0 ? primary : sparkleAlt
+            drawExcursionStar(ctx: &ctx, center: CGPoint(x: sx, y: sy), radius: 2.9, color: col.opacity(sin(ph * .pi) * 0.94))
         }
         let sScale = max(0.45, 1.0 - liftY / 20.0)
         ctx.fill(
@@ -1115,18 +1040,21 @@ private func drawLaoxiangChickExcursion(
         )
     }
 
-    let sprite = useDonePose
-        ? (CompanionSpriteStore.laoxiangChickSprites[.done] ?? CompanionSpriteStore.laoxiangChickSprites[.working])
-        : (CompanionSpriteStore.laoxiangChickSprites[.working] ?? CompanionSpriteStore.laoxiangChickSprites[.done])
+    let sprite = useWavePose
+        ? (sprites[.attention] ?? sprites[.done])
+        : (sprites[.done] ?? sprites[.working])
 
     if let img = sprite {
         let resolved = ctx.resolve(Image(nsImage: img))
-        let tilt = Double(facing) * (0.05 + Double(sin(t * 9.2)) * 0.08)
+        let hopWave = CGFloat(abs(sin(t * 7.8)))
+        let tilt = Double(facing) * (0.055 + Double(sin(t * 7.8)) * 0.055)
+        let sx: CGFloat = 1.0 + (1.0 - hopWave) * 0.04 - hopWave * 0.02
+        let sy: CGFloat = 1.0 + hopWave * 0.05 - (1.0 - hopWave) * 0.03
         ctx.drawLayer { layer in
             layer.translateBy(x: center.x, y: center.y - liftY)
             layer.rotate(by: .radians(tilt))
-            layer.scaleBy(x: facing, y: 1)
-            layer.draw(resolved, in: CGRect(x: -chickSize * 0.5, y: -chickSize * 0.5, width: chickSize, height: chickSize))
+            layer.scaleBy(x: sx, y: sy)
+            layer.draw(resolved, in: CGRect(x: -girlSize * 0.5, y: -girlSize * 0.5, width: girlSize, height: girlSize))
         }
     }
 }
@@ -1214,17 +1142,22 @@ private func drawClaudeExcursion(
         )
     }
 
+    // Use full-body standing storybook poses on excursion (winking mug stroll + "!" paddle wave on turnaround hop),
+    // keeping facing unmirrored so her starburst mug, hairpin & "!" sign always stay crisp!
     let sprite = useDonePose
-        ? (CompanionSpriteStore.claudeSprites[.done] ?? CompanionSpriteStore.claudeSprites[.working])
-        : (CompanionSpriteStore.claudeSprites[.working] ?? CompanionSpriteStore.claudeSprites[.done])
+        ? (CompanionSpriteStore.claudeSprites[.attention] ?? CompanionSpriteStore.claudeSprites[.done])
+        : (CompanionSpriteStore.claudeSprites[.done] ?? CompanionSpriteStore.claudeSprites[.working])
 
     if let img = sprite {
         let resolved = ctx.resolve(Image(nsImage: img))
-        let tilt = Double(facing) * (0.05 + Double(sin(t * 8.4)) * 0.07)
+        let hopWave = CGFloat(abs(sin(t * 7.8)))
+        let tilt = Double(facing) * (0.055 + Double(sin(t * 7.8)) * 0.055)
+        let sx: CGFloat = 1.0 + (1.0 - hopWave) * 0.04 - hopWave * 0.02
+        let sy: CGFloat = 1.0 + hopWave * 0.05 - (1.0 - hopWave) * 0.03
         ctx.drawLayer { layer in
             layer.translateBy(x: center.x, y: center.y - liftY)
             layer.rotate(by: .radians(tilt))
-            layer.scaleBy(x: facing, y: 1)
+            layer.scaleBy(x: sx, y: sy)
             layer.draw(resolved, in: CGRect(x: -girlSize * 0.5, y: -girlSize * 0.5, width: girlSize, height: girlSize))
         }
     }
