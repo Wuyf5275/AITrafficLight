@@ -1,5 +1,8 @@
 import AITrafficLightCore
+import AppKit
+import ApplicationServices
 import Combine
+import CoreGraphics
 import Foundation
 
 public enum DockMode: String, Codable, CaseIterable {
@@ -47,6 +50,7 @@ public final class MonitorCoordinator: ObservableObject {
     @Published public var notchHeight: CGFloat = 34
     @Published public var theme: IslandTheme = .minimalCat
     @Published public var hoverToExpand: Bool = true
+    @Published public var autoReadGreen: Bool = true
     @Published public var previewMoodOverride: IslandMood? = nil
     @Published public private(set) var pokeNonce: Int = 0
     @Published public private(set) var pokeToastText: String? = nil
@@ -65,9 +69,17 @@ public final class MonitorCoordinator: ObservableObject {
     private var activityToken: NSObjectProtocol?
     private var isPolling = false
     private var pokeClearTask: DispatchWorkItem?
+    private var greenFirstSeenAt: [String: Date] = [:]
+    private var frontmostAIApp: AIApp? = nil
+    private var activeViewingStartedAt: Date? = nil
+    private var autoReadCheckWorkItem: DispatchWorkItem?
 
     private static let themeDefaultsKey = "AINotchIsland.Theme"
     private static let hoverExpandDefaultsKey = "AINotchIsland.HoverExpand"
+    private static let autoReadGreenDefaultsKey = "AINotchIsland.AutoReadGreen"
+    private static let autoReadDwellSingle: TimeInterval = 2.0
+    private static let autoReadDwellMultiple: TimeInterval = 3.5
+    private static let maxUserIdleForAutoRead: TimeInterval = 25.0
 
     public init(
         stateStore: StateStore = StateStore(),
@@ -91,6 +103,9 @@ public final class MonitorCoordinator: ObservableObject {
         }
         if UserDefaults.standard.object(forKey: Self.hoverExpandDefaultsKey) != nil {
             self.hoverToExpand = UserDefaults.standard.bool(forKey: Self.hoverExpandDefaultsKey)
+        }
+        if UserDefaults.standard.object(forKey: Self.autoReadGreenDefaultsKey) != nil {
+            self.autoReadGreen = UserDefaults.standard.bool(forKey: Self.autoReadGreenDefaultsKey)
         }
     }
 
@@ -144,6 +159,30 @@ public final class MonitorCoordinator: ObservableObject {
         UserDefaults.standard.set(enabled, forKey: Self.hoverExpandDefaultsKey)
     }
 
+    public func setAutoReadGreen(_ enabled: Bool) {
+        autoReadGreen = enabled
+        UserDefaults.standard.set(enabled, forKey: Self.autoReadGreenDefaultsKey)
+        if enabled {
+            handleFrontmostAppChanged()
+        } else {
+            autoReadCheckWorkItem?.cancel()
+            autoReadCheckWorkItem = nil
+        }
+    }
+
+    public func handleFrontmostAppChanged(now: Date = Date()) {
+        let detected = Self.detectFrontmostAIApp()
+        if detected != frontmostAIApp {
+            frontmostAIApp = detected
+            activeViewingStartedAt = detected != nil ? now : nil
+        } else if detected != nil && activeViewingStartedAt == nil {
+            activeViewingStartedAt = now
+        }
+
+        scheduleAutoReadCheckIfNeeded()
+        evaluateAutoRead(now: now)
+    }
+
     public func pokeCompanion() {
         pokeNonce += 1
         pokeToastText = theme.pokeMessage(count: pokeNonce)
@@ -181,6 +220,8 @@ public final class MonitorCoordinator: ObservableObject {
     public func stop() {
         pollTimer?.cancel()
         pollTimer = nil
+        autoReadCheckWorkItem?.cancel()
+        autoReadCheckWorkItem = nil
         if let token = activityToken {
             ProcessInfo.processInfo.endActivity(token)
             activityToken = nil
@@ -213,6 +254,7 @@ public final class MonitorCoordinator: ObservableObject {
                 self.isAccessibilityTrusted = trusted
                 self.lastUpdated = now
                 self.isPolling = false
+                self.evaluateAutoRead(now: now)
             }
         }
     }
@@ -226,6 +268,9 @@ public final class MonitorCoordinator: ObservableObject {
             return
         }
         AppJumper.jump(to: task)
+        if autoReadGreen && task.state == .green {
+            markRead(task)
+        }
         jumpedTaskKey = task.uniqueKey
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
             if self?.jumpedTaskKey == task.uniqueKey {
@@ -270,6 +315,211 @@ public final class MonitorCoordinator: ObservableObject {
     public func requestAccessibilityPermission() {
         CodexAccessibilityMonitor.requestPermissionPrompt()
         isAccessibilityTrusted = CodexAccessibilityMonitor.isTrusted()
+    }
+
+    // MARK: - Automatic Read-Clearing for Viewed Green Messages
+
+    private func scheduleAutoReadCheckIfNeeded() {
+        autoReadCheckWorkItem?.cancel()
+        autoReadCheckWorkItem = nil
+        guard autoReadGreen,
+              previewMoodOverride == nil,
+              let activeApp = frontmostAIApp,
+              tasks.contains(where: { $0.state == .green && $0.app == activeApp }) else {
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.evaluateAutoRead(now: Date())
+            }
+        }
+        autoReadCheckWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.autoReadDwellSingle + 0.15, execute: work)
+    }
+
+    private func evaluateAutoRead(now: Date) {
+        // Keep first-seen timestamps synchronized with current green tasks
+        let currentGreenKeys = Set(tasks.filter { $0.state == .green }.map(\.uniqueKey))
+        greenFirstSeenAt = greenFirstSeenAt.filter { currentGreenKeys.contains($0.key) }
+        for key in currentGreenKeys where greenFirstSeenAt[key] == nil {
+            greenFirstSeenAt[key] = now
+        }
+
+        guard autoReadGreen, previewMoodOverride == nil else {
+            return
+        }
+
+        let detected = Self.detectFrontmostAIApp()
+        if detected != frontmostAIApp {
+            frontmostAIApp = detected
+            activeViewingStartedAt = detected != nil ? now : nil
+        }
+
+        guard let activeApp = frontmostAIApp else {
+            return
+        }
+
+        let greenForApp = tasks.filter { task in
+            guard task.state == .green, task.app == activeApp else { return false }
+            if activeApp == .claude && Self.isFrontmostTerminalApp() {
+                // Terminal frontmost only auto-clears Claude Code CLI sessions (not Claude Desktop local_/cse_ sessions)
+                return !task.conversationId.hasPrefix("local_") && !task.conversationId.hasPrefix("cse_")
+            }
+            return true
+        }
+        guard !greenForApp.isEmpty else {
+            return
+        }
+
+        // Do not auto-clear while user is away from keyboard/mouse!
+        let idleSeconds = Self.systemIdleSeconds()
+        if idleSeconds > Self.maxUserIdleForAutoRead {
+            activeViewingStartedAt = nil
+            return
+        }
+
+        guard let viewStart = activeViewingStartedAt else {
+            activeViewingStartedAt = now
+            scheduleAutoReadCheckIfNeeded()
+            return
+        }
+
+        var toMarkRead: [TaskItem] = []
+
+        if greenForApp.count == 1 {
+            let task = greenForApp[0]
+            let effectiveStart = max(viewStart, greenFirstSeenAt[task.uniqueKey] ?? now)
+            if now.timeIntervalSince(effectiveStart) >= Self.autoReadDwellSingle {
+                toMarkRead.append(task)
+            }
+        } else {
+            // Multiple unread green tasks in the same app:
+            // Prefer clearing only the task matching the focused window title if identifiable.
+            let frontTitle = NSWorkspace.shared.frontmostApplication.flatMap {
+                Self.frontmostWindowTitle(for: $0.processIdentifier)
+            }
+            let matchedByTitle: [TaskItem]
+            if let frontTitle, !frontTitle.isEmpty {
+                let lowerWin = frontTitle.lowercased()
+                matchedByTitle = greenForApp.filter { task in
+                    if AntigravityAccessibilityJumper.titleMatches(candidate: frontTitle, target: task.title) {
+                        return true
+                    }
+                    let cleanTaskTitle = task.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    if cleanTaskTitle.count >= 4 && lowerWin.contains(cleanTaskTitle) {
+                        return true
+                    }
+                    if let proj = task.projectName?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                       proj.count >= 3,
+                       lowerWin.contains(proj) {
+                        return true
+                    }
+                    return false
+                }
+            } else {
+                matchedByTitle = []
+            }
+
+            if !matchedByTitle.isEmpty {
+                for task in matchedByTitle {
+                    let effectiveStart = max(viewStart, greenFirstSeenAt[task.uniqueKey] ?? now)
+                    if now.timeIntervalSince(effectiveStart) >= Self.autoReadDwellSingle {
+                        toMarkRead.append(task)
+                    }
+                }
+            } else {
+                for task in greenForApp {
+                    let effectiveStart = max(viewStart, greenFirstSeenAt[task.uniqueKey] ?? now)
+                    if now.timeIntervalSince(effectiveStart) >= Self.autoReadDwellMultiple {
+                        toMarkRead.append(task)
+                    }
+                }
+            }
+        }
+
+        guard !toMarkRead.isEmpty else {
+            return
+        }
+
+        let keysToClear = Set(toMarkRead.map(\.uniqueKey))
+        for task in toMarkRead {
+            stateStore.markRead(task: task, now: now)
+            greenFirstSeenAt.removeValue(forKey: task.uniqueKey)
+        }
+        tasks.removeAll { keysToClear.contains($0.uniqueKey) }
+    }
+
+    private static func detectFrontmostAIApp() -> AIApp? {
+        guard let front = NSWorkspace.shared.frontmostApplication,
+              let bundleId = front.bundleIdentifier else {
+            return nil
+        }
+        if bundleId == "com.google.antigravity" || bundleId.hasPrefix("com.google.antigravity") {
+            return .antigravity
+        }
+        if bundleId == "com.openai.codex" {
+            return .codex
+        }
+        if bundleId == "com.anthropic.claudefordesktop" {
+            return .claude
+        }
+        if Self.isTerminalBundle(bundleId) {
+            return .claude
+        }
+        return nil
+    }
+
+    private static func isFrontmostTerminalApp() -> Bool {
+        guard let bundleId = NSWorkspace.shared.frontmostApplication?.bundleIdentifier else {
+            return false
+        }
+        return isTerminalBundle(bundleId)
+    }
+
+    private static func isTerminalBundle(_ bundleId: String) -> Bool {
+        let terminalBundles: Set<String> = [
+            "com.apple.Terminal",
+            "com.googlecode.iterm2",
+            "dev.warp.Warp-Stable",
+            "com.mitchellh.ghostty",
+            "net.kovidgoyal.kitty",
+            "org.alacritty"
+        ]
+        return terminalBundles.contains(bundleId)
+    }
+
+    private static func systemIdleSeconds() -> TimeInterval {
+        let eventTypes: [CGEventType] = [
+            .mouseMoved,
+            .leftMouseDown,
+            .rightMouseDown,
+            .scrollWheel,
+            .keyDown
+        ]
+        let times = eventTypes.map {
+            CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0)
+        }
+        return times.min() ?? 0
+    }
+
+    private static func frontmostWindowTitle(for pid: pid_t) -> String? {
+        guard AXIsProcessTrusted() else { return nil }
+        let axApp = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(axApp, 0.15)
+        var winRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(axApp, kAXFocusedWindowAttribute as CFString, &winRef) == .success,
+              let winRef,
+              CFGetTypeID(winRef) == AXUIElementGetTypeID() else {
+            return nil
+        }
+        let window = winRef as! AXUIElement
+        var titleRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(window, kAXTitleAttribute as CFString, &titleRef) == .success,
+              let title = titleRef as? String,
+              !title.isEmpty else {
+            return nil
+        }
+        return title
     }
 
     public static func previewTasks(for mood: IslandMood) -> [TaskItem] {

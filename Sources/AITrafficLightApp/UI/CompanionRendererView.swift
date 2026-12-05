@@ -22,8 +22,6 @@ enum CompanionSpriteStore {
     static let laoxiangChickSprites: [IslandMood: NSImage] = loadSet(prefix: "laoxiang_heart_chick")
     static let claudeSprites: [IslandMood: NSImage] = loadSet(prefix: "claude")
     static let whaleSprites: [IslandMood: NSImage] = loadSet(prefix: "whale")
-    static let whaleRunFrames: [NSImage] = (1...4).compactMap { loadImage(named: "whale_run_\($0)") }
-    static let whaleDanceFrames: [NSImage] = (1...4).compactMap { loadImage(named: "whale_dance_\($0)") }
 
     private static func loadSet(prefix: String) -> [IslandMood: NSImage] {
         var map: [IslandMood: NSImage] = [:]
@@ -1924,65 +1922,77 @@ struct CompanionRendererView: View {
         }
     }
 
-    // MARK: - 5. DeepSeek 大肥鱼 (Cyber DeepSeek Girl: Skirt / Black / White Stockings + Neon FX)
+    // MARK: - 5. DeepSeek 大肥鱼 (Low-Pixel Whale Maid: Sleep / Laptop Work / Rice Bowl / Coffee)
 
     private func drawDeepSeekWhale(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, mood: IslandMood, poke: Double) {
         if let baseSprite = CompanionSpriteStore.whaleSprites[mood] {
             let motion = computePetMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke)
             let activeSprite: NSImage
-            var overrideFacing: CGFloat? = nil
+            var customOffsetX = motion.offsetX
+            var customOffsetY = motion.offsetY
+            var customScaleX = motion.scaleX
+            var customScaleY = motion.scaleY
+            var customTilt = motion.tiltRad
+            let facing: CGFloat = 1.0 // Keep pixel whale logo, Zzz, chopsticks & mug unmirrored
 
             if poke > 0.15 {
-                let dFrames = CompanionSpriteStore.whaleDanceFrames
-                activeSprite = dFrames.count >= 4 ? dFrames[3] : (CompanionSpriteStore.whaleSprites[.done] ?? baseSprite)
-                overrideFacing = 1.0
+                // Playful toggle between rice-eating & coffee sip on poke!
+                let pickEat = (pokeNonce % 2 == 0)
+                activeSprite = (pickEat ? CompanionSpriteStore.whaleSprites[.attention] : CompanionSpriteStore.whaleSprites[.done]) ?? baseSprite
+                let hop = CGFloat(sin(poke * .pi))
+                customOffsetX = 0
+                customOffsetY = -hop * s * 0.10
+                customScaleX = 1.0 + hop * 0.05
+                customScaleY = 1.0 + hop * 0.07
+                customTilt = sin(poke * .pi * 2.0) * 0.08
             } else {
+                activeSprite = baseSprite
                 switch mood {
+                case .idle:
+                    // Cozy gentle breathing under the whale blanket (sprite already includes pixel Zzz)
+                    let breath = CGFloat(sin(t * 2.1))
+                    customOffsetX = 0
+                    customOffsetY = breath * s * 0.014
+                    customScaleX = 1.0 + breath * 0.022
+                    customScaleY = 1.0 - breath * 0.024
+                    customTilt = 0
                 case .working:
-                    let rFrames = CompanionSpriteStore.whaleRunFrames
-                    let dFrames = CompanionSpriteStore.whaleDanceFrames
-                    let localCycle = t.truncatingRemainder(dividingBy: 4.6)
-                    if localCycle > 3.1 && dFrames.count >= 4 {
-                        // Cute idol wave + hand-heart mini-dance inside the left box!
-                        let choreo = [0, 1, 2, 3]
-                        let idx = choreo[Int(floor((localCycle - 3.1) * 3.8)) % choreo.count]
-                        activeSprite = dFrames[idx]
-                        overrideFacing = 1.0
-                    } else if rFrames.count >= 4 {
-                        // True 4-frame arm-pumping leg-striding run cycle inside the left box!
-                        let runSeq = [0, 1, 3, 1]
-                        let idx = runSeq[Int(floor(t * 7.8)) % runSeq.count]
-                        activeSprite = rFrames[idx]
-                    } else {
-                        activeSprite = baseSprite
-                    }
+                    // Energetic pixel typing rhythm at her laptop!
+                    let tap = CGFloat(abs(sin(t * 9.5)))
+                    let sway = sin(t * 3.2)
+                    customOffsetX = CGFloat(sway) * min(patrolSpan * 0.20, s * 0.10)
+                    customOffsetY = -tap * s * 0.036
+                    customScaleX = 1.0 + tap * 0.024
+                    customScaleY = 1.0 - tap * 0.028
+                    customTilt = sway * 0.045
+                case .attention:
+                    // Eager rice-bowl bounce waiting for user confirmation!
+                    let bounce = CGFloat(abs(sin(t * 5.6)))
+                    customOffsetX = 0
+                    customOffsetY = -bounce * s * 0.070
+                    customScaleX = 1.0 - bounce * 0.03
+                    customScaleY = 1.0 + bounce * 0.045
+                    customTilt = sin(t * 5.6) * 0.055
                 case .done:
-                    // Joyful multi-frame idol dance celebrating completion right inside the box!
-                    let dFrames = CompanionSpriteStore.whaleDanceFrames
-                    if dFrames.count >= 4 {
-                        let choreo = [3, 1, 0, 1, 2, 3]
-                        let idx = choreo[Int(floor(t * 3.6)) % choreo.count]
-                        activeSprite = dFrames[idx]
-                        overrideFacing = 1.0
-                    } else {
-                        activeSprite = baseSprite
-                    }
-                case .idle, .attention:
-                    activeSprite = baseSprite
+                    // Relaxed coffee-mug sway celebrating completion!
+                    let sway = sin(t * 3.0)
+                    customOffsetX = 0
+                    customOffsetY = -CGFloat(abs(sin(t * 3.0))) * s * 0.035
+                    customScaleX = 1.0
+                    customScaleY = 1.0 + CGFloat(abs(sway)) * 0.02
+                    customTilt = sway * 0.055
                 }
             }
 
-            let finalMotion = overrideFacing.map { f in
-                PetMotion(
-                    offsetX: motion.offsetX,
-                    offsetY: motion.offsetY,
-                    scaleX: motion.scaleX,
-                    scaleY: motion.scaleY,
-                    tiltRad: motion.tiltRad,
-                    facing: f,
-                    isSecondaryBeat: motion.isSecondaryBeat
-                )
-            } ?? motion
+            let finalMotion = PetMotion(
+                offsetX: customOffsetX,
+                offsetY: customOffsetY,
+                scaleX: customScaleX,
+                scaleY: customScaleY,
+                tiltRad: customTilt,
+                facing: facing,
+                isSecondaryBeat: motion.isSecondaryBeat
+            )
 
             drawWhaleMaidSprite(ctx: &ctx, sprite: activeSprite, motion: finalMotion, w: w, s: s, t: t, mood: mood, poke: poke)
             return
@@ -2098,8 +2108,8 @@ struct CompanionRendererView: View {
             )
         }
 
-        // Draw animated cyber DeepSeek sprite
-        let drawSide = s * (isCompactStage ? 0.98 : 0.96)
+        // Draw animated pixel DeepSeek sprite (slightly larger fill for crisp pixel readability)
+        let drawSide = s * (isCompactStage ? 1.06 : 1.04)
         ctx.drawLayer { layerCtx in
             layerCtx.translateBy(x: cx, y: cy)
             layerCtx.rotate(by: Angle(radians: m.tiltRad))
@@ -2112,8 +2122,8 @@ struct CompanionRendererView: View {
         // Foreground neon accent overlays per mood
         switch mood {
         case .idle:
-            drawSleepingZ(ctx: &ctx, origin: CGPoint(x: cx + s * 0.30, y: cy - s * 0.30), s: s, t: t)
-            drawSleepingZ(ctx: &ctx, origin: CGPoint(x: cx + s * 0.38, y: cy - s * 0.36), s: s * 0.80, t: t + 1.35)
+            // Pixel sleeping sprite already carries authentic pixel Zzz — keep subtle starry dream sparkle instead of duplicate Zzz
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.34, y: cy - s * 0.28), radius: s * 0.056, color: neonCyan.opacity(0.65), t: t * 0.9)
 
         case .working:
             // Orbiting holographic cyan sparkle

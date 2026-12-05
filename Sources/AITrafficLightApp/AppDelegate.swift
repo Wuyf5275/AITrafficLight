@@ -39,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         applyPanelLayout(immediate: true)
         coordinator.start()
+        coordinator.handleFrontmostAppChanged()
         islandPanel.orderFrontRegardless()
         syncPerimeterOverlay(display: true)
     }
@@ -293,6 +294,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hoverItem.target = self
         menu.addItem(hoverItem)
 
+        let autoReadItem = NSMenuItem(
+            title: coordinator.autoReadGreen ? "✓ 看完自动消除绿色提醒" : "看完自动消除绿色提醒",
+            action: #selector(toggleAutoReadGreenAction),
+            keyEquivalent: ""
+        )
+        autoReadItem.target = self
+        menu.addItem(autoReadItem)
+
         if coordinator.dockMode == .floating {
             let resetItem = NSMenuItem(title: "重置悬浮位置到顶部居中", action: #selector(resetFloatingPositionAction), keyEquivalent: "")
             resetItem.target = self
@@ -405,6 +414,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 guard let self else { return }
+                self.coordinator.handleFrontmostAppChanged()
                 self.coordinator.refreshNow()
                 if self.islandPanel.isVisible {
                     self.islandPanel.orderFrontRegardless()
@@ -768,6 +778,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleHoverExpandAction() {
         coordinator.setHoverToExpand(!coordinator.hoverToExpand)
+    }
+
+    @objc private func toggleAutoReadGreenAction() {
+        coordinator.setAutoReadGreen(!coordinator.autoReadGreen)
     }
 
     @objc private func resetFloatingPositionAction() {

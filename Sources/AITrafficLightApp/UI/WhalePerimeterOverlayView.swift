@@ -179,6 +179,7 @@ struct WhalePerimeterOverlayView: View {
                 .animation(.spring(response: 0.36, dampingFraction: 0.80), value: coordinator.isDrawerOpen)
                 .animation(.spring(response: 0.30, dampingFraction: 0.84), value: coordinator.selectedFilter)
                 .animation(.spring(response: 0.32, dampingFraction: 0.84), value: coordinator.effectiveTasks.count)
+                .animation(.spring(response: 0.32, dampingFraction: 0.84), value: coordinator.filteredTasks.count)
             } else {
                 Color.clear
             }
@@ -1330,78 +1331,58 @@ private func drawWhaleExcursion(
     var tiltRad: Double = 0
     var isHeartBeat = false
 
-    let runFrames = CompanionSpriteStore.whaleRunFrames
-    let danceFrames = CompanionSpriteStore.whaleDanceFrames
+    let eatSprite = CompanionSpriteStore.whaleSprites[.attention]
+    let coffeeSprite = CompanionSpriteStore.whaleSprites[.done]
+    let workSprite = CompanionSpriteStore.whaleSprites[.working]
 
     if poke > 0.12 {
-        sprite = danceFrames.count >= 4 ? danceFrames[3] : (CompanionSpriteStore.whaleSprites[.done] ?? CompanionSpriteStore.whaleSprites[.working])
+        sprite = eatSprite ?? coffeeSprite ?? workSprite
         scaleX = 1.06
         scaleY = 1.08
     } else {
         switch action {
         case .hopPortal(let p, let isExit):
-            sprite = danceFrames.count >= 4 ? danceFrames[3] : (CompanionSpriteStore.whaleSprites[.done] ?? CompanionSpriteStore.whaleSprites[.working])
-            flipX = isExit ? 1 : -1
+            sprite = (isExit ? coffeeSprite : eatSprite) ?? workSprite
+            flipX = 1
             let s = CGFloat(sin(p * .pi))
             scaleX = 1.0 - s * 0.05
             scaleY = 1.0 + s * 0.09
-            tiltRad = (isExit ? 1.0 : -1.0) * Double(cos(p * .pi)) * 0.16
+            tiltRad = (isExit ? 1.0 : -1.0) * Double(cos(p * .pi)) * 0.14
 
         case .run(let facing):
-            // True 4-frame arm-pumping, leg-striding anime run cycle (run_1 -> run_2 -> run_4 -> run_2)!
-            let runPhase = t * 8.2
-            let runSeq = [0, 1, 3, 1]
-            let frameIdx = runSeq[Int(floor(runPhase)) % runSeq.count]
-            if runFrames.count >= 4 {
-                sprite = runFrames[frameIdx]
-            } else {
-                sprite = CompanionSpriteStore.whaleSprites[.working] ?? CompanionSpriteStore.whaleSprites[.done]
-            }
-            flipX = facing
-            // Synchronize subtle stride bob with airborne frame (idx == 3) vs passing frame (idx == 1)
-            let strideBob: CGFloat = (frameIdx == 3) ? 3.8 : (frameIdx == 0 ? 1.8 : 0.4)
-            liftY += strideBob
-            scaleX = (frameIdx == 1) ? 1.04 : 0.99
-            scaleY = (frameIdx == 3) ? 1.05 : (frameIdx == 1 ? 0.96 : 1.0)
-            tiltRad = Double(facing) * (frameIdx == 3 ? 0.08 : 0.04)
+            // Bouncy low-pixel stroll alternating between full-body coffee & rice-bowl poses!
+            let stepPhase = t * 7.6
+            let hopWave = CGFloat(abs(sin(stepPhase)))
+            sprite = (facing > 0 ? coffeeSprite : eatSprite) ?? workSprite
+            flipX = 1 // Keep whale logo & chopsticks unmirrored while leaning cleanly into direction of travel
+            liftY += hopWave * 4.4
+            scaleX = 1.0 + (1.0 - hopWave) * 0.05 - hopWave * 0.03
+            scaleY = 1.0 + hopWave * 0.06 - (1.0 - hopWave) * 0.04
+            tiltRad = Double(facing) * (0.06 + Double(sin(stepPhase * 2.0)) * 0.04)
 
         case .dance:
-            // True 4-pose cyber-idol choreography with expressive moving arms, hand-heart, winking & star jump!
-            // Sequence: Wave-Left(0) -> Hand-Heart(1) -> Point-Right(2) -> Hand-Heart(1) -> Wave-Left(0) -> Star-Jump(3) -> Point-Right(2) -> Star-Jump(3)
-            let choreo = [0, 1, 2, 1, 0, 3, 2, 3]
-            let beatPhase = t * 3.8
+            // Cute pixel break on the neon stage: alternating Laptop Coding -> Rice Bowl -> Coffee Sip!
+            let beatPhase = t * 1.6
             let beatIdx = Int(floor(beatPhase))
             let beatFrac = beatPhase.truncatingRemainder(dividingBy: 1.0)
-            let poseIdx = choreo[beatIdx % choreo.count]
+            let slot = beatIdx % 3
 
-            if danceFrames.count >= 4 {
-                sprite = danceFrames[poseIdx]
-            } else {
-                sprite = CompanionSpriteStore.whaleSprites[.done] ?? CompanionSpriteStore.whaleSprites[.working]
+            switch slot {
+            case 0:
+                sprite = workSprite ?? coffeeSprite
+            case 1:
+                sprite = eatSprite ?? coffeeSprite
+                isHeartBeat = true
+            default:
+                sprite = coffeeSprite ?? eatSprite
             }
-            flipX = 1 // Every dance pose is already drawn with authentic asymmetric left/center/right arm moves!
-            isHeartBeat = (poseIdx == 1)
+            flipX = 1
 
-            // Natural per-pose motion accent: Star Jump leaps higher, Hand-Heart dips to the downbeat, Wave/Point grooves gently
             let beatArc = CGFloat(sin(beatFrac * .pi))
-            switch poseIdx {
-            case 3: // Star Jump
-                liftY += beatArc * (isExpanded ? 7.8 : 6.2)
-                scaleX = 1.0 - beatArc * 0.04
-                scaleY = 1.0 + beatArc * 0.08
-                tiltRad = sin(beatFrac * .pi * 2) * 0.07
-            case 1: // Double-Hand Heart Dip
-                liftY += -beatArc * 1.2
-                scaleX = 1.0 + beatArc * 0.06
-                scaleY = 1.0 - beatArc * 0.05
-                tiltRad = 0
-            case 0: // Wave Left + Hip Sway
-                liftY += beatArc * 2.2
-                tiltRad = 0.06 * Double(beatArc)
-            default: // Point Right + Hip Sway
-                liftY += beatArc * 2.2
-                tiltRad = -0.06 * Double(beatArc)
-            }
+            liftY += beatArc * (slot == 1 ? 4.2 : 2.4)
+            scaleX = 1.0 + beatArc * 0.04
+            scaleY = 1.0 - beatArc * 0.03
+            tiltRad = sin(beatFrac * .pi * 2.0) * 0.055
         }
     }
 

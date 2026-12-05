@@ -26,14 +26,33 @@ enum IslandMetrics {
         }
     }
 
+    static let taskRowHeight: CGFloat = 48
+    static let taskRowSpacing: CGFloat = 6
+    static let taskListVerticalPad: CGFloat = 8
+    /// Compact scrollable viewport height (~2.55 rows) so 3+ items smoothly peek & scroll without stretching the island.
+    static let taskListMaxScrollHeight: CGFloat = 148
+
+    @MainActor
+    static func expandedListHeight(for count: Int) -> CGFloat {
+        if count <= 0 {
+            return 64
+        }
+        let exact = CGFloat(count) * taskRowHeight
+            + CGFloat(max(0, count - 1)) * taskRowSpacing
+            + taskListVerticalPad * 2
+        return min(taskListMaxScrollHeight, exact)
+    }
+
     @MainActor
     static func expandedIslandSize(for coordinator: MonitorCoordinator) -> CGSize {
         let width = coordinator.isFusedToTop ? expandedFusedWidth : expandedFloatingWidth
         let notchClearance: CGFloat = coordinator.isNotchActive ? max(28, coordinator.notchHeight - 2) : 6
-        let count = coordinator.filteredTasks.count
-        let listHeight: CGFloat = count == 0 ? 86 : min(246, CGFloat(count) * 58 + 16)
-        let baseChrome: CGFloat = 190
-        let height = min(484, max(284, notchClearance + baseChrome + listHeight))
+        let listHeight = expandedListHeight(for: coordinator.filteredTasks.count)
+        // Exact sum of expandedContent chrome:
+        // hero (54 + top 4/8 + bottom 8) + themeStrip (30 + bottom 8) + filterBar (24 + bottom 7)
+        // + 2 dividers (1.5) + footerBar (24 + vertical 14) = 174.5 (notch) / 178.5 (non-notch)
+        let baseChrome: CGFloat = coordinator.isNotchActive ? 175 : 179
+        let height = notchClearance + baseChrome + listHeight
         return CGSize(width: width, height: height)
     }
 }
@@ -116,6 +135,7 @@ struct DynamicIslandView: View {
         .animation(.spring(response: 0.30, dampingFraction: 0.82), value: coordinator.theme)
         .animation(.spring(response: 0.30, dampingFraction: 0.84), value: coordinator.selectedFilter)
         .animation(.spring(response: 0.32, dampingFraction: 0.84), value: coordinator.effectiveTasks.count)
+        .animation(.spring(response: 0.32, dampingFraction: 0.84), value: coordinator.filteredTasks.count)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .preferredColorScheme(.dark)
         .onHover { hovering in
@@ -336,15 +356,17 @@ struct DynamicIslandView: View {
             heroCompanionHeader
                 .padding(.horizontal, sideInset)
                 .padding(.top, coordinator.isNotchActive ? 4 : 8)
-                .padding(.bottom, 10)
+                .padding(.bottom, 8)
 
             themeSwitcherStrip
-                .padding(.horizontal, sideInset)
-                .padding(.bottom, 10)
-
-            filterBar
+                .frame(height: 30)
                 .padding(.horizontal, sideInset)
                 .padding(.bottom, 8)
+
+            filterBar
+                .frame(height: 24)
+                .padding(.horizontal, sideInset)
+                .padding(.bottom, 7)
 
             Rectangle()
                 .fill(
@@ -371,8 +393,9 @@ struct DynamicIslandView: View {
                 .padding(.horizontal, sideInset)
 
             footerBar
+                .frame(height: 24)
                 .padding(.horizontal, sideInset)
-                .padding(.vertical, 8)
+                .padding(.vertical, 7)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
@@ -597,26 +620,43 @@ struct DynamicIslandView: View {
                     coordinator.selectedFilter = filter
                 }
             }
-            Spacer(minLength: 0)
+            Spacer(minLength: 4)
+            if coordinator.filteredTasks.count >= 3 {
+                HStack(spacing: 3) {
+                    Image(systemName: "arrow.up.arrow.down")
+                        .font(.system(size: 8.5, weight: .semibold))
+                    Text("滑动")
+                        .font(.system(size: 9.8, weight: .medium, design: .rounded))
+                }
+                .foregroundStyle(.white.opacity(0.50))
+                .padding(.horizontal, 6.5)
+                .padding(.vertical, 3)
+                .background(Color.white.opacity(0.07), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
+                .help("支持双指/滚轮上下滑动查看全部 \(coordinator.filteredTasks.count) 条消息")
+            }
         }
     }
 
     @ViewBuilder
     private func taskListArea(sideInset: CGFloat) -> some View {
         let items = coordinator.filteredTasks
+        let viewportHeight = IslandMetrics.expandedListHeight(for: items.count)
+        let isScrollable = items.count >= 3
+
         if items.isEmpty {
-            VStack(spacing: 6) {
+            VStack(spacing: 5) {
                 Image(systemName: coordinator.theme.symbolName)
-                    .font(.system(size: 20))
+                    .font(.system(size: 18))
                     .foregroundStyle(coordinator.theme.chipAccent.opacity(0.72))
                 Text(emptyStateText)
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 11.2))
                     .foregroundStyle(.white.opacity(0.62))
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity)
+            .frame(height: viewportHeight)
         } else if staticTime != nil {
-            VStack(spacing: 6) {
+            VStack(spacing: IslandMetrics.taskRowSpacing) {
                 ForEach(items) { task in
                     IslandTaskRow(
                         task: task,
@@ -632,11 +672,21 @@ struct DynamicIslandView: View {
                 }
             }
             .padding(.horizontal, sideInset)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .padding(.top, IslandMetrics.taskListVerticalPad)
+            .padding(.bottom, isScrollable ? 14 : IslandMetrics.taskListVerticalPad)
+            .frame(maxWidth: .infinity, alignment: .top)
+            .frame(height: viewportHeight, alignment: .top)
+            .clipped()
+            .mask {
+                if isScrollable {
+                    scrollFadeMask
+                } else {
+                    Rectangle()
+                }
+            }
         } else {
-            ScrollView {
-                VStack(spacing: 6) {
+            ScrollView(.vertical) {
+                VStack(spacing: IslandMetrics.taskRowSpacing) {
                     ForEach(items) { task in
                         IslandTaskRow(
                             task: task,
@@ -652,9 +702,30 @@ struct DynamicIslandView: View {
                     }
                 }
                 .padding(.horizontal, sideInset)
-                .padding(.vertical, 8)
+                .padding(.top, IslandMetrics.taskListVerticalPad)
+                .padding(.bottom, isScrollable ? 14 : IslandMetrics.taskListVerticalPad)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .scrollIndicators(isScrollable ? .automatic : .never)
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxWidth: .infinity)
+            .frame(height: viewportHeight)
+            .mask {
+                if isScrollable {
+                    scrollFadeMask
+                } else {
+                    Rectangle()
+                }
+            }
+        }
+    }
+
+    private var scrollFadeMask: some View {
+        VStack(spacing: 0) {
+            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                .frame(height: 7)
+            Color.black
+            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                .frame(height: 16)
         }
     }
 
@@ -1062,7 +1133,7 @@ private struct IslandTaskRow: View {
                         )
                 }
                 .buttonStyle(.plain)
-                .help("标记为已读（仅点击此按钮才会清除完成提醒）")
+                .help("立即标记为已读（开启自动消绿后，点击跳转或切回应用查看约 2 秒也会自动消除）")
             } else if task.state == .red {
                 Button(action: onMarkRead) {
                     Image(systemName: "xmark.circle.fill")
@@ -1078,7 +1149,8 @@ private struct IslandTaskRow: View {
             }
         }
         .padding(.horizontal, 10.5)
-        .padding(.vertical, 8)
+        .padding(.vertical, 6)
+        .frame(height: IslandMetrics.taskRowHeight)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(
