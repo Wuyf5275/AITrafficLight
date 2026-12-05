@@ -15,9 +15,17 @@ public final class StateStore: @unchecked Sendable {
 
     public init(storageURL: URL = StateStore.defaultStorageURL(), initialNow: Date = Date()) {
         self.storageURL = storageURL
-        if let data = try? Data(contentsOf: storageURL),
-           let decoded = try? JSONDecoder().decode(PersistedState.self, from: data) {
-            self.state = decoded
+        if let data = try? Data(contentsOf: storageURL) {
+            if let decoded = try? JSONDecoder().decode(PersistedState.self, from: data) {
+                self.state = decoded
+            } else {
+                // Back up corrupted state file before resetting so history isn't silently destroyed
+                let backupURL = storageURL.appendingPathExtension("corrupt")
+                try? FileManager.default.removeItem(at: backupURL)
+                try? FileManager.default.copyItem(at: storageURL, to: backupURL)
+                self.state = PersistedState(baselineTimestamp: initialNow.timeIntervalSince1970)
+                saveLocked()
+            }
         } else {
             self.state = PersistedState(baselineTimestamp: initialNow.timeIntervalSince1970)
             saveLocked()
@@ -34,8 +42,19 @@ public final class StateStore: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
 
-        var result: [TaskItem] = []
-        result.reserveCapacity(observed.count)
+        var resultByKey: [String: TaskItem] = [:]
+        resultByKey.reserveCapacity(observed.count)
+
+        func insertDedup(_ candidate: TaskItem) {
+            if let existing = resultByKey[candidate.uniqueKey] {
+                if candidate.state.priority < existing.state.priority
+                    || (candidate.state.priority == existing.state.priority && candidate.updatedAt > existing.updatedAt) {
+                    resultByKey[candidate.uniqueKey] = candidate
+                }
+            } else {
+                resultByKey[candidate.uniqueKey] = candidate
+            }
+        }
 
         for item in observed {
             let key = item.uniqueKey
@@ -44,7 +63,7 @@ public final class StateStore: @unchecked Sendable {
                 let dismissedAt = state.dismissedRedStamps[key]
                 if dismissedAt == nil || stamp > dismissedAt! + 1.0 {
                     previouslyActiveKeys.insert(key)
-                    result.append(TaskItem(
+                    insertDedup(TaskItem(
                         uniqueKey: key,
                         app: item.app,
                         conversationId: item.conversationId,
@@ -59,7 +78,7 @@ public final class StateStore: @unchecked Sendable {
 
             case .running:
                 previouslyActiveKeys.insert(key)
-                result.append(TaskItem(
+                insertDedup(TaskItem(
                     uniqueKey: key,
                     app: item.app,
                     conversationId: item.conversationId,
@@ -78,7 +97,7 @@ public final class StateStore: @unchecked Sendable {
                 let notYetAcknowledged = (acknowledgedAt == nil) || (stamp > acknowledgedAt! + 1.0)
 
                 if (wasActiveInSession || isPostBaseline) && notYetAcknowledged {
-                    result.append(TaskItem(
+                    insertDedup(TaskItem(
                         uniqueKey: key,
                         app: item.app,
                         conversationId: item.conversationId,
@@ -96,6 +115,7 @@ public final class StateStore: @unchecked Sendable {
             }
         }
 
+        var result = Array(resultByKey.values)
         result.sort { lhs, rhs in
             if lhs.state.priority != rhs.state.priority {
                 return lhs.state.priority < rhs.state.priority

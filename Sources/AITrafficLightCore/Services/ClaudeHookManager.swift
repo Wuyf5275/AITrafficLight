@@ -66,14 +66,31 @@ public final class ClaudeHookManager {
         return false
     }
 
+    public enum HookInstallError: LocalizedError {
+        case invalidSettingsJSON(URL)
+
+        public var errorDescription: String? {
+            switch self {
+            case .invalidSettingsJSON(let url):
+                return "Existing Claude settings file at \(url.path) is not a valid JSON object; aborting install to avoid data loss."
+            }
+        }
+    }
+
     public func install() throws {
         try FileManager.default.createDirectory(at: supportDirectory, withIntermediateDirectories: true)
         try writeReporterScript()
 
         var root: [String: Any] = [:]
-        if let data = try? Data(contentsOf: settingsURL),
-           let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            root = parsed
+        if FileManager.default.fileExists(atPath: settingsURL.path) {
+            let data = try Data(contentsOf: settingsURL)
+            let trimmed = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !trimmed.isEmpty {
+                guard let parsed = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                    throw HookInstallError.invalidSettingsJSON(settingsURL)
+                }
+                root = parsed
+            }
         }
 
         var hooks = (root["hooks"] as? [String: Any]) ?? [:]
@@ -147,7 +164,7 @@ public final class ClaudeHookManager {
         EVENTS_FILE='\(eventsPath)'
         mkdir -p "$(dirname "$EVENTS_FILE")"
         /usr/bin/python3 -c '
-        import json, sys, time
+        import json, os, sys, time
         raw = sys.stdin.read()
         if not raw.strip():
             sys.exit(0)
@@ -164,8 +181,19 @@ public final class ClaudeHookManager {
             "tool_name": d.get("tool_name") or "",
         }
         if out["session_id"]:
-            with open(sys.argv[1], "a", encoding="utf-8") as f:
+            path = sys.argv[1]
+            with open(path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(out, ensure_ascii=False) + "\\n")
+            try:
+                if os.path.getsize(path) > 262144:
+                    with open(path, "r", encoding="utf-8", errors="ignore") as rf:
+                        lines = rf.readlines()[-400:]
+                    tmp = path + ".tmp"
+                    with open(tmp, "w", encoding="utf-8") as wf:
+                        wf.writelines(lines)
+                    os.replace(tmp, path)
+            except Exception:
+                pass
         ' "$EVENTS_FILE" >/dev/null 2>&1 || true
         """
         try script.write(to: reporterScriptURL, atomically: true, encoding: .utf8)

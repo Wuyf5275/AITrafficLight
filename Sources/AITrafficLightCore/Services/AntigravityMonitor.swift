@@ -62,11 +62,20 @@ public final class AntigravityMonitor: @unchecked Sendable {
                     .appendingPathComponent(".system_generated/logs/transcript.jsonl")
                     .path
                 let (lines, fileMtime) = tailReader.readTailLines(atPath: transcriptPath)
-                let transcriptState = Self.detectActiveOrWaitingInTranscript(lines: lines, fileMtime: fileMtime, now: now)
+                // When SQLite already explicitly reports IDLE, allow only a brief 20s grace window for DB-sync lag
+                // so manually cancelled/aborted runs don't stay stuck yellow for 30 minutes.
+                let runningWindow: TimeInterval = isActiveInDB ? 1800 : 20
+                let transcriptState = Self.detectActiveOrWaitingInTranscript(
+                    lines: lines,
+                    fileMtime: fileMtime,
+                    now: now,
+                    maxRunningAge: runningWindow
+                )
 
                 switch transcriptState {
                 case .needsInput(let reason):
-                    resolvedStatus = .needsInput(reason: reason, stamp: modifiedDate.timeIntervalSince1970)
+                    let stamp = max(modifiedDate.timeIntervalSince1970, fileMtime ?? 0)
+                    resolvedStatus = .needsInput(reason: reason, stamp: stamp)
                     subtitle = reason
                 case .running:
                     resolvedStatus = .running
@@ -123,7 +132,8 @@ public final class AntigravityMonitor: @unchecked Sendable {
     public static func detectActiveOrWaitingInTranscript(
         lines: [String],
         fileMtime: TimeInterval? = nil,
-        now: Date = Date()
+        now: Date = Date(),
+        maxRunningAge: TimeInterval = 1800
     ) -> TranscriptState {
         guard !lines.isEmpty else { return .none }
         var parsedEntries: [[String: Any]] = []
@@ -155,7 +165,7 @@ public final class AntigravityMonitor: @unchecked Sendable {
                 }
             }
             // Pending non-question tool calls mean the turn is still executing
-            let freshFile = fileMtime.map { now.timeIntervalSince1970 - $0 <= 1800 } ?? true
+            let freshFile = fileMtime.map { now.timeIntervalSince1970 - $0 <= maxRunningAge } ?? true
             if freshFile {
                 return .running
             }
@@ -174,7 +184,7 @@ public final class AntigravityMonitor: @unchecked Sendable {
         }
 
         if lastStatus == "RUNNING" {
-            let freshFile = fileMtime.map { now.timeIntervalSince1970 - $0 <= 1800 } ?? true
+            let freshFile = fileMtime.map { now.timeIntervalSince1970 - $0 <= maxRunningAge } ?? true
             if freshFile {
                 return .running
             }

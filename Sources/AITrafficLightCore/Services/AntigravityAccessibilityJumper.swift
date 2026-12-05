@@ -50,11 +50,18 @@ public enum AntigravityAccessibilityJumper {
 
     @MainActor
     public static func focusConversation(id: String, title: String) -> Bool {
-        guard isTrusted(), let app = runningAntigravityApp() else {
+        guard let app = runningAntigravityApp() else {
+            return false
+        }
+        return focusConversation(pid: app.processIdentifier, id: id, title: title)
+    }
+
+    public static func focusConversation(pid: pid_t, id: String, title: String) -> Bool {
+        guard isTrusted() else {
             return false
         }
 
-        let windows = resolveCandidateWindows(for: app.processIdentifier)
+        let windows = resolveCandidateWindows(for: pid)
         guard !windows.isEmpty else {
             return false
         }

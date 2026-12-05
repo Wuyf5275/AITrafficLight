@@ -163,7 +163,7 @@ struct WhalePerimeterOverlayView: View {
         let expanded = coordinator.isDrawerOpen
 
         Group {
-            if mood == .working {
+            if mood == .working && coordinator.isIslandVisible {
                 AnimatableIslandExcursionCanvas(
                     islandWidth: size.width,
                     islandHeight: size.height,
@@ -272,7 +272,7 @@ private struct AnimatableIslandExcursionCanvas: View, Animatable {
                     poke: pokeBoost
                 )
             case .pixelPet:
-                drawPixelShibaExcursion(
+                drawGPTExcursion(
                     ctx: &ctx,
                     sampler: sampler,
                     leftHome: leftHomePoint,
@@ -282,7 +282,7 @@ private struct AnimatableIslandExcursionCanvas: View, Animatable {
                     poke: pokeBoost
                 )
             case .mochiGhost:
-                drawLaoxiangChickExcursion(
+                drawGeminiExcursion(
                     ctx: &ctx,
                     sampler: sampler,
                     leftHome: leftHomePoint,
@@ -907,7 +907,7 @@ private func drawDuoduoButterfly(ctx: inout GraphicsContext, x: CGFloat, y: CGFl
 
 // MARK: - 2. GPT (Monochrome Storybook Blossom Girl): Hop Out -> 2 Sleek Silver-White Stream Laps -> Hop Back In
 
-private func drawPixelShibaExcursion(
+private func drawGPTExcursion(
     ctx: inout GraphicsContext,
     sampler: IslandPerimeterSampler,
     leftHome: CGPoint,
@@ -933,7 +933,7 @@ private func drawPixelShibaExcursion(
 
 // MARK: - 3. Gemini (Starlight Periwinkle-Violet Storybook Girl): Hop Out -> 2 Starlight Comet Laps -> Hop Back In
 
-private func drawLaoxiangChickExcursion(
+private func drawGeminiExcursion(
     ctx: inout GraphicsContext,
     sampler: IslandPerimeterSampler,
     leftHome: CGPoint,

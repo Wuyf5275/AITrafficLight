@@ -581,4 +581,80 @@ struct MonitorAndStateTests {
             Issue.record("Expected Cloud needsInput state to persist across cached merges")
         }
     }
+
+    @Test
+    func tailFileReaderPreservesChineseUTF8AcrossMidCharBoundary() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let fileURL = tempDir.appendingPathComponent("utf8_chinese.jsonl")
+        let chineseChunk = String(repeating: "中文对话标题测试", count: 40)
+        var content = ""
+        for i in 0..<25 {
+            content += #"{"idx":\#(i),"text":"\#(chineseChunk)"}"# + "\n"
+        }
+        try content.write(to: fileURL, atomically: true, encoding: .utf8)
+
+        let reader = TailFileReader()
+        // Pick an intentionally awkward byte offset that slices mid-3-byte Chinese UTF-8 sequence
+        let (tailLines, _) = reader.readTailLines(atPath: fileURL.path, maxBytes: 1001)
+        #expect(!tailLines.isEmpty)
+        #expect(tailLines.last?.contains("中文对话标题测试") == true)
+
+        let headLines = reader.readHeadLines(atPath: fileURL.path, maxBytes: 1001)
+        #expect(!headLines.isEmpty)
+        #expect(headLines.first?.contains("中文对话标题测试") == true)
+    }
+
+    @Test
+    func claudeHookManagerRefusesToOverwriteInvalidJSON() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let settingsURL = tempDir.appendingPathComponent("settings.json")
+        let brokenJSON = "{ \"env\": broken_unquoted_value"
+        try brokenJSON.write(to: settingsURL, atomically: true, encoding: .utf8)
+
+        let manager = ClaudeHookManager(settingsURL: settingsURL, supportDirectory: tempDir.appendingPathComponent("support"))
+        var threw = false
+        do {
+            try manager.install()
+        } catch {
+            threw = true
+        }
+        #expect(threw)
+        let after = try String(contentsOf: settingsURL, encoding: .utf8)
+        #expect(after == brokenJSON)
+    }
+
+    @Test
+    func staleClaudeRunningHookExpiresToIdle() {
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        let staleHook = ClaudeHookEvent(
+            ts: now.timeIntervalSince1970 - 900,
+            event: "PreToolUse",
+            sessionId: "crashed-session",
+            cwd: "/tmp/proj",
+            notificationType: nil,
+            toolName: "Bash"
+        )
+        let resolved = ClaudeMonitor.statusFromHookEvent(staleHook, now: now)
+        if case .idle = resolved.status {} else {
+            Issue.record("Expected stale running hook (>600s) to expire to idle, got \(resolved.status)")
+        }
+    }
+
+    @Test
+    func stateStoreDeduplicatesDuplicateUniqueKeys() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let t0 = Date(timeIntervalSince1970: 1_900_000_000)
+        let store = StateStore(storageURL: tempDir.appendingPathComponent("state.json"), initialNow: t0)
+        let dup1 = ObservedConversation(app: .codex, conversationId: "ax:重复标题", title: "重复标题", subtitle: "", rawStatus: .running, updatedAt: t0)
+        let dup2 = ObservedConversation(app: .codex, conversationId: "ax:重复标题", title: "重复标题", subtitle: "需要输入", rawStatus: .needsInput(reason: "需要输入", stamp: t0.timeIntervalSince1970 + 1), updatedAt: t0.addingTimeInterval(1))
+        let reconciled = store.reconcile(observed: [dup1, dup2])
+        #expect(reconciled.count == 1)
+        #expect(reconciled[0].state == .red)
+    }
 }

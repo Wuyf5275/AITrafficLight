@@ -6,6 +6,7 @@ public final class TailFileReader: @unchecked Sendable {
         let mtime: TimeInterval
         let size: UInt64
         let maxBytes: UInt64
+        let isHead: Bool
     }
 
     private let lock = NSLock()
@@ -56,7 +57,7 @@ public final class TailFileReader: @unchecked Sendable {
 
     private func readTailLines(atPath path: String, mtime: TimeInterval, size: UInt64, maxBytes: UInt64) -> (lines: [String], mtime: TimeInterval?) {
         let effectiveMaxBytes = min(maxBytes, max(size, 1))
-        let key = CacheKey(path: path, mtime: mtime, size: size, maxBytes: effectiveMaxBytes)
+        let key = CacheKey(path: path, mtime: mtime, size: size, maxBytes: effectiveMaxBytes, isHead: false)
 
         lock.lock()
         if let cached = cache[key] {
@@ -86,15 +87,22 @@ public final class TailFileReader: @unchecked Sendable {
             return ([], mtime)
         }
 
-        guard let rawText = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
-            return ([], mtime)
+        // Drop potentially truncated partial first line BEFORE UTF-8 decoding so a mid-multibyte-character
+        // seek offset never corrupts valid UTF-8 characters in the rest of the chunk.
+        let slice: Data
+        if offset > 0 {
+            if let firstNL = data.firstIndex(of: 0x0A) {
+                let nextIdx = data.index(after: firstNL)
+                slice = nextIdx < data.endIndex ? data[nextIdx...] : Data()
+            } else {
+                slice = Data()
+            }
+        } else {
+            slice = data
         }
 
-        var lines = rawText.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
-        if offset > 0, !lines.isEmpty {
-            // Drop potentially truncated partial first line after mid-file seek
-            lines.removeFirst()
-        }
+        let rawText = String(decoding: slice, as: UTF8.self)
+        let lines = rawText.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
 
         lock.lock()
         if cache.count >= maxCachedFiles {
@@ -106,20 +114,52 @@ public final class TailFileReader: @unchecked Sendable {
         return (lines, mtime)
     }
 
-    /// Reads the first few KB of a file for title/metadata fallback if needed.
+    /// Reads the first few KB of a file for title/metadata fallback if needed (cached by path/mtime/size).
     public func readHeadLines(atPath path: String, maxBytes: Int = 16_384) -> [String] {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path) else {
+            return []
+        }
+        let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let size = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
+        let cap = UInt64(max(1, maxBytes))
+        let key = CacheKey(path: path, mtime: mtime, size: size, maxBytes: min(cap, max(size, 1)), isHead: true)
+
+        lock.lock()
+        if let cached = cache[key] {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+
         guard let handle = FileHandle(forReadingAtPath: path) else {
             return []
         }
         defer { try? handle.close() }
         let data = (try? handle.read(upToCount: maxBytes)) ?? Data()
-        guard let rawText = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) else {
-            return []
+
+        // Drop potentially truncated trailing line BEFORE UTF-8 decoding so a mid-character boundary
+        // at byte `maxBytes` never turns earlier Chinese titles into mojibake.
+        let slice: Data
+        if data.count == maxBytes, size > cap {
+            if let lastNL = data.lastIndex(of: 0x0A) {
+                slice = data[..<lastNL]
+            } else {
+                slice = data
+            }
+        } else {
+            slice = data
         }
-        var lines = rawText.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
-        if data.count == maxBytes, !lines.isEmpty {
-            lines.removeLast()
+
+        let rawText = String(decoding: slice, as: UTF8.self)
+        let lines = rawText.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+
+        lock.lock()
+        if cache.count >= maxCachedFiles {
+            cache.removeAll(keepingCapacity: true)
         }
+        cache[key] = lines
+        lock.unlock()
+
         return lines
     }
 }

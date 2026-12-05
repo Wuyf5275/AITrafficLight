@@ -52,6 +52,7 @@ public final class MonitorCoordinator: ObservableObject {
     @Published public var hoverToExpand: Bool = true
     @Published public var autoReadGreen: Bool = true
     @Published public var previewMoodOverride: IslandMood? = nil
+    @Published public var isIslandVisible: Bool = true
     @Published public private(set) var pokeNonce: Int = 0
     @Published public private(set) var pokeToastText: String? = nil
     @Published public private(set) var lastUpdated: Date?
@@ -64,13 +65,30 @@ public final class MonitorCoordinator: ObservableObject {
     private let claudeMonitor: ClaudeMonitor
     private let hookManager: ClaudeHookManager
 
+    private enum FrontmostTarget: Equatable {
+        case antigravity
+        case codex
+        case claudeDesktop
+        case claudeTerminal
+
+        var app: AIApp {
+            switch self {
+            case .antigravity: return .antigravity
+            case .codex: return .codex
+            case .claudeDesktop, .claudeTerminal: return .claude
+            }
+        }
+    }
+
     private let pollQueue = DispatchQueue(label: "com.ainotchisland.poll", qos: .utility)
     private var pollTimer: DispatchSourceTimer?
     private var activityToken: NSObjectProtocol?
     private var isPolling = false
+    private var pendingRefresh = false
+    private var stateEpoch: UInt64 = 0
     private var pokeClearTask: DispatchWorkItem?
     private var greenFirstSeenAt: [String: Date] = [:]
-    private var frontmostAIApp: AIApp? = nil
+    private var frontmostTarget: FrontmostTarget? = nil
     private var activeViewingStartedAt: Date? = nil
     private var autoReadCheckWorkItem: DispatchWorkItem?
 
@@ -171,9 +189,9 @@ public final class MonitorCoordinator: ObservableObject {
     }
 
     public func handleFrontmostAppChanged(now: Date = Date()) {
-        let detected = Self.detectFrontmostAIApp()
-        if detected != frontmostAIApp {
-            frontmostAIApp = detected
+        let detected = Self.detectFrontmostTarget()
+        if detected != frontmostTarget {
+            frontmostTarget = detected
             activeViewingStartedAt = detected != nil ? now : nil
         } else if detected != nil && activeViewingStartedAt == nil {
             activeViewingStartedAt = now
@@ -229,8 +247,13 @@ public final class MonitorCoordinator: ObservableObject {
     }
 
     public func refreshNow() {
-        guard !isPolling else { return }
+        if isPolling {
+            pendingRefresh = true
+            return
+        }
         isPolling = true
+        pendingRefresh = false
+        let pollEpoch = stateEpoch
         let agy = antigravityMonitor
         let codex = codexMonitor
         let codexAX = codexAXMonitor
@@ -250,11 +273,25 @@ public final class MonitorCoordinator: ObservableObject {
 
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.tasks = reconciled
-                self.isAccessibilityTrusted = trusted
-                self.lastUpdated = now
                 self.isPolling = false
+                if self.stateEpoch != pollEpoch {
+                    // User or auto-read mutated state while this poll was in flight; discard stale snapshot and re-poll.
+                    self.pendingRefresh = false
+                    self.refreshNow()
+                    return
+                }
+                if self.tasks != reconciled {
+                    self.tasks = reconciled
+                }
+                if self.isAccessibilityTrusted != trusted {
+                    self.isAccessibilityTrusted = trusted
+                }
+                self.lastUpdated = now
                 self.evaluateAutoRead(now: now)
+                if self.pendingRefresh {
+                    self.pendingRefresh = false
+                    self.refreshNow()
+                }
             }
         }
     }
@@ -284,8 +321,14 @@ public final class MonitorCoordinator: ObservableObject {
             previewMoodOverride = nil
             return
         }
-        stateStore.markRead(task: task)
+        stateEpoch &+= 1
         tasks.removeAll { $0.uniqueKey == task.uniqueKey }
+        greenFirstSeenAt.removeValue(forKey: task.uniqueKey)
+        let store = stateStore
+        let now = Date()
+        pollQueue.async {
+            store.markRead(task: task, now: now)
+        }
         refreshNow()
     }
 
@@ -294,8 +337,15 @@ public final class MonitorCoordinator: ObservableObject {
             previewMoodOverride = nil
             return
         }
-        stateStore.markAllGreenRead(currentTasks: tasks)
+        stateEpoch &+= 1
+        let snapshot = tasks
         tasks.removeAll { $0.state == .green }
+        greenFirstSeenAt.removeAll()
+        let store = stateStore
+        let now = Date()
+        pollQueue.async {
+            store.markAllGreenRead(currentTasks: snapshot, now: now)
+        }
         refreshNow()
     }
 
@@ -324,8 +374,8 @@ public final class MonitorCoordinator: ObservableObject {
         autoReadCheckWorkItem = nil
         guard autoReadGreen,
               previewMoodOverride == nil,
-              let activeApp = frontmostAIApp,
-              tasks.contains(where: { $0.state == .green && $0.app == activeApp }) else {
+              let target = frontmostTarget,
+              tasks.contains(where: { $0.state == .green && $0.app == target.app }) else {
             return
         }
         let work = DispatchWorkItem { [weak self] in
@@ -349,23 +399,28 @@ public final class MonitorCoordinator: ObservableObject {
             return
         }
 
-        let detected = Self.detectFrontmostAIApp()
-        if detected != frontmostAIApp {
-            frontmostAIApp = detected
+        let detected = Self.detectFrontmostTarget()
+        if detected != frontmostTarget {
+            frontmostTarget = detected
             activeViewingStartedAt = detected != nil ? now : nil
         }
 
-        guard let activeApp = frontmostAIApp else {
+        guard let target = frontmostTarget else {
             return
         }
 
         let greenForApp = tasks.filter { task in
-            guard task.state == .green, task.app == activeApp else { return false }
-            if activeApp == .claude && Self.isFrontmostTerminalApp() {
-                // Terminal frontmost only auto-clears Claude Code CLI sessions (not Claude Desktop local_/cse_ sessions)
-                return !task.conversationId.hasPrefix("local_") && !task.conversationId.hasPrefix("cse_")
+            guard task.state == .green, task.app == target.app else { return false }
+            switch target {
+            case .claudeTerminal:
+                // Terminal frontmost only considers Claude Code CLI sessions (not Claude Desktop local_/cse_/session_)
+                return !Self.isClaudeDesktopSessionId(task.conversationId)
+            case .claudeDesktop:
+                // Claude Desktop frontmost only considers Desktop sessions (never wipes terminal CLI sessions)
+                return Self.isClaudeDesktopSessionId(task.conversationId)
+            case .antigravity, .codex:
+                return true
             }
-            return true
         }
         guard !greenForApp.isEmpty else {
             return
@@ -386,39 +441,46 @@ public final class MonitorCoordinator: ObservableObject {
 
         var toMarkRead: [TaskItem] = []
 
-        if greenForApp.count == 1 {
+        if target == .claudeTerminal {
+            // Avoid wiping unrelated Claude Code sessions when the user is just using Terminal for shell work or Codex CLI.
+            // Require the frontmost terminal window title to match the task title, project name, or explicitly indicate Claude.
+            guard let frontTitle = NSWorkspace.shared.frontmostApplication.flatMap({
+                Self.frontmostWindowTitle(for: $0.processIdentifier)
+            }), !frontTitle.isEmpty else {
+                return
+            }
+            let lowerWin = frontTitle.lowercased()
+            let titleMatched = Self.tasksMatchingWindowTitle(greenForApp, windowTitle: frontTitle)
+            let candidates: [TaskItem]
+            let dwell: TimeInterval
+            if !titleMatched.isEmpty {
+                candidates = titleMatched
+                dwell = Self.autoReadDwellSingle
+            } else if lowerWin.contains("claude") {
+                candidates = greenForApp
+                dwell = greenForApp.count == 1 ? Self.autoReadDwellSingle : Self.autoReadDwellMultiple
+            } else {
+                return
+            }
+            for task in candidates {
+                let effectiveStart = max(viewStart, greenFirstSeenAt[task.uniqueKey] ?? now)
+                if now.timeIntervalSince(effectiveStart) >= dwell {
+                    toMarkRead.append(task)
+                }
+            }
+        } else if greenForApp.count == 1 {
             let task = greenForApp[0]
             let effectiveStart = max(viewStart, greenFirstSeenAt[task.uniqueKey] ?? now)
             if now.timeIntervalSince(effectiveStart) >= Self.autoReadDwellSingle {
                 toMarkRead.append(task)
             }
         } else {
-            // Multiple unread green tasks in the same app:
+            // Multiple unread green tasks in the same desktop app:
             // Prefer clearing only the task matching the focused window title if identifiable.
             let frontTitle = NSWorkspace.shared.frontmostApplication.flatMap {
                 Self.frontmostWindowTitle(for: $0.processIdentifier)
             }
-            let matchedByTitle: [TaskItem]
-            if let frontTitle, !frontTitle.isEmpty {
-                let lowerWin = frontTitle.lowercased()
-                matchedByTitle = greenForApp.filter { task in
-                    if AntigravityAccessibilityJumper.titleMatches(candidate: frontTitle, target: task.title) {
-                        return true
-                    }
-                    let cleanTaskTitle = task.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                    if cleanTaskTitle.count >= 4 && lowerWin.contains(cleanTaskTitle) {
-                        return true
-                    }
-                    if let proj = task.projectName?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-                       proj.count >= 3,
-                       lowerWin.contains(proj) {
-                        return true
-                    }
-                    return false
-                }
-            } else {
-                matchedByTitle = []
-            }
+            let matchedByTitle = frontTitle.map { Self.tasksMatchingWindowTitle(greenForApp, windowTitle: $0) } ?? []
 
             if !matchedByTitle.isEmpty {
                 for task in matchedByTitle {
@@ -441,15 +503,46 @@ public final class MonitorCoordinator: ObservableObject {
             return
         }
 
+        stateEpoch &+= 1
         let keysToClear = Set(toMarkRead.map(\.uniqueKey))
-        for task in toMarkRead {
-            stateStore.markRead(task: task, now: now)
-            greenFirstSeenAt.removeValue(forKey: task.uniqueKey)
+        for key in keysToClear {
+            greenFirstSeenAt.removeValue(forKey: key)
         }
         tasks.removeAll { keysToClear.contains($0.uniqueKey) }
+        let store = stateStore
+        let batch = toMarkRead
+        pollQueue.async {
+            for task in batch {
+                store.markRead(task: task, now: now)
+            }
+        }
     }
 
-    private static func detectFrontmostAIApp() -> AIApp? {
+    private static func isClaudeDesktopSessionId(_ id: String) -> Bool {
+        id.hasPrefix("local_") || id.hasPrefix("cse_") || id.hasPrefix("session_")
+    }
+
+    private static func tasksMatchingWindowTitle(_ candidates: [TaskItem], windowTitle: String) -> [TaskItem] {
+        guard !windowTitle.isEmpty else { return [] }
+        let lowerWin = windowTitle.lowercased()
+        return candidates.filter { task in
+            if AntigravityAccessibilityJumper.titleMatches(candidate: windowTitle, target: task.title) {
+                return true
+            }
+            let cleanTaskTitle = task.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if cleanTaskTitle.count >= 4 && lowerWin.contains(cleanTaskTitle) {
+                return true
+            }
+            if let proj = task.projectName?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+               proj.count >= 3,
+               lowerWin.contains(proj) {
+                return true
+            }
+            return false
+        }
+    }
+
+    private static func detectFrontmostTarget() -> FrontmostTarget? {
         guard let front = NSWorkspace.shared.frontmostApplication,
               let bundleId = front.bundleIdentifier else {
             return nil
@@ -461,19 +554,12 @@ public final class MonitorCoordinator: ObservableObject {
             return .codex
         }
         if bundleId == "com.anthropic.claudefordesktop" {
-            return .claude
+            return .claudeDesktop
         }
         if Self.isTerminalBundle(bundleId) {
-            return .claude
+            return .claudeTerminal
         }
         return nil
-    }
-
-    private static func isFrontmostTerminalApp() -> Bool {
-        guard let bundleId = NSWorkspace.shared.frontmostApplication?.bundleIdentifier else {
-            return false
-        }
-        return isTerminalBundle(bundleId)
     }
 
     private static func isTerminalBundle(_ bundleId: String) -> Bool {

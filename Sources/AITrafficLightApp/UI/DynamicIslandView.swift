@@ -244,6 +244,7 @@ struct DynamicIslandView: View {
                     isCompactStage: true,
                     allowExcursionHandoff: true,
                     pokeNonce: coordinator.pokeNonce,
+                    isPaused: !coordinator.isIslandVisible,
                     staticTime: staticTime
                 )
                 .padding(.leading, 8)
@@ -300,6 +301,7 @@ struct DynamicIslandView: View {
                     isCompactStage: true,
                     allowExcursionHandoff: true,
                     pokeNonce: coordinator.pokeNonce,
+                    isPaused: !coordinator.isIslandVisible,
                     staticTime: staticTime
                 )
                 .contentShape(Rectangle())
@@ -472,6 +474,7 @@ struct DynamicIslandView: View {
                         mood: mood,
                         size: 46,
                         pokeNonce: coordinator.pokeNonce,
+                        isPaused: !coordinator.isIslandVisible,
                         staticTime: staticTime
                     )
                 }

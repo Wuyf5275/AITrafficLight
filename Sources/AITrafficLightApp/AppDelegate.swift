@@ -13,6 +13,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var cancellables = Set<AnyCancellable>()
 
     private var isPinnedOpen = false
+    private var isTransitioningDrawer = false
+    private var floatingAnchorTopCenter: NSPoint?
     private var hoverOpenWorkItem: DispatchWorkItem?
     private var hoverCloseWorkItem: DispatchWorkItem?
     private var collapseShrinkWorkItem: DispatchWorkItem?
@@ -30,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         refreshScreenNotchMetrics()
         loadDockModePreference()
+        floatingAnchorTopCenter = loadSavedFloatingTopCenter() ?? defaultFloatingTopCenter()
         setupIslandPanel()
         setupPerimeterOverlayPanel()
         setupStatusBar()
@@ -126,6 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return }
             let frame = self.islandPanel.frame
             let topCenter = NSPoint(x: frame.midX, y: frame.maxY)
+            self.floatingAnchorTopCenter = topCenter
             self.saveFloatingTopCenter(topCenter)
             self.syncPerimeterOverlay(display: true)
             _ = origin
@@ -358,6 +362,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func bindCoordinator() {
         coordinator.$tasks
+            .removeDuplicates()
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 guard let self else { return }
@@ -502,6 +507,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func applyPanelLayout(immediate: Bool) {
         guard islandPanel != nil else { return }
+        if !immediate && isTransitioningDrawer {
+            return
+        }
         refreshScreenNotchMetrics()
 
         islandPanel.level = coordinator.isFusedToTop ? notchScreenLevel : .floating
@@ -563,6 +571,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         if !coordinator.isDrawerOpen {
             // 1. Expand invisible window canvas first so compact island stays pixel-locked at top-center
+            isTransitioningDrawer = true
             let targetFrame = expandedPanelFrame()
             islandPanel.level = coordinator.isFusedToTop ? notchScreenLevel : .floating
             islandPanel.isDragEnabled = false
@@ -575,9 +584,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.coordinator.isDrawerOpen = true
+                self.isTransitioningDrawer = false
                 self.installGlobalClickMonitor()
             }
         } else {
+            isTransitioningDrawer = false
             applyPanelLayout(immediate: false)
         }
     }
@@ -589,6 +600,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         isPinnedOpen = false
 
         guard coordinator.isDrawerOpen else { return }
+        isTransitioningDrawer = true
         coordinator.isDrawerOpen = false
 
         if let globalClickMonitor {
@@ -599,7 +611,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Wait for spring collapse to finish before shrinking the NSPanel back to compact bounds
         let shrink = DispatchWorkItem { [weak self] in
             Task { @MainActor [weak self] in
-                guard let self, !self.coordinator.isDrawerOpen else { return }
+                guard let self else { return }
+                self.isTransitioningDrawer = false
+                guard !self.coordinator.isDrawerOpen else { return }
                 self.islandPanel.allowKeyWindow = false
                 self.islandPanel.isDragEnabled = (self.coordinator.dockMode == .floating)
                 self.islandPanel.setFrame(self.compactPanelFrame(), display: true)
@@ -631,13 +645,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func currentFloatingTopCenter() -> NSPoint {
-        if islandPanel != nil, coordinator.dockMode == .floating {
-            let f = islandPanel.frame
-            if f.width > 0 && f.height > 0 {
-                return NSPoint(x: f.midX, y: f.maxY)
-            }
+        if let anchor = floatingAnchorTopCenter {
+            return anchor
         }
-        return loadSavedFloatingTopCenter() ?? defaultFloatingTopCenter()
+        let resolved = loadSavedFloatingTopCenter() ?? defaultFloatingTopCenter()
+        floatingAnchorTopCenter = resolved
+        return resolved
     }
 
     private func saveFloatingTopCenter(_ point: NSPoint) {
@@ -671,6 +684,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func resetFloatingPosition() {
         let pt = defaultFloatingTopCenter()
+        floatingAnchorTopCenter = pt
         saveFloatingTopCenter(pt)
         coordinator.dockMode = .floating
         saveDockMode(.floating)
@@ -707,8 +721,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if islandPanel.isVisible {
             closeIsland()
             islandPanel.orderOut(nil)
+            coordinator.isIslandVisible = false
             syncPerimeterOverlay(display: false)
         } else {
+            coordinator.isIslandVisible = true
             applyPanelLayout(immediate: true)
             islandPanel.orderFrontRegardless()
             syncPerimeterOverlay(display: true)
@@ -717,6 +733,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleExpandAction() {
         if !islandPanel.isVisible {
+            coordinator.isIslandVisible = true
             islandPanel.orderFrontRegardless()
             syncPerimeterOverlay(display: true)
         }
@@ -740,6 +757,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else if let mood = IslandMood(rawValue: raw) {
             coordinator.previewMoodOverride = mood
             if !islandPanel.isVisible {
+                coordinator.isIslandVisible = true
                 islandPanel.orderFrontRegardless()
                 syncPerimeterOverlay(display: true)
             }
@@ -786,6 +804,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func resetFloatingPositionAction() {
         if !islandPanel.isVisible {
+            coordinator.isIslandVisible = true
             islandPanel.orderFrontRegardless()
         }
         resetFloatingPosition()

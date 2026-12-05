@@ -2,6 +2,8 @@ import AppKit
 import Foundation
 
 public enum AppJumper {
+    private static let axJumpQueue = DispatchQueue(label: "com.ainotchisland.ax-jump", qos: .userInitiated)
+
     /// Returns the native deep-link URL when supported by the target desktop app.
     /// Antigravity and Codex Cloud (`ax:`) conversations use Accessibility sidebar navigation instead.
     public static func deepLinkURL(for task: TaskItem) -> URL? {
@@ -47,21 +49,27 @@ public enum AppJumper {
         case .codex:
             let running = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.openai.codex" })
             let alreadyActive = running?.isActive ?? false
+            let runningPid = running?.processIdentifier
 
             if task.conversationId.hasPrefix("ax:") {
                 let targetTitle = String(task.conversationId.dropFirst(3))
-                activateApp(runningApp: running, bundlePaths: ["/Applications/ChatGPT.app"])
+                activateApp(runningApp: running, bundlePaths: ["/Applications/Codex.app"])
                 focusWithRetry(alreadyActive: alreadyActive) {
-                    CodexAccessibilityMonitor.focusSidebarConversation(titled: targetTitle)
+                    let pid = runningPid ?? NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.openai.codex" })?.processIdentifier
+                    guard let pid else { return false }
+                    return CodexAccessibilityMonitor.focusSidebarConversation(pid: pid, titled: targetTitle)
                 }
                 return
             }
 
             let opened = deepLinkURL(for: task).map { NSWorkspace.shared.open($0) } ?? false
-            activateApp(runningApp: running, bundlePaths: ["/Applications/ChatGPT.app"])
+            activateApp(runningApp: running, bundlePaths: ["/Applications/Codex.app"])
             if !opened {
+                let targetTitle = task.title
                 focusWithRetry(alreadyActive: alreadyActive) {
-                    CodexAccessibilityMonitor.focusSidebarConversation(titled: task.title)
+                    let pid = runningPid ?? NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.openai.codex" })?.processIdentifier
+                    guard let pid else { return false }
+                    return CodexAccessibilityMonitor.focusSidebarConversation(pid: pid, titled: targetTitle)
                 }
             }
 
@@ -75,9 +83,16 @@ public enum AppJumper {
         case .antigravity:
             let running = AntigravityAccessibilityJumper.runningAntigravityApp()
             let alreadyActive = running?.isActive ?? false
+            let runningPid = running?.processIdentifier
             activateApp(runningApp: running, bundlePaths: ["/Applications/Antigravity.app", "/Applications/Antigravity IDE.app"])
+            let targetId = task.conversationId
+            let targetTitle = task.title
             focusWithRetry(alreadyActive: alreadyActive) {
-                AntigravityAccessibilityJumper.focusConversation(id: task.conversationId, title: task.title)
+                let pid = runningPid ?? NSWorkspace.shared.runningApplications.first(where: {
+                    $0.bundleIdentifier == "com.google.antigravity" || $0.bundleIdentifier?.hasPrefix("com.google.antigravity") == true
+                })?.processIdentifier
+                guard let pid else { return false }
+                return AntigravityAccessibilityJumper.focusConversation(pid: pid, id: targetId, title: targetTitle)
             }
         }
     }
@@ -85,13 +100,13 @@ public enum AppJumper {
     @MainActor
     private static func focusWithRetry(
         alreadyActive: Bool,
-        action: @escaping @MainActor () -> Bool
+        action: @escaping @Sendable () -> Bool
     ) {
         let firstDelay: TimeInterval = alreadyActive ? 0.02 : 0.15
         let retryDelay: TimeInterval = alreadyActive ? 0.22 : 0.45
-        DispatchQueue.main.asyncAfter(deadline: .now() + firstDelay) {
+        axJumpQueue.asyncAfter(deadline: .now() + firstDelay) {
             if action() { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + (retryDelay - firstDelay)) {
+            axJumpQueue.asyncAfter(deadline: .now() + (retryDelay - firstDelay)) {
                 _ = action()
             }
         }
@@ -99,7 +114,10 @@ public enum AppJumper {
 
     @MainActor
     private static func activateApp(runningApp: NSRunningApplication?, bundlePaths: [String]) {
-        _ = runningApp?.activate()
+        if let runningApp {
+            _ = runningApp.activate()
+            return
+        }
         for path in bundlePaths where FileManager.default.fileExists(atPath: path) {
             let appURL = URL(fileURLWithPath: path)
             let config = NSWorkspace.OpenConfiguration()
