@@ -19,7 +19,25 @@ public final class AntigravityMonitor: @unchecked Sendable {
 
     public func poll(now: Date = Date()) -> [ObservedConversation] {
         let dbPath = baseDirectory.appendingPathComponent("conversation_summaries.db").path
+        // Filter out both invoke_subagent children (parent_conversation_id / nesting_depth > 0)
+        // AND run_workflow worker subagents (which leave parent_conversation_id empty & nesting_depth = 0,
+        // but carry a non-empty agent_name such as "self", "browser", "image-generator").
         let sql = """
+        SELECT conversation_id, title, preview, status, not_fully_idle, killed,
+               last_modified_time, last_user_input_time, parent_conversation_id, step_count
+        FROM conversation_summaries
+        WHERE killed = 0
+          AND (parent_conversation_id IS NULL OR parent_conversation_id = '')
+          AND (agent_name IS NULL OR agent_name = '')
+          AND (nesting_depth IS NULL OR nesting_depth = 0)
+        ORDER BY CASE
+                   WHEN status IN ('CASCADE_RUN_STATUS_RUNNING', 'CASCADE_RUN_STATUS_BUSY') OR not_fully_idle != 0 THEN 0
+                   ELSE 1
+                 END,
+                 last_modified_time DESC
+        LIMIT 40
+        """
+        let fallbackSQL = """
         SELECT conversation_id, title, preview, status, not_fully_idle, killed,
                last_modified_time, last_user_input_time, parent_conversation_id, step_count
         FROM conversation_summaries
@@ -27,7 +45,8 @@ public final class AntigravityMonitor: @unchecked Sendable {
         ORDER BY last_modified_time DESC
         LIMIT 40
         """
-        guard let rows = sqliteReader.queryOptional(databasePath: dbPath, sql: sql) else {
+        guard let rows = sqliteReader.queryOptional(databasePath: dbPath, sql: sql)
+                ?? sqliteReader.queryOptional(databasePath: dbPath, sql: fallbackSQL) else {
             cacheLock.lock()
             let cached = lastSuccessfulResults
             cacheLock.unlock()

@@ -657,4 +657,45 @@ struct MonitorAndStateTests {
         #expect(reconciled.count == 1)
         #expect(reconciled[0].state == .red)
     }
+
+    @Test
+    func antigravityMonitorExcludesWorkflowSubagentsWithEmptyParent() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let dbPath = tempDir.appendingPathComponent("conversation_summaries.db").path
+        var db: OpaquePointer?
+        #expect(sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK)
+        guard let db else { return }
+
+        let setupSQL = """
+        CREATE TABLE conversation_summaries (
+            conversation_id TEXT PRIMARY KEY,
+            title TEXT NOT NULL DEFAULT '',
+            preview TEXT NOT NULL DEFAULT '',
+            step_count INTEGER NOT NULL DEFAULT 0,
+            last_modified_time DATETIME NOT NULL,
+            status TEXT NOT NULL DEFAULT '',
+            agent_name TEXT NOT NULL DEFAULT '',
+            parent_conversation_id TEXT NOT NULL DEFAULT '',
+            nesting_depth INTEGER NOT NULL DEFAULT 0,
+            not_fully_idle NUMERIC NOT NULL DEFAULT 0,
+            killed NUMERIC NOT NULL DEFAULT 0,
+            last_user_input_time DATETIME NOT NULL DEFAULT ''
+        );
+        INSERT INTO conversation_summaries VALUES
+            ('main-1', 'libtv 插件', '', 10, '2026-12-06 11:24:29+00:00', 'CASCADE_RUN_STATUS_IDLE', '', '', 0, 1, 0, ''),
+            ('wf-sub-1', '', 'workflow prompt', 5, '2026-12-06 11:25:28+00:00', 'CASCADE_RUN_STATUS_RUNNING', 'self', '', 0, 1, 0, ''),
+            ('child-1', '', 'subagent', 3, '2026-12-06 11:25:30+00:00', 'CASCADE_RUN_STATUS_RUNNING', 'browser', 'main-1', 1, 1, 0, '');
+        """
+        #expect(sqlite3_exec(db, setupSQL, nil, nil, nil) == SQLITE_OK)
+        #expect(sqlite3_close(db) == SQLITE_OK)
+
+        let monitor = AntigravityMonitor(baseDirectory: tempDir)
+        let now = DateParsing.parse("2026-12-06T11:26:00Z")!
+        let observed = monitor.poll(now: now)
+        #expect(observed.count == 1)
+        #expect(observed.first?.conversationId == "main-1")
+        #expect(observed.first?.rawStatus == .running)
+    }
 }
