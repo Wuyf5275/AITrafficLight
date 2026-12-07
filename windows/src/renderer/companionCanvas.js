@@ -12,9 +12,20 @@
     return img;
   }
 
-  // Preload all 24 sprites once at startup
+  function loadActionPack(prefix) {
+    return {
+      idle: loadSprite(`${prefix}_idle`),
+      working: loadSprite(`${prefix}_working`),
+      attention: loadSprite(`${prefix}_attention`),
+      done: loadSprite(`${prefix}_done`),
+      run: [1, 2, 3, 4].map((i) => loadSprite(`${prefix}_run_${i}`)),
+      dance: [1, 2, 3, 4].map((i) => loadSprite(`${prefix}_dance_${i}`)),
+    };
+  }
+
+  // Preload all 56 sprites (Duoduo x8 + 4 AI model skins x12 each)
   const SPRITES = {
-    duoduo: {
+    minimalCat: {
       idle: loadSprite('duoduo_idle'),
       working: loadSprite('duoduo_working'),
       attention: loadSprite('duoduo_attention'),
@@ -24,30 +35,10 @@
       cute: loadSprite('duoduo_cute'),
       lick: loadSprite('duoduo_lick'),
     },
-    pixelPet: {
-      idle: loadSprite('gpt_idle'),
-      working: loadSprite('gpt_working'),
-      attention: loadSprite('gpt_attention'),
-      done: loadSprite('gpt_done'),
-    },
-    mochiGhost: {
-      idle: loadSprite('gemini_idle'),
-      working: loadSprite('gemini_working'),
-      attention: loadSprite('gemini_attention'),
-      done: loadSprite('gemini_done'),
-    },
-    appleAura: {
-      idle: loadSprite('claude_idle'),
-      working: loadSprite('claude_working'),
-      attention: loadSprite('claude_attention'),
-      done: loadSprite('claude_done'),
-    },
-    deepseekWhale: {
-      idle: loadSprite('whale_idle'),
-      working: loadSprite('whale_working'),
-      attention: loadSprite('whale_attention'),
-      done: loadSprite('whale_done'),
-    },
+    pixelPet: loadActionPack('gpt'),
+    mochiGhost: loadActionPack('gemini'),
+    appleAura: loadActionPack('claude'),
+    deepseekWhale: loadActionPack('whale'),
   };
 
   function isImgReady(img) {
@@ -103,23 +94,6 @@
         return (c + (this.cycleDuration - landStart)) / landDur;
       }
       return null;
-    },
-
-    leftWingPatrolScale(t, mood) {
-      if (mood !== 'working') return 1.0;
-      let c = t % this.cycleDuration;
-      if (c < 0) c += this.cycleDuration;
-      const preExit = this.homeDuration - 0.55;
-      if (c >= preExit && c < this.homeDuration) {
-        const p = (c - preExit) / 0.55;
-        return 1.0 - smoothStep(p);
-      }
-      const lp = this.landingBounceProgress(t, mood);
-      if (lp !== null) {
-        const ramp = Math.min(1, Math.max(0, (lp - 0.45) / 0.55));
-        return smoothStep(ramp);
-      }
-      return 1.0;
     },
   };
 
@@ -179,7 +153,6 @@
     ctx.save();
 
     if (themeId === 'minimalCat') {
-      // Pink yarn ball + paw print cozy nest
       const bob = Math.sin(t * 2.4) * 1.1 - Math.sin(poke * Math.PI) * 3.0;
       const g = ctx.createRadialGradient(cx, cy, 1, cx, cy, s * 0.62);
       g.addColorStop(0, 'rgba(255, 200, 140, 0.30)');
@@ -189,7 +162,6 @@
       ctx.ellipse(cx, cy, s * 0.62, s * 0.44, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Curly yarn tail
       ctx.strokeStyle = 'rgba(255, 178, 202, 0.85)';
       ctx.lineWidth = 1.4;
       ctx.lineCap = 'round';
@@ -198,7 +170,6 @@
       ctx.bezierCurveTo(cx + 7, cy + 8, cx + 12, cy + 1, cx + 17, cy + 3 + Math.sin(t * 3.2) * 1.4);
       ctx.stroke();
 
-      // Yarn ball
       const r = s * 0.28;
       const bx = cx - 4;
       const by = cy + bob;
@@ -214,7 +185,6 @@
       ctx.lineWidth = 0.75;
       ctx.stroke();
 
-      // Mini paw icon
       const px = cx + 10;
       const py = cy - 3 + Math.sin(t * 2.8 + 1) * 1.1;
       const alpha = 0.68 + 0.25 * Math.sin(t * 3);
@@ -228,7 +198,6 @@
         ctx.fill();
       }
     } else if (themeId === 'pixelPet') {
-      // Rotating monochrome OpenAI 6-loop hexagonal knot logo
       const g = ctx.createRadialGradient(cx, cy, 1, cx, cy, 12.5);
       g.addColorStop(0, 'rgba(255, 255, 255, 0.24)');
       g.addColorStop(1, 'rgba(255, 255, 255, 0)');
@@ -255,7 +224,6 @@
         ctx.restore();
       }
     } else if (themeId === 'mochiGhost') {
-      // Glowing Gemini iridescent blue-violet curved 4-point star logo
       const pulse = 1 + Math.sin(t * 2.8) * 0.08;
       const g = ctx.createRadialGradient(cx, cy, 1, cx, cy, 13);
       g.addColorStop(0, 'rgba(112, 143, 255, 0.36)');
@@ -285,7 +253,6 @@
       ctx.stroke();
       drawStar(ctx, cx + 7.2, cy - 5.4, 2.3, 'rgba(210,224,255,0.88)');
     } else if (themeId === 'appleAura') {
-      // Rotating Claude warm terracotta starburst emblem
       const g = ctx.createRadialGradient(cx, cy, 1, cx, cy, 12);
       g.addColorStop(0, 'rgba(250, 158, 86, 0.34)');
       g.addColorStop(1, 'rgba(250, 158, 86, 0)');
@@ -306,7 +273,6 @@
         ctx.stroke();
       }
     } else if (themeId === 'deepseekWhale') {
-      // Smiling blue DeepSeek whale logo bobbing with bubble
       const wy = cy + Math.sin(t * 2.6) * 1.0;
       const g = ctx.createRadialGradient(cx, wy, 1, cx, wy, 13);
       g.addColorStop(0, 'rgba(71, 133, 255, 0.38)');
@@ -355,37 +321,68 @@
     ctx.restore();
   }
 
-  function pickSpriteForTheme(themeId, mood, t, poke, pokeNonce) {
+  function pickStageSpriteAndLift(themeId, mood, t, poke, pokeNonce, allowExcursionHandoff) {
     if (themeId === 'minimalCat') {
-      const d = SPRITES.duoduo;
-      if (poke > 0.15) return d.jump;
+      const d = SPRITES.minimalCat;
+      if (poke > 0.12) return { img: d.jump, lift: Math.sin(poke * Math.PI) * 0.12 };
       if (mood === 'idle') {
         const c = t % 9.0;
-        if (c > 5.0 && c < 7.2) return d.lick;
-        if (c >= 7.2 && c < 8.4) return d.cute;
-        return d.idle;
+        if (c > 5.0 && c < 7.2) return { img: d.lick, lift: 0 };
+        if (c >= 7.2 && c < 8.4) return { img: d.cute, lift: 0 };
+        return { img: d.idle, lift: 0 };
       }
       if (mood === 'working') {
         const c = t % 8.8;
-        if (c < 3.0) return Math.floor(t * 6) % 2 === 0 ? d.run : d.working;
-        if (c < 4.5) return d.jump;
-        if (c < 6.6) return d.lick;
-        return d.cute;
+        if (c < 3.0) return { img: Math.floor(t * 6) % 2 === 0 ? d.run : d.working, lift: 0.04 };
+        if (c < 4.5) return { img: d.jump, lift: 0.08 };
+        if (c < 6.6) return { img: d.lick, lift: 0 };
+        return { img: d.cute, lift: 0.02 };
       }
       if (mood === 'attention') {
-        return (t % 1.28) < 0.66 ? d.attention : d.cute;
+        return { img: (t % 1.28) < 0.66 ? d.attention : d.cute, lift: 0.06 };
       }
       const cc = t % 3.2;
-      if (cc < 1.5) return d.jump;
-      if (cc > 2.2) return d.cute;
-      return d.done;
+      if (cc < 1.5) return { img: d.jump, lift: 0.08 };
+      if (cc > 2.2) return { img: d.cute, lift: 0.02 };
+      return { img: d.done, lift: 0.02 };
     }
 
-    const set = SPRITES[themeId] || SPRITES.pixelPet;
-    if (poke > 0.15) {
-      return (pokeNonce % 2 === 0 ? set.done : set.attention) || set[mood] || set.idle;
+    const pack = SPRITES[themeId] || SPRITES.pixelPet;
+    const base = pack[mood] || pack.idle;
+    if (poke > 0.12 && pack.dance && pack.dance.length >= 4) {
+      return {
+        img: pack.dance[Math.abs(pokeNonce) % pack.dance.length],
+        lift: Math.sin(poke * Math.PI) * 0.11,
+      };
     }
-    return set[mood] || set.idle;
+
+    if (mood === 'working' && pack.dance && pack.dance.length >= 4) {
+      if (allowExcursionHandoff) {
+        let c = t % ExcursionClock.cycleDuration;
+        if (c < 0) c += ExcursionClock.cycleDuration;
+        if (c >= 3.55 && c < ExcursionClock.homeDuration) {
+          return { img: c >= 4.15 ? pack.dance[0] : pack.dance[3], lift: c >= 4.15 ? 0.06 : 0.02 };
+        }
+        return { img: base, lift: 0 };
+      }
+      const c = t % 5.6;
+      if (c < 2.6) return { img: base, lift: 0 };
+      if (c < 3.4) return { img: pack.dance[3], lift: 0.02 };
+      if (c < 4.1) return { img: pack.dance[1], lift: 0.03 };
+      if (c < 4.8) return { img: pack.dance[2], lift: 0.03 };
+      return { img: pack.dance[0], lift: 0.08 };
+    }
+
+    if (mood === 'done' && pack.dance && pack.dance.length >= 4) {
+      const c = t % 4.5;
+      if (c < 0.70) return { img: pack.dance[0], lift: Math.sin((c / 0.70) * Math.PI) * 0.11 };
+      if (c < 1.35) return { img: pack.dance[1], lift: 0.02 };
+      if (c < 2.00) return { img: pack.dance[2], lift: 0.02 };
+      if (c < 2.65) return { img: pack.dance[3], lift: Math.abs(Math.sin(t * 7.0)) * 0.03 };
+      return { img: base, lift: 0 };
+    }
+
+    return { img: base, lift: 0 };
   }
 
   function renderStageCanvas(canvas, opts) {
@@ -427,65 +424,38 @@
       : null;
     const landingP = moodLanding !== null ? moodLanding : clockLanding;
 
-    const patrolSpan = Math.max(0, (w - s) * 0.36);
-    const patrolScale = allowExcursionHandoff ? ExcursionClock.leftWingPatrolScale(t, mood) : 1;
-    const effSpan = moodLanding !== null ? 0 : patrolSpan * patrolScale;
+    const pick = pickStageSpriteAndLift(themeId, mood, t, poke, pokeNonce, allowExcursionHandoff);
 
-    let offsetX = 0;
-    let offsetY = 0;
+    let offsetY = -pick.lift * s;
     let scaleX = 1;
     let scaleY = 1;
-    let tilt = 0;
 
-    if (poke > 0.12) {
-      const hop = Math.sin(poke * Math.PI);
-      offsetY = -hop * s * 0.12;
-      scaleX = 1 + hop * 0.06;
-      scaleY = 1 + hop * 0.08;
-      tilt = Math.sin(poke * Math.PI * 2) * 0.08;
-    } else if (mood === 'idle') {
+    if (mood === 'idle') {
       const breath = Math.sin(t * 2.0);
-      offsetY = breath * s * 0.018;
-      scaleX = 1 + breath * 0.025;
-      scaleY = 1 - breath * 0.025;
+      offsetY += breath * s * 0.012;
+      scaleX = 1 + breath * 0.014;
+      scaleY = 1 - breath * 0.014;
     } else if (mood === 'working') {
-      const sway = Math.sin(t * 1.8);
-      const tap = Math.abs(Math.sin(t * 8.4));
-      offsetX = effSpan > 0 ? sway * effSpan * 0.55 : sway * s * 0.04;
-      offsetY = -tap * s * 0.055;
-      scaleX = 1 + (1 - tap) * 0.04;
-      scaleY = 1 + tap * 0.05;
-      tilt = sway * 0.06;
+      offsetY -= Math.abs(Math.sin(t * 7.6)) * s * 0.018;
     } else if (mood === 'attention') {
-      const bounce = Math.abs(Math.sin(t * 5.8));
-      offsetY = -bounce * s * 0.10;
-      scaleX = 1 - bounce * 0.04;
-      scaleY = 1 + bounce * 0.06;
-      tilt = Math.sin(t * 5.8) * 0.09;
-    } else if (mood === 'done') {
-      const sway = Math.sin(t * 3.4);
-      const hop = Math.abs(Math.sin(t * 6.0));
-      offsetY = -hop * s * 0.07;
-      scaleX = 1 + (1 - hop) * 0.04;
-      scaleY = 1 + hop * 0.05;
-      tilt = sway * 0.09;
+      const c = t % 1.35;
+      const hop = c < 0.32 ? Math.sin((c / 0.32) * Math.PI) : (c < 0.62 ? Math.sin(((c - 0.32) / 0.30) * Math.PI) * 0.75 : 0);
+      offsetY -= hop * s * 0.085;
     }
 
-    const cx = w * 0.5 + offsetX;
+    const cx = w * 0.5;
     const cy = s * 0.53 + offsetY;
 
-    // Soft mood backdrop glow
     const glowR = s * 0.52;
     const g = ctx.createRadialGradient(cx, cy, s * 0.04, cx, cy, glowR);
     const glowCol = mood === 'attention' ? '#ff4c58' : (mood === 'done' ? '#38de8f' : theme.primary);
-    g.addColorStop(0, `${glowCol}44`);
+    g.addColorStop(0, `${glowCol}40`);
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.arc(cx, cy, glowR, 0, Math.PI * 2);
     ctx.fill();
 
-    // Attention dual radar ring
     if (mood === 'attention') {
       const rp = (t % 1.05) / 1.05;
       const rr = s * (0.26 + rp * 0.28);
@@ -496,7 +466,6 @@
       ctx.stroke();
     }
 
-    // Landing ripple burst when returning from excursion
     if (landingP !== null) {
       const fade = Math.pow(1 - landingP, 1.25);
       const r = s * (0.22 + landingP * 0.48);
@@ -510,20 +479,17 @@
 
       const damp = Math.exp(-landingP * 4.2);
       const jelly = Math.sin(landingP * Math.PI * 2.5) * damp;
-      scaleX *= (1 + jelly * 0.22);
-      scaleY *= (1 - jelly * 0.20);
+      scaleX *= (1 + jelly * 0.20);
+      scaleY *= (1 - jelly * 0.18);
     }
 
-    // Draw character sprite
-    const img = pickSpriteForTheme(themeId, mood, t, poke, pokeNonce);
     const drawSide = s * 0.98;
-    if (isImgReady(img)) {
+    if (isImgReady(pick.img)) {
       ctx.save();
       ctx.translate(cx, cy);
-      ctx.rotate(tilt);
       ctx.scale(scaleX, scaleY);
       ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(img, -drawSide * 0.5, -drawSide * 0.5, drawSide, drawSide);
+      ctx.drawImage(pick.img, -drawSide * 0.5, -drawSide * 0.5, drawSide, drawSide);
       ctx.restore();
     }
 
@@ -546,28 +512,6 @@
     }
 
     ctx.restore();
-  }
-
-  function sampleTwoLapPatrol(p, homeFrac) {
-    const rightEnd = 0.88;
-    if (p < 0.22) {
-      return { normX: homeFrac + smoothStep(p / 0.22) * (rightEnd - homeFrac), facing: 1, hop: 0, turn: false };
-    }
-    if (p < 0.29) {
-      const f = (p - 0.22) / 0.07;
-      return { normX: rightEnd, facing: 1, hop: Math.sin(f * Math.PI), turn: true };
-    }
-    if (p < 0.51) {
-      return { normX: rightEnd - smoothStep((p - 0.29) / 0.22) * (rightEnd - homeFrac), facing: -1, hop: 0, turn: false };
-    }
-    if (p < 0.72) {
-      return { normX: homeFrac + smoothStep((p - 0.51) / 0.21) * (rightEnd - homeFrac), facing: 1, hop: 0, turn: false };
-    }
-    if (p < 0.79) {
-      const f = (p - 0.72) / 0.07;
-      return { normX: rightEnd, facing: -1, hop: Math.sin(f * Math.PI), turn: true };
-    }
-    return { normX: rightEnd - smoothStep((p - 0.79) / 0.21) * (rightEnd - homeFrac), facing: -1, hop: 0, turn: false };
   }
 
   function renderExcursionCanvas(canvas, islandRect, opts) {
@@ -597,8 +541,8 @@
     const xMin = islandRect.left + 12;
     const xMax = islandRect.right - 12;
     const span = Math.max(40, xMax - xMin);
-    const size = isExpanded ? 34 : 30;
-    const groundY = Math.min(winH - 6, islandRect.bottom + (isExpanded ? 30 : 28));
+    const size = isExpanded ? 36 : 33;
+    const groundY = Math.min(winH - 6, islandRect.bottom + (isExpanded ? 32 : 30));
     const restY = groundY - size * 0.48;
     const leftHome = {
       x: islandRect.left + (isExpanded ? 46 : 36),
@@ -611,16 +555,15 @@
     let cx = startPt.x;
     let cy = startPt.y;
     let facing = 1;
-    let liftY = Math.sin(poke * Math.PI) * 9;
+    let liftY = Math.sin(poke * Math.PI) * 9.5;
     let isRoaming = false;
     let isDancing = false;
-    let useAttentionPose = poke > 0.12;
+    let danceProgress = 0;
 
     if (phase.kind === 'exiting') {
       const e = smoothStep(phase.progress);
       cx = leftHome.x + (startPt.x - leftHome.x) * e;
-      cy = leftHome.y + (startPt.y - leftHome.y) * e - Math.sin(phase.progress * Math.PI) * 9.5;
-      // Portal halo
+      cy = leftHome.y + (startPt.y - leftHome.y) * e - Math.sin(phase.progress * Math.PI) * 10;
       ctx.strokeStyle = theme.primary;
       ctx.globalAlpha = Math.sin(phase.progress * Math.PI) * 0.72;
       ctx.lineWidth = 1.4;
@@ -631,9 +574,8 @@
     } else if (phase.kind === 'returning') {
       const e = smoothStep(phase.progress);
       cx = startPt.x + (leftHome.x - startPt.x) * e;
-      cy = startPt.y + (leftHome.y - startPt.y) * e - Math.sin(phase.progress * Math.PI) * 9.5;
+      cy = startPt.y + (leftHome.y - startPt.y) * e - Math.sin(phase.progress * Math.PI) * 10;
       facing = -1;
-      useAttentionPose = true;
       ctx.strokeStyle = theme.secondary;
       ctx.globalAlpha = Math.sin(phase.progress * Math.PI) * 0.72;
       ctx.lineWidth = 1.4;
@@ -645,26 +587,31 @@
     } else if (phase.kind === 'roaming') {
       isRoaming = true;
       const p = phase.progress;
-      if (themeId === 'deepseekWhale' && ((p >= 0.22 && p < 0.48) || (p >= 0.70 && p < 0.90))) {
+      const rightStage = 0.80;
+      if (p < 0.21) {
+        const f = smoothStep(p / 0.21);
+        cx = xMin + (homeFrac + f * (rightStage - homeFrac)) * span;
+        facing = 1;
+      } else if (p < 0.46) {
         isDancing = true;
-        const stageNorm = p < 0.5 ? 0.78 : homeFrac + 0.08;
-        const sideStep = Math.sin(t * 6.0) * 4.5;
-        cx = xMin + stageNorm * span + sideStep;
-        liftY += Math.abs(Math.sin(t * 5.0)) * 3.5;
+        danceProgress = (p - 0.21) / 0.25;
+        cx = xMin + rightStage * span + Math.sin(danceProgress * Math.PI * 4) * 4.5;
+      } else if (p < 0.67) {
+        const f = smoothStep((p - 0.46) / 0.21);
+        cx = xMin + (rightStage - f * (rightStage - homeFrac)) * span;
+        facing = -1;
+      } else if (p < 0.89) {
+        isDancing = true;
+        danceProgress = (p - 0.67) / 0.22;
+        cx = xMin + (homeFrac + 0.10) * span + Math.sin(danceProgress * Math.PI * 3) * 3.8;
       } else {
-        const patrol = sampleTwoLapPatrol(p, homeFrac);
-        cx = xMin + patrol.normX * span;
-        facing = patrol.facing;
-        if (patrol.turn) {
-          useAttentionPose = true;
-          liftY += patrol.hop * 9.0;
-        } else {
-          liftY += Math.abs(Math.sin(t * 8.2)) * 4.0;
-        }
+        const f = smoothStep((p - 0.89) / 0.11);
+        cx = xMin + ((homeFrac + 0.10) - f * 0.10) * span;
+        facing = -1;
       }
     }
 
-    // Bottom rim shimmer directly above the roaming pet
+    // Bottom rim shimmer directly above character
     const rimStart = Math.max(xMin, cx - 42);
     const rimEnd = Math.min(xMax, cx + 42);
     if (rimEnd > rimStart) {
@@ -680,19 +627,74 @@
       ctx.stroke();
     }
 
+    // Select sprite & natural jump arc (ZERO cardboard warping!)
+    let img;
+    let flipX = 1;
+    let isStarJumpBeat = false;
+
+    if (themeId === 'minimalCat') {
+      const d = SPRITES.minimalCat;
+      if (phase.kind === 'exiting' || phase.kind === 'returning' || poke > 0.12) {
+        img = d.jump;
+        flipX = phase.kind === 'returning' ? -1 : 1;
+      } else if (isDancing) {
+        const beat = Math.floor(danceProgress * 4) % 4;
+        img = beat === 0 ? d.jump : (beat === 1 || beat === 3 ? d.cute : d.lick);
+        if (beat === 0) {
+          liftY += Math.sin(((danceProgress * 4) % 1) * Math.PI) * 8;
+          isStarJumpBeat = true;
+        }
+      } else {
+        const beat = (t * 6.8) % 1;
+        img = beat < 0.64 ? d.run : d.working;
+        flipX = beat < 0.64 ? facing : -facing;
+        liftY += Math.abs(Math.sin(t * 6.8 * Math.PI)) * 3.8;
+      }
+    } else {
+      const pack = SPRITES[themeId] || SPRITES.pixelPet;
+      const fallback = pack.done || pack.working;
+      if (poke > 0.12) {
+        img = pack.dance[0] || fallback;
+        isStarJumpBeat = true;
+      } else if (phase.kind === 'exiting' || phase.kind === 'returning') {
+        img = pack.dance[0] || fallback;
+        flipX = phase.kind === 'returning' ? -1 : 1;
+      } else if (isDancing) {
+        const seq = [0, 1, 3, 2, 0, 1, 2, 3];
+        const stepPos = danceProgress * seq.length;
+        const idx = Math.min(seq.length - 1, Math.max(0, Math.floor(stepPos)));
+        const frac = stepPos - Math.floor(stepPos);
+        const sIdx = seq[idx];
+        img = pack.dance[sIdx] || fallback;
+        if (sIdx === 0) {
+          liftY += Math.sin(frac * Math.PI) * 8.5;
+          isStarJumpBeat = true;
+        } else if (sIdx === 1 || sIdx === 2) {
+          liftY += Math.sin(frac * Math.PI) * 2.4;
+        } else {
+          liftY += Math.abs(Math.sin(frac * Math.PI * 2)) * 1.8;
+        }
+      } else {
+        // Real 4-frame running cycle (8 FPS), horizontally mirrored when running left!
+        flipX = facing;
+        const rIdx = Math.floor(t * 8.0) % pack.run.length;
+        img = pack.run[rIdx] || fallback;
+        if (rIdx === 1) liftY += 3.8;
+        else if (rIdx === 0 || rIdx === 2) liftY += 1.0;
+      }
+    }
+
     if (isRoaming) {
       if (isDancing) {
-        // Neon cyber-idol stage ring for DeepSeek
-        const pulse = 0.5 + 0.5 * Math.sin(t * 8);
-        const rw = size * (0.95 + pulse * 0.2);
+        const pulse = 0.5 + 0.5 * Math.sin(t * 7.5);
+        const rw = size * (0.94 + pulse * 0.18);
         const rh = 6.2 + pulse * 1.4;
-        ctx.strokeStyle = '#3ddbff';
-        ctx.lineWidth = 1.25;
+        ctx.strokeStyle = theme.primary;
+        ctx.lineWidth = 1.2;
         ctx.beginPath();
         ctx.ellipse(cx, groundY, rw * 0.5, rh * 0.5, 0, 0, Math.PI * 2);
         ctx.stroke();
       } else if (themeId === 'minimalCat') {
-        // Trailing pink paw prints + fluttering butterfly
         for (let idx = 1; idx <= 3; idx += 1) {
           const px = cx - facing * idx * 14;
           if (px < xMin || px > xMax) continue;
@@ -714,7 +716,6 @@
         ctx.ellipse(bx + wingW * 0.6, by, wingW * 0.6, 2.2, 0, 0, Math.PI * 2);
         ctx.fill();
       } else {
-        // Glowing wake ribbon & trailing stars
         const startX = cx - facing * 10;
         const endX = Math.min(Math.max(xMin, startX - facing * 74), xMax);
         if (Math.abs(endX - startX) > 4) {
@@ -739,54 +740,26 @@
         }
       }
 
-      // Ground shadow
-      const sScale = Math.max(0.45, 1 - liftY / 20);
+      const sScale = Math.max(0.42, 1 - liftY / 20);
       ctx.fillStyle = `rgba(0,0,0,${0.24 * sScale})`;
       ctx.beginPath();
       ctx.ellipse(cx, groundY, 9 * sScale, 1.8 * sScale, 0, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Choose excursion sprite
-    let img;
-    let flipX = 1;
-    if (themeId === 'minimalCat') {
-      const d = SPRITES.duoduo;
-      if (phase.kind === 'exiting' || phase.kind === 'returning' || poke > 0.12) {
-        img = d.jump;
-        flipX = phase.kind === 'returning' ? -1 : 1;
-      } else {
-        const beat = (t * 6.8) % 1;
-        img = beat < 0.64 ? d.run : d.working;
-        flipX = beat < 0.64 ? facing : -facing;
-      }
-    } else if (themeId === 'deepseekWhale') {
-      const w = SPRITES.deepseekWhale;
-      if (isDancing) {
-        const slot = Math.floor(t * 1.6) % 3;
-        img = slot === 0 ? w.working : (slot === 1 ? w.attention : w.done);
-      } else {
-        img = (facing > 0 ? w.done : w.attention) || w.working;
-      }
-    } else {
-      const set = SPRITES[themeId] || SPRITES.pixelPet;
-      img = useAttentionPose ? (set.attention || set.done) : (set.done || set.working);
-    }
-
     if (isImgReady(img)) {
-      const hopWave = Math.abs(Math.sin(t * 7.8));
-      const tilt = facing * (0.055 + Math.sin(t * 7.8) * 0.055);
-      const sx = 1 + (1 - hopWave) * 0.04 - hopWave * 0.02;
-      const sy = 1 + hopWave * 0.05 - (1 - hopWave) * 0.03;
       ctx.save();
       ctx.translate(cx, cy - liftY);
-      ctx.rotate(tilt);
-      ctx.scale(flipX * sx, sy);
+      ctx.scale(flipX, 1);
+      ctx.imageSmoothingEnabled = true;
       ctx.drawImage(img, -size * 0.5, -size * 0.5, size, size);
       ctx.restore();
     }
 
     if (isDancing) {
+      if (isStarJumpBeat) {
+        drawHeart(ctx, cx, (cy - liftY) - size * 0.55, 5.8, theme.sparkleAlt);
+      }
       const notes = ['♪', '♫', '✦'];
       ctx.font = 'bold 9px "Segoe UI", sans-serif';
       for (let i = 0; i < notes.length; i += 1) {
@@ -794,12 +767,11 @@
         const side = i % 2 === 0 ? -1 : 1;
         const nx = cx + side * (11 + i * 3);
         const ny = (cy - liftY) - size * 0.25 - ph * 12;
-        ctx.fillStyle = i % 2 === 0 ? `rgba(61, 219, 255, ${Math.sin(ph * Math.PI)})` : `rgba(92, 245, 219, ${Math.sin(ph * Math.PI)})`;
+        ctx.fillStyle = i % 2 === 0 ? theme.primary : theme.sparkleAlt;
+        ctx.globalAlpha = Math.sin(ph * Math.PI) * 0.94;
         ctx.fillText(notes[i], nx, ny);
       }
-      if (Math.floor(t * 1.6) % 3 === 1) {
-        drawHeart(ctx, cx, (cy - liftY) - size * 0.55, 6, '#6bf5ff');
-      }
+      ctx.globalAlpha = 1;
     }
 
     ctx.restore();

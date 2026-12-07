@@ -8,6 +8,11 @@ enum DuoduoActionKey: String {
     case cute = "duoduo_cute"
 }
 
+struct MascotActionSprites {
+    let run: [NSImage]
+    let dance: [NSImage]
+}
+
 enum CompanionSpriteStore {
     static let duoduoSprites: [IslandMood: NSImage] = loadSet(prefix: "duoduo")
     static let duoduoActions: [DuoduoActionKey: NSImage] = {
@@ -23,6 +28,17 @@ enum CompanionSpriteStore {
     static let geminiSprites: [IslandMood: NSImage] = loadSet(prefix: "gemini")
     static let claudeSprites: [IslandMood: NSImage] = loadSet(prefix: "claude")
     static let whaleSprites: [IslandMood: NSImage] = loadSet(prefix: "whale")
+
+    static let gptActions: MascotActionSprites = loadActionSet(prefix: "gpt")
+    static let geminiActions: MascotActionSprites = loadActionSet(prefix: "gemini")
+    static let claudeActions: MascotActionSprites = loadActionSet(prefix: "claude")
+    static let whaleActions: MascotActionSprites = loadActionSet(prefix: "whale")
+
+    private static func loadActionSet(prefix: String) -> MascotActionSprites {
+        let run = (1...4).compactMap { loadImage(named: "\(prefix)_run_\($0)") }
+        let dance = (1...4).compactMap { loadImage(named: "\(prefix)_dance_\($0)") }
+        return MascotActionSprites(run: run, dance: dance)
+    }
 
     private static func loadSet(prefix: String) -> [IslandMood: NSImage] {
         var map: [IslandMood: NSImage] = [:]
@@ -1030,17 +1046,85 @@ struct CompanionRendererView: View {
         }
     }
 
-    // MARK: - 2. GPT (Monochrome Black & White Storybook Blossom Girl)
+    // MARK: - 2. GPT (Silver-White Pixel Dragon Girl — Full-Body 8-Frame Action Support)
+
+    private func selectFullBodyMascotFrame(
+        base: NSImage,
+        actions: MascotActionSprites,
+        mood: IslandMood,
+        t: Double,
+        poke: Double
+    ) -> (sprite: NSImage, liftRatio: CGFloat) {
+        if poke > 0.12, !actions.dance.isEmpty {
+            let idx = abs(pokeNonce) % actions.dance.count
+            let hop = CGFloat(sin(poke * .pi)) * 0.11
+            return (actions.dance[idx], hop)
+        }
+
+        switch mood {
+        case .idle, .attention:
+            return (base, 0)
+
+        case .working:
+            guard actions.dance.count >= 4 else { return (base, 0) }
+            if allowExcursionHandoff {
+                // Inside compact left-wing box (4.6s before hopping out):
+                // Typing intently -> stands up with cheerful double-fist pump right before leaping out!
+                let mod = t.truncatingRemainder(dividingBy: IslandExcursionClock.cycleDuration)
+                let c = mod < 0 ? mod + IslandExcursionClock.cycleDuration : mod
+                if c >= 3.55 && c < IslandExcursionClock.homeDuration {
+                    return (c >= 4.15 ? actions.dance[0] : actions.dance[3], c >= 4.15 ? 0.06 : 0.02)
+                }
+                return (base, 0)
+            } else {
+                // Expanded hero portrait: lively rhythm alternating laptop work & hand-waving cheer!
+                let cyc = t.truncatingRemainder(dividingBy: 5.6)
+                let c = cyc < 0 ? cyc + 5.6 : cyc
+                if c < 2.6 {
+                    return (base, 0)
+                } else if c < 3.4 {
+                    return (actions.dance[3], 0.02)
+                } else if c < 4.1 {
+                    return (actions.dance[1], 0.03)
+                } else if c < 4.8 {
+                    return (actions.dance[2], 0.03)
+                } else {
+                    return (actions.dance[0], 0.08)
+                }
+            }
+
+        case .done:
+            guard actions.dance.count >= 4 else { return (base, 0) }
+            // Full-body celebration sequence: Star Jump ✌️ -> Left Wave -> Right Wink Wave -> Idol Bounce -> Sip Cup!
+            let cyc = t.truncatingRemainder(dividingBy: 4.5)
+            let c = cyc < 0 ? cyc + 4.5 : cyc
+            if c < 0.70 {
+                return (actions.dance[0], CGFloat(sin((c / 0.70) * .pi)) * 0.11)
+            } else if c < 1.35 {
+                return (actions.dance[1], 0.02)
+            } else if c < 2.00 {
+                return (actions.dance[2], 0.02)
+            } else if c < 2.65 {
+                return (actions.dance[3], CGFloat(abs(sin(t * 7.0))) * 0.03)
+            } else {
+                return (base, 0)
+            }
+        }
+    }
 
     private func drawGPTCompanion(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, mood: IslandMood, poke: Double) {
         if let baseSprite = CompanionSpriteStore.gptSprites[mood] {
-            let motion = computeStorybookMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke)
-            let activeSprite: NSImage = (poke > 0.15)
-                ? (((pokeNonce % 2 == 0) ? CompanionSpriteStore.gptSprites[.done] : CompanionSpriteStore.gptSprites[.attention]) ?? baseSprite)
-                : baseSprite
+            let pick = selectFullBodyMascotFrame(
+                base: baseSprite,
+                actions: CompanionSpriteStore.gptActions,
+                mood: mood,
+                t: t,
+                poke: poke
+            )
+            let motion = computeCrispMascotMotion(t: t, s: s, mood: mood, extraLiftRatio: pick.liftRatio)
             drawStorybookMascotSprite(
                 ctx: &ctx,
-                sprite: activeSprite,
+                sprite: pick.sprite,
                 motion: motion,
                 w: w,
                 s: s,
@@ -1055,17 +1139,21 @@ struct CompanionRendererView: View {
         drawFallbackAppleAura(ctx: &ctx, w: w, s: s, t: t, mood: mood, poke: poke)
     }
 
-    // MARK: - 3. Gemini (Starlight Periwinkle-Violet Storybook Sparkle Girl)
+    // MARK: - 3. Gemini (Heterochromia Star-Fox Girl — Full-Body 8-Frame Action Support)
 
     private func drawGeminiCompanion(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, mood: IslandMood, poke: Double) {
         if let baseSprite = CompanionSpriteStore.geminiSprites[mood] {
-            let motion = computeStorybookMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke)
-            let activeSprite: NSImage = (poke > 0.15)
-                ? (((pokeNonce % 2 == 0) ? CompanionSpriteStore.geminiSprites[.done] : CompanionSpriteStore.geminiSprites[.attention]) ?? baseSprite)
-                : baseSprite
+            let pick = selectFullBodyMascotFrame(
+                base: baseSprite,
+                actions: CompanionSpriteStore.geminiActions,
+                mood: mood,
+                t: t,
+                poke: poke
+            )
+            let motion = computeCrispMascotMotion(t: t, s: s, mood: mood, extraLiftRatio: pick.liftRatio)
             drawStorybookMascotSprite(
                 ctx: &ctx,
-                sprite: activeSprite,
+                sprite: pick.sprite,
                 motion: motion,
                 w: w,
                 s: s,
@@ -1080,33 +1168,22 @@ struct CompanionRendererView: View {
         drawFallbackAppleAura(ctx: &ctx, w: w, s: s, t: t, mood: mood, poke: poke)
     }
 
-    private func computeStorybookMotion(t: Double, s: CGFloat, patrolSpan: CGFloat, mood: IslandMood, poke: Double) -> PetMotion {
-        if poke > 0.15 {
-            let hop = CGFloat(sin(poke * .pi))
-            return PetMotion(
-                offsetX: 0,
-                offsetY: -hop * s * 0.10,
-                scaleX: 1.0 + hop * 0.05,
-                scaleY: 1.0 + hop * 0.07,
-                tiltRad: sin(poke * .pi * 2.0) * 0.075,
-                facing: 1.0,
-                isSecondaryBeat: false
-            )
-        }
+    /// Clean, natural micro-physics for pixel sprites — zero cardboard warping/wobble so real multi-frame limbs shine.
+    private func computeCrispMascotMotion(t: Double, s: CGFloat, mood: IslandMood, extraLiftRatio: CGFloat) -> PetMotion {
         switch mood {
         case .idle:
             let breath = CGFloat(sin(t * 2.0))
-            return PetMotion(offsetX: 0, offsetY: breath * s * 0.015, scaleX: 1.0 + breath * 0.022, scaleY: 1.0 - breath * 0.024, tiltRad: 0, facing: 1.0, isSecondaryBeat: false)
+            return PetMotion(offsetX: 0, offsetY: breath * s * 0.012 - extraLiftRatio * s, scaleX: 1.0 + breath * 0.014, scaleY: 1.0 - breath * 0.014, tiltRad: 0, facing: 1.0, isSecondaryBeat: false)
         case .working:
-            let tap = CGFloat(abs(sin(t * 8.6)))
-            let sway = sin(t * 2.8)
-            return PetMotion(offsetX: CGFloat(sway) * min(patrolSpan * 0.18, s * 0.09), offsetY: -tap * s * 0.032, scaleX: 1.0 + tap * 0.022, scaleY: 1.0 - tap * 0.026, tiltRad: sway * 0.04, facing: 1.0, isSecondaryBeat: false)
+            let tap = CGFloat(abs(sin(t * 7.6)))
+            return PetMotion(offsetX: 0, offsetY: -tap * s * 0.020 - extraLiftRatio * s, scaleX: 1.0, scaleY: 1.0, tiltRad: 0, facing: 1.0, isSecondaryBeat: false)
         case .attention:
-            let bounce = CGFloat(abs(sin(t * 5.6)))
-            return PetMotion(offsetX: 0, offsetY: -bounce * s * 0.068, scaleX: 1.0 - bounce * 0.028, scaleY: 1.0 + bounce * 0.044, tiltRad: sin(t * 5.6) * 0.06, facing: 1.0, isSecondaryBeat: false)
+            let cycle = t.truncatingRemainder(dividingBy: 1.35)
+            let c = cycle < 0 ? cycle + 1.35 : cycle
+            let hop: CGFloat = (c < 0.32) ? CGFloat(sin((c / 0.32) * .pi)) : ((c < 0.62) ? CGFloat(sin(((c - 0.32) / 0.30) * .pi)) * 0.75 : 0)
+            return PetMotion(offsetX: 0, offsetY: -hop * s * 0.085 - extraLiftRatio * s, scaleX: 1.0, scaleY: 1.0, tiltRad: 0, facing: 1.0, isSecondaryBeat: false)
         case .done:
-            let sway = sin(t * 3.1)
-            return PetMotion(offsetX: 0, offsetY: -CGFloat(abs(sin(t * 3.1))) * s * 0.04, scaleX: 1.0, scaleY: 1.0 + CGFloat(abs(sway)) * 0.024, tiltRad: sway * 0.06, facing: 1.0, isSecondaryBeat: false)
+            return PetMotion(offsetX: 0, offsetY: -extraLiftRatio * s, scaleX: 1.0, scaleY: 1.0, tiltRad: 0, facing: 1.0, isSecondaryBeat: false)
         }
     }
 
@@ -1258,73 +1335,15 @@ struct CompanionRendererView: View {
 
     private func drawAppleAura(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, mood: IslandMood, poke: Double) {
         if let baseSprite = CompanionSpriteStore.claudeSprites[mood] {
-            let motion = computePetMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke)
-            let activeSprite: NSImage
-            var customOffsetX = motion.offsetX
-            var customOffsetY = motion.offsetY
-            var customScaleX = motion.scaleX
-            var customScaleY = motion.scaleY
-            var customTilt = motion.tiltRad
-            let facing: CGFloat = 1.0 // Preserve hand-drawn zZz, starburst hairpin, laptop & "!" paddle orientation
-
-            if poke > 0.15 {
-                let pickTea = (pokeNonce % 2 == 0)
-                activeSprite = (pickTea ? CompanionSpriteStore.claudeSprites[.done] : CompanionSpriteStore.claudeSprites[.attention]) ?? baseSprite
-                let hop = CGFloat(sin(poke * .pi))
-                customOffsetX = 0
-                customOffsetY = -hop * s * 0.10
-                customScaleX = 1.0 + hop * 0.05
-                customScaleY = 1.0 + hop * 0.07
-                customTilt = sin(poke * .pi * 2.0) * 0.075
-            } else {
-                activeSprite = baseSprite
-                switch mood {
-                case .idle:
-                    // Cozy gentle breathing tucked under her terracotta starburst blanket
-                    let breath = CGFloat(sin(t * 2.0))
-                    customOffsetX = 0
-                    customOffsetY = breath * s * 0.015
-                    customScaleX = 1.0 + breath * 0.022
-                    customScaleY = 1.0 - breath * 0.024
-                    customTilt = 0
-                case .working:
-                    // Focused rhythmic laptop typing bounce + gentle warm sway
-                    let tap = CGFloat(abs(sin(t * 8.6)))
-                    let sway = sin(t * 2.8)
-                    customOffsetX = CGFloat(sway) * min(patrolSpan * 0.18, s * 0.09)
-                    customOffsetY = -tap * s * 0.032
-                    customScaleX = 1.0 + tap * 0.022
-                    customScaleY = 1.0 - tap * 0.026
-                    customTilt = sway * 0.04
-                case .attention:
-                    // Cute earnest paddle-waving bounce!
-                    let bounce = CGFloat(abs(sin(t * 5.6)))
-                    customOffsetX = 0
-                    customOffsetY = -bounce * s * 0.068
-                    customScaleX = 1.0 - bounce * 0.028
-                    customScaleY = 1.0 + bounce * 0.044
-                    customTilt = sin(t * 5.6) * 0.06
-                case .done:
-                    // Joyful hot-tea celebration sway!
-                    let sway = sin(t * 3.1)
-                    customOffsetX = 0
-                    customOffsetY = -CGFloat(abs(sin(t * 3.1))) * s * 0.04
-                    customScaleX = 1.0
-                    customScaleY = 1.0 + CGFloat(abs(sway)) * 0.024
-                    customTilt = sway * 0.06
-                }
-            }
-
-            let finalMotion = PetMotion(
-                offsetX: customOffsetX,
-                offsetY: customOffsetY,
-                scaleX: customScaleX,
-                scaleY: customScaleY,
-                tiltRad: customTilt,
-                facing: facing,
-                isSecondaryBeat: motion.isSecondaryBeat
+            let pick = selectFullBodyMascotFrame(
+                base: baseSprite,
+                actions: CompanionSpriteStore.claudeActions,
+                mood: mood,
+                t: t,
+                poke: poke
             )
-            drawClaudeGirlSprite(ctx: &ctx, sprite: activeSprite, motion: finalMotion, w: w, s: s, t: t, mood: mood, poke: poke)
+            let finalMotion = computeCrispMascotMotion(t: t, s: s, mood: mood, extraLiftRatio: pick.liftRatio)
+            drawClaudeGirlSprite(ctx: &ctx, sprite: pick.sprite, motion: finalMotion, w: w, s: s, t: t, mood: mood, poke: poke)
             return
         }
         drawFallbackAppleAura(ctx: &ctx, w: w, s: s, t: t, mood: mood, poke: poke)
@@ -1611,75 +1630,15 @@ struct CompanionRendererView: View {
 
     private func drawDeepSeekWhale(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, mood: IslandMood, poke: Double) {
         if let baseSprite = CompanionSpriteStore.whaleSprites[mood] {
-            let motion = computePetMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke)
-            let activeSprite: NSImage
-            var customOffsetX = motion.offsetX
-            var customOffsetY = motion.offsetY
-            var customScaleX = motion.scaleX
-            var customScaleY = motion.scaleY
-            var customTilt = motion.tiltRad
-            let facing: CGFloat = 1.0 // Keep pixel whale logo, Zzz, chopsticks & mug unmirrored
-
-            if poke > 0.15 {
-                // Playful toggle between rice-eating & coffee sip on poke!
-                let pickEat = (pokeNonce % 2 == 0)
-                activeSprite = (pickEat ? CompanionSpriteStore.whaleSprites[.attention] : CompanionSpriteStore.whaleSprites[.done]) ?? baseSprite
-                let hop = CGFloat(sin(poke * .pi))
-                customOffsetX = 0
-                customOffsetY = -hop * s * 0.10
-                customScaleX = 1.0 + hop * 0.05
-                customScaleY = 1.0 + hop * 0.07
-                customTilt = sin(poke * .pi * 2.0) * 0.08
-            } else {
-                activeSprite = baseSprite
-                switch mood {
-                case .idle:
-                    // Cozy gentle breathing under the whale blanket (sprite already includes pixel Zzz)
-                    let breath = CGFloat(sin(t * 2.1))
-                    customOffsetX = 0
-                    customOffsetY = breath * s * 0.014
-                    customScaleX = 1.0 + breath * 0.022
-                    customScaleY = 1.0 - breath * 0.024
-                    customTilt = 0
-                case .working:
-                    // Energetic pixel typing rhythm at her laptop!
-                    let tap = CGFloat(abs(sin(t * 9.5)))
-                    let sway = sin(t * 3.2)
-                    customOffsetX = CGFloat(sway) * min(patrolSpan * 0.20, s * 0.10)
-                    customOffsetY = -tap * s * 0.036
-                    customScaleX = 1.0 + tap * 0.024
-                    customScaleY = 1.0 - tap * 0.028
-                    customTilt = sway * 0.045
-                case .attention:
-                    // Eager rice-bowl bounce waiting for user confirmation!
-                    let bounce = CGFloat(abs(sin(t * 5.6)))
-                    customOffsetX = 0
-                    customOffsetY = -bounce * s * 0.070
-                    customScaleX = 1.0 - bounce * 0.03
-                    customScaleY = 1.0 + bounce * 0.045
-                    customTilt = sin(t * 5.6) * 0.055
-                case .done:
-                    // Relaxed coffee-mug sway celebrating completion!
-                    let sway = sin(t * 3.0)
-                    customOffsetX = 0
-                    customOffsetY = -CGFloat(abs(sin(t * 3.0))) * s * 0.035
-                    customScaleX = 1.0
-                    customScaleY = 1.0 + CGFloat(abs(sway)) * 0.02
-                    customTilt = sway * 0.055
-                }
-            }
-
-            let finalMotion = PetMotion(
-                offsetX: customOffsetX,
-                offsetY: customOffsetY,
-                scaleX: customScaleX,
-                scaleY: customScaleY,
-                tiltRad: customTilt,
-                facing: facing,
-                isSecondaryBeat: motion.isSecondaryBeat
+            let pick = selectFullBodyMascotFrame(
+                base: baseSprite,
+                actions: CompanionSpriteStore.whaleActions,
+                mood: mood,
+                t: t,
+                poke: poke
             )
-
-            drawWhaleMaidSprite(ctx: &ctx, sprite: activeSprite, motion: finalMotion, w: w, s: s, t: t, mood: mood, poke: poke)
+            let finalMotion = computeCrispMascotMotion(t: t, s: s, mood: mood, extraLiftRatio: pick.liftRatio)
+            drawWhaleMaidSprite(ctx: &ctx, sprite: pick.sprite, motion: finalMotion, w: w, s: s, t: t, mood: mood, poke: poke)
             return
         }
         drawFallbackVectorWhale(ctx: &ctx, cx: w * 0.5, s: s, t: t, mood: mood, poke: poke)

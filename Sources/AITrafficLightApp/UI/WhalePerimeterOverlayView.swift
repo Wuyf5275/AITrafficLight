@@ -459,36 +459,6 @@ private func smoothStep(_ x: Double) -> Double {
     return c * c * (3.0 - 2.0 * c)
 }
 
-/// Computes a smooth 2-lap back-and-forth patrol position (starts at left homeFrac, goes right -> left -> right -> left!).
-private func sampleTwoLapPatrol(progress p: Double, homeFrac: CGFloat) -> (normX: CGFloat, facing: CGFloat, isTurnaroundHop: Bool, hopArc: CGFloat) {
-    let rightEnd: CGFloat = 0.90
-    if p < 0.22 {
-        // Lap 1 outbound: left -> right
-        let f = smoothStep(p / 0.22)
-        return (homeFrac + CGFloat(f) * (rightEnd - homeFrac), 1, false, 0)
-    } else if p < 0.29 {
-        // Cheerful turnaround jump at right corner!
-        let f = (p - 0.22) / 0.07
-        return (rightEnd, 1, true, CGFloat(sin(f * .pi)))
-    } else if p < 0.51 {
-        // Lap 1 return: right -> left
-        let f = smoothStep((p - 0.29) / 0.22)
-        return (rightEnd - CGFloat(f) * (rightEnd - homeFrac), -1, false, 0)
-    } else if p < 0.72 {
-        // Lap 2 outbound: left -> right
-        let f = smoothStep((p - 0.51) / 0.21)
-        return (homeFrac + CGFloat(f) * (rightEnd - homeFrac), 1, false, 0)
-    } else if p < 0.79 {
-        // Lap 2 celebratory turnaround hop!
-        let f = (p - 0.72) / 0.07
-        return (rightEnd, -1, true, CGFloat(sin(f * .pi)))
-    } else {
-        // Lap 2 return straight back beneath left wing
-        let f = smoothStep((p - 0.79) / 0.21)
-        return (rightEnd - CGFloat(f) * (rightEnd - homeFrac), -1, false, 0)
-    }
-}
-
 private func drawPortalSparklePuff(ctx: inout GraphicsContext, at pt: CGPoint, progress p: Double, color: Color, isReturnLanding: Bool = false) {
     let clamped = min(max(p, 0), 1)
     let alpha = sin(clamped * .pi) * 0.88
@@ -905,7 +875,14 @@ private func drawDuoduoButterfly(ctx: inout GraphicsContext, x: CGFloat, y: CGFl
     ctx.fill(Path(ellipseIn: CGRect(x: x - 0.8, y: y - 2.5, width: 1.6, height: 5.0)), with: .color(.white))
 }
 
-// MARK: - 2. GPT (Monochrome Storybook Blossom Girl): Hop Out -> 2 Sleek Silver-White Stream Laps -> Hop Back In
+// MARK: - 2~5. Unified Full-Body 8-Frame Excursion Engine (GPT / Gemini / Claude / DeepSeek)
+// Genuine 4-frame alternating running cycle + 4-frame joyful hand-waving & star-jumping ("手舞足蹈 / 蹦蹦跳跳")!
+
+private enum FullBodyExcursionAction {
+    case hopPortal(progress: Double, isExit: Bool)
+    case run(facing: CGFloat)
+    case dance(progress: Double)
+}
 
 private func drawGPTExcursion(
     ctx: inout GraphicsContext,
@@ -916,7 +893,7 @@ private func drawGPTExcursion(
     isExpanded: Bool,
     poke: Double
 ) {
-    drawStorybookGirlExcursion(
+    drawFullBodyMascotExcursion(
         ctx: &ctx,
         sampler: sampler,
         leftHome: leftHome,
@@ -924,14 +901,13 @@ private func drawGPTExcursion(
         t: t,
         isExpanded: isExpanded,
         poke: poke,
-        sprites: CompanionSpriteStore.gptSprites,
+        actions: CompanionSpriteStore.gptActions,
+        fallbackSprites: CompanionSpriteStore.gptSprites,
         primary: Color(red: 0.94, green: 0.96, blue: 1.0),
-        secondary: Color(red: 0.58, green: 0.63, blue: 0.72),
-        sparkleAlt: Color(red: 0.82, green: 0.88, blue: 0.98)
+        secondary: Color(red: 0.62, green: 0.68, blue: 0.80),
+        sparkleAlt: Color(red: 0.82, green: 0.90, blue: 1.0)
     )
 }
-
-// MARK: - 3. Gemini (Starlight Periwinkle-Violet Storybook Girl): Hop Out -> 2 Starlight Comet Laps -> Hop Back In
 
 private func drawGeminiExcursion(
     ctx: inout GraphicsContext,
@@ -942,7 +918,7 @@ private func drawGeminiExcursion(
     isExpanded: Bool,
     poke: Double
 ) {
-    drawStorybookGirlExcursion(
+    drawFullBodyMascotExcursion(
         ctx: &ctx,
         sampler: sampler,
         leftHome: leftHome,
@@ -950,116 +926,13 @@ private func drawGeminiExcursion(
         t: t,
         isExpanded: isExpanded,
         poke: poke,
-        sprites: CompanionSpriteStore.geminiSprites,
+        actions: CompanionSpriteStore.geminiActions,
+        fallbackSprites: CompanionSpriteStore.geminiSprites,
         primary: Color(red: 0.42, green: 0.64, blue: 1.0),
         secondary: Color(red: 0.72, green: 0.46, blue: 1.0),
-        sparkleAlt: Color(red: 0.92, green: 0.66, blue: 1.0)
+        sparkleAlt: Color(red: 0.96, green: 0.64, blue: 0.96)
     )
 }
-
-private func drawStorybookGirlExcursion(
-    ctx: inout GraphicsContext,
-    sampler: IslandPerimeterSampler,
-    leftHome: CGPoint,
-    phase: IslandExcursionPhase,
-    t: Double,
-    isExpanded: Bool,
-    poke: Double,
-    sprites: [IslandMood: NSImage],
-    primary: Color,
-    secondary: Color,
-    sparkleAlt: Color
-) {
-    let xMin = sampler.xLeft + max(10, sampler.radius * 0.65)
-    let xMax = sampler.xRight - max(10, sampler.radius * 0.65)
-    let span = max(40, xMax - xMin)
-    let girlSize: CGFloat = isExpanded ? 34 : 30
-    let groundY = sampler.yBottom + (isExpanded ? 31.5 : 29.0)
-    let restY = groundY - girlSize * 0.48
-    let homeFrac = min(max((leftHome.x - xMin) / span, 0.06), 0.22)
-    let startPt = CGPoint(x: xMin + homeFrac * span, y: restY)
-
-    var center = startPt
-    var facing: CGFloat = 1
-    var liftY: CGFloat = CGFloat(sin(poke * .pi)) * 9.0
-    var useWavePose = poke > 0.12
-    var isRoaming = false
-
-    switch phase {
-    case .atHome:
-        return
-    case .exiting(let p):
-        let e = CGFloat(smoothStep(p))
-        center = CGPoint(x: leftHome.x + (startPt.x - leftHome.x) * e, y: leftHome.y + (startPt.y - leftHome.y) * e - CGFloat(sin(p * .pi)) * 9.2)
-        drawPortalSparklePuff(ctx: &ctx, at: leftHome, progress: p, color: primary)
-    case .returning(let p):
-        let e = CGFloat(smoothStep(p))
-        center = CGPoint(x: startPt.x + (leftHome.x - startPt.x) * e, y: startPt.y + (leftHome.y - startPt.y) * e - CGFloat(sin(p * .pi)) * 9.2)
-        facing = -1
-        useWavePose = true
-        drawPortalSparklePuff(ctx: &ctx, at: leftHome, progress: p, color: secondary, isReturnLanding: true)
-    case .roaming(let p, _):
-        isRoaming = true
-        let patrol = sampleTwoLapPatrol(progress: p, homeFrac: homeFrac)
-        center = CGPoint(x: xMin + patrol.normX * span, y: restY)
-        facing = patrol.facing
-        if patrol.isTurnaroundHop {
-            useWavePose = true
-            liftY += patrol.hopArc * 9.2
-        } else {
-            liftY += CGFloat(abs(sin(t * 8.2))) * 3.8
-        }
-    }
-
-    drawBottomRimShimmer(ctx: &ctx, sampler: sampler, cx: center.x, color: primary)
-
-    if isRoaming {
-        drawHorizontalWakeRibbon(
-            ctx: &ctx,
-            startX: center.x - facing * 10,
-            y: groundY - 8,
-            facing: facing,
-            length: 84,
-            minX: xMin,
-            maxX: xMax,
-            primary: primary,
-            secondary: secondary
-        )
-        for i in 0..<4 {
-            let ph = (t * 1.4 + Double(i) * 0.25).truncatingRemainder(dividingBy: 1.0)
-            let sx = center.x - facing * (12 + CGFloat(ph) * 68)
-            guard sx >= xMin && sx <= xMax else { continue }
-            let sy = groundY - 9 + CGFloat(sin(ph * .pi * 2 + Double(i))) * 4.5
-            let col = i % 2 == 0 ? primary : sparkleAlt
-            drawExcursionStar(ctx: &ctx, center: CGPoint(x: sx, y: sy), radius: 2.9, color: col.opacity(sin(ph * .pi) * 0.94))
-        }
-        let sScale = max(0.45, 1.0 - liftY / 20.0)
-        ctx.fill(
-            Path(ellipseIn: CGRect(x: center.x - 9 * sScale, y: groundY - 1.8, width: 18 * sScale, height: 3.4)),
-            with: .color(Color.black.opacity(0.24 * Double(sScale)))
-        )
-    }
-
-    let sprite = useWavePose
-        ? (sprites[.attention] ?? sprites[.done])
-        : (sprites[.done] ?? sprites[.working])
-
-    if let img = sprite {
-        let resolved = ctx.resolve(Image(nsImage: img))
-        let hopWave = CGFloat(abs(sin(t * 7.8)))
-        let tilt = Double(facing) * (0.055 + Double(sin(t * 7.8)) * 0.055)
-        let sx: CGFloat = 1.0 + (1.0 - hopWave) * 0.04 - hopWave * 0.02
-        let sy: CGFloat = 1.0 + hopWave * 0.05 - (1.0 - hopWave) * 0.03
-        ctx.drawLayer { layer in
-            layer.translateBy(x: center.x, y: center.y - liftY)
-            layer.rotate(by: .radians(tilt))
-            layer.scaleBy(x: sx, y: sy)
-            layer.draw(resolved, in: CGRect(x: -girlSize * 0.5, y: -girlSize * 0.5, width: girlSize, height: girlSize))
-        }
-    }
-}
-
-// MARK: - 4. Claude 暖光少女: Hop Out -> 2 Warm Terracotta Cyber-Stream Laps -> Hop Back In
 
 private func drawClaudeExcursion(
     ctx: inout GraphicsContext,
@@ -1070,105 +943,20 @@ private func drawClaudeExcursion(
     isExpanded: Bool,
     poke: Double
 ) {
-    let xMin = sampler.xLeft + max(10, sampler.radius * 0.65)
-    let xMax = sampler.xRight - max(10, sampler.radius * 0.65)
-    let span = max(40, xMax - xMin)
-    let girlSize: CGFloat = isExpanded ? 34 : 30
-    let groundY = sampler.yBottom + (isExpanded ? 31.5 : 29.0)
-    let restY = groundY - girlSize * 0.48
-    let homeFrac = min(max((leftHome.x - xMin) / span, 0.06), 0.22)
-    let startPt = CGPoint(x: xMin + homeFrac * span, y: restY)
-
-    var center = startPt
-    var facing: CGFloat = 1
-    var liftY: CGFloat = CGFloat(sin(poke * .pi)) * 9.0
-    var useDonePose = poke > 0.12
-    var isRoaming = false
-
-    switch phase {
-    case .atHome:
-        return
-    case .exiting(let p):
-        let e = CGFloat(smoothStep(p))
-        center = CGPoint(x: leftHome.x + (startPt.x - leftHome.x) * e, y: leftHome.y + (startPt.y - leftHome.y) * e - CGFloat(sin(p * .pi)) * 9.0)
-        useDonePose = true
-        drawPortalSparklePuff(ctx: &ctx, at: leftHome, progress: p, color: Color(red: 0.98, green: 0.62, blue: 0.34))
-    case .returning(let p):
-        let e = CGFloat(smoothStep(p))
-        center = CGPoint(x: startPt.x + (leftHome.x - startPt.x) * e, y: startPt.y + (leftHome.y - startPt.y) * e - CGFloat(sin(p * .pi)) * 9.0)
-        facing = -1
-        useDonePose = true
-        drawPortalSparklePuff(ctx: &ctx, at: leftHome, progress: p, color: Color(red: 1.0, green: 0.78, blue: 0.44), isReturnLanding: true)
-    case .roaming(let p, _):
-        isRoaming = true
-        let patrol = sampleTwoLapPatrol(progress: p, homeFrac: homeFrac)
-        center = CGPoint(x: xMin + patrol.normX * span, y: restY)
-        facing = patrol.facing
-        if patrol.isTurnaroundHop {
-            useDonePose = true
-            liftY += patrol.hopArc * 9.0
-        } else {
-            liftY += CGFloat(abs(sin(t * 8.4))) * 3.8
-        }
-    }
-
-    drawBottomRimShimmer(ctx: &ctx, sampler: sampler, cx: center.x, color: Color(red: 0.98, green: 0.64, blue: 0.34))
-
-    if isRoaming {
-        drawHorizontalWakeRibbon(
-            ctx: &ctx,
-            startX: center.x - facing * 10,
-            y: groundY - 8,
-            facing: facing,
-            length: 84,
-            minX: xMin,
-            maxX: xMax,
-            primary: Color(red: 1.0, green: 0.70, blue: 0.38),
-            secondary: Color(red: 0.88, green: 0.44, blue: 0.24)
-        )
-        // Trailing warm amber starburst sparkles
-        for i in 0..<4 {
-            let ph = (t * 1.4 + Double(i) * 0.25).truncatingRemainder(dividingBy: 1.0)
-            let sx = center.x - facing * (12 + CGFloat(ph) * 68)
-            guard sx >= xMin && sx <= xMax else { continue }
-            let sy = groundY - 9 + CGFloat(sin(ph * .pi * 2 + Double(i))) * 4.5
-            let col = i % 2 == 0 ? Color(red: 1.0, green: 0.82, blue: 0.48) : Color(red: 0.96, green: 0.56, blue: 0.30)
-            drawExcursionStar(ctx: &ctx, center: CGPoint(x: sx, y: sy), radius: 2.9, color: col.opacity(sin(ph * .pi) * 0.94))
-        }
-        let sScale = max(0.45, 1.0 - liftY / 20.0)
-        ctx.fill(
-            Path(ellipseIn: CGRect(x: center.x - 9 * sScale, y: groundY - 1.8, width: 18 * sScale, height: 3.4)),
-            with: .color(Color.black.opacity(0.24 * Double(sScale)))
-        )
-    }
-
-    // Use full-body standing storybook poses on excursion (winking mug stroll + "!" paddle wave on turnaround hop),
-    // keeping facing unmirrored so her starburst mug, hairpin & "!" sign always stay crisp!
-    let sprite = useDonePose
-        ? (CompanionSpriteStore.claudeSprites[.attention] ?? CompanionSpriteStore.claudeSprites[.done])
-        : (CompanionSpriteStore.claudeSprites[.done] ?? CompanionSpriteStore.claudeSprites[.working])
-
-    if let img = sprite {
-        let resolved = ctx.resolve(Image(nsImage: img))
-        let hopWave = CGFloat(abs(sin(t * 7.8)))
-        let tilt = Double(facing) * (0.055 + Double(sin(t * 7.8)) * 0.055)
-        let sx: CGFloat = 1.0 + (1.0 - hopWave) * 0.04 - hopWave * 0.02
-        let sy: CGFloat = 1.0 + hopWave * 0.05 - (1.0 - hopWave) * 0.03
-        ctx.drawLayer { layer in
-            layer.translateBy(x: center.x, y: center.y - liftY)
-            layer.rotate(by: .radians(tilt))
-            layer.scaleBy(x: sx, y: sy)
-            layer.draw(resolved, in: CGRect(x: -girlSize * 0.5, y: -girlSize * 0.5, width: girlSize, height: girlSize))
-        }
-    }
-}
-
-// MARK: - 5. DeepSeek 大肥鱼: Cyber Girl Hops Out -> Runs with Neon Data Ribbon -> Cyber Idol Dance Break (♪ ♫) -> Encore -> Hops Back In!
-
-private enum DeepSeekGirlExcursionAction {
-    case hopPortal(progress: Double, isExit: Bool)
-    case run(facing: CGFloat)
-    case dance(progress: Double)
+    drawFullBodyMascotExcursion(
+        ctx: &ctx,
+        sampler: sampler,
+        leftHome: leftHome,
+        phase: phase,
+        t: t,
+        isExpanded: isExpanded,
+        poke: poke,
+        actions: CompanionSpriteStore.claudeActions,
+        fallbackSprites: CompanionSpriteStore.claudeSprites,
+        primary: Color(red: 1.0, green: 0.70, blue: 0.38),
+        secondary: Color(red: 0.88, green: 0.46, blue: 0.24),
+        sparkleAlt: Color(red: 1.0, green: 0.86, blue: 0.54)
+    )
 }
 
 private func drawWhaleExcursion(
@@ -1180,77 +968,102 @@ private func drawWhaleExcursion(
     isExpanded: Bool,
     poke: Double
 ) {
+    drawFullBodyMascotExcursion(
+        ctx: &ctx,
+        sampler: sampler,
+        leftHome: leftHome,
+        phase: phase,
+        t: t,
+        isExpanded: isExpanded,
+        poke: poke,
+        actions: CompanionSpriteStore.whaleActions,
+        fallbackSprites: CompanionSpriteStore.whaleSprites,
+        primary: Color(red: 0.24, green: 0.86, blue: 1.0),
+        secondary: Color(red: 0.25, green: 0.46, blue: 1.0),
+        sparkleAlt: Color(red: 0.36, green: 0.96, blue: 0.86)
+    )
+}
+
+private func drawFullBodyMascotExcursion(
+    ctx: inout GraphicsContext,
+    sampler: IslandPerimeterSampler,
+    leftHome: CGPoint,
+    phase: IslandExcursionPhase,
+    t: Double,
+    isExpanded: Bool,
+    poke: Double,
+    actions: MascotActionSprites,
+    fallbackSprites: [IslandMood: NSImage],
+    primary: Color,
+    secondary: Color,
+    sparkleAlt: Color
+) {
     let xMin = sampler.xLeft + max(10, sampler.radius * 0.65)
     let xMax = sampler.xRight - max(10, sampler.radius * 0.65)
     let span = max(40, xMax - xMin)
-    let girlSize: CGFloat = isExpanded ? 35 : 31
-    let groundY = sampler.yBottom + (isExpanded ? 32.0 : 29.5)
+    let girlSize: CGFloat = isExpanded ? 36 : 33
+    let groundY = sampler.yBottom + (isExpanded ? 33.0 : 31.0)
     let restY = groundY - girlSize * 0.48
     let homeFrac = min(max((leftHome.x - xMin) / span, 0.06), 0.22)
     let startPt = CGPoint(x: xMin + homeFrac * span, y: restY)
 
-    let primaryCyan = Color(red: 0.24, green: 0.86, blue: 1.0)
-    let electricBlue = Color(red: 0.25, green: 0.46, blue: 1.0)
-    let neonMint = Color(red: 0.36, green: 0.96, blue: 0.86)
-
     var center = startPt
     var spriteSize = girlSize
-    var action: DeepSeekGirlExcursionAction
+    var action: FullBodyExcursionAction
 
     switch phase {
     case .atHome:
         return
     case .exiting(let p):
         let e = CGFloat(smoothStep(p))
-        let arc = CGFloat(sin(p * .pi)) * 9.5
+        let arc = CGFloat(sin(p * .pi)) * 10.0
         center = CGPoint(
             x: leftHome.x + (startPt.x - leftHome.x) * e,
             y: leftHome.y + (startPt.y - leftHome.y) * e - arc
         )
-        spriteSize = (isExpanded ? 30 : 27) + (girlSize - (isExpanded ? 30 : 27)) * e
+        spriteSize = (isExpanded ? 30 : 28) + (girlSize - (isExpanded ? 30 : 28)) * e
         action = .hopPortal(progress: p, isExit: true)
-        drawPortalSparklePuff(ctx: &ctx, at: leftHome, progress: p, color: primaryCyan)
+        drawPortalSparklePuff(ctx: &ctx, at: leftHome, progress: p, color: primary)
 
     case .returning(let p):
         let e = CGFloat(smoothStep(p))
-        let arc = CGFloat(sin(p * .pi)) * 10.0
+        let arc = CGFloat(sin(p * .pi)) * 10.5
         center = CGPoint(
             x: startPt.x + (leftHome.x - startPt.x) * e,
             y: startPt.y + (leftHome.y - startPt.y) * e - arc
         )
-        spriteSize = girlSize - (girlSize - (isExpanded ? 30 : 27)) * e
+        spriteSize = girlSize - (girlSize - (isExpanded ? 30 : 28)) * e
         action = .hopPortal(progress: p, isExit: false)
-        drawPortalSparklePuff(ctx: &ctx, at: leftHome, progress: p, color: primaryCyan, isReturnLanding: true)
+        drawPortalSparklePuff(ctx: &ctx, at: leftHome, progress: p, color: secondary, isReturnLanding: true)
 
     case .roaming(let p, _):
-        // 15.3s Run & Cyber-Idol Dance show across the entire Dynamic Island:
-        // 1) Cyber dash left -> center-right -> 2) Idol dance break with neon stage & music notes
-        // 3) Cyber dash right -> left -> 4) Mini encore dance -> 5) Quick step to return launch!
-        let rightStage: CGFloat = 0.78
-        if p < 0.22 {
-            let f = smoothStep(p / 0.22)
+        // 15.3s full-body adventure:
+        // 1) Sprint right -> 2) Joyful star-jump & hand-waving dance on right stage ->
+        // 3) Sprint left -> 4) Encore wave & star-jump dance on left-center -> 5) Quick dash back!
+        let rightStage: CGFloat = 0.80
+        if p < 0.21 {
+            let f = smoothStep(p / 0.21)
             let x = homeFrac + CGFloat(f) * (rightStage - homeFrac)
             center = CGPoint(x: xMin + x * span, y: restY)
             action = .run(facing: 1)
-        } else if p < 0.48 {
-            let dp = (p - 0.22) / 0.26
-            // Cute slight rhythmic side-step while dancing on stage!
-            let sideStep = CGFloat(sin(dp * .pi * 4.0)) * 5.0
+        } else if p < 0.46 {
+            let dp = (p - 0.21) / 0.25
+            let sideStep = CGFloat(sin(dp * .pi * 4.0)) * 4.5
             center = CGPoint(x: xMin + rightStage * span + sideStep, y: restY)
             action = .dance(progress: dp)
-        } else if p < 0.70 {
-            let f = smoothStep((p - 0.48) / 0.22)
+        } else if p < 0.67 {
+            let f = smoothStep((p - 0.46) / 0.21)
             let x = rightStage - CGFloat(f) * (rightStage - homeFrac)
             center = CGPoint(x: xMin + x * span, y: restY)
             action = .run(facing: -1)
-        } else if p < 0.90 {
-            let dp = (p - 0.70) / 0.20
-            let sideStep = CGFloat(sin(dp * .pi * 3.0)) * 4.0
-            center = CGPoint(x: xMin + (homeFrac + 0.08) * span + sideStep, y: restY)
+        } else if p < 0.89 {
+            let dp = (p - 0.67) / 0.22
+            let sideStep = CGFloat(sin(dp * .pi * 3.0)) * 3.8
+            center = CGPoint(x: xMin + (homeFrac + 0.10) * span + sideStep, y: restY)
             action = .dance(progress: dp)
         } else {
-            let f = smoothStep((p - 0.90) / 0.10)
-            let x = (homeFrac + 0.08) - CGFloat(f) * 0.08
+            let f = smoothStep((p - 0.89) / 0.11)
+            let x = (homeFrac + 0.10) - CGFloat(f) * 0.10
             center = CGPoint(x: xMin + x * span, y: restY)
             action = .run(facing: -1)
         }
@@ -1259,103 +1072,97 @@ private func drawWhaleExcursion(
     var sprite: NSImage?
     var flipX: CGFloat = 1
     var liftY: CGFloat = CGFloat(sin(poke * .pi)) * 9.5
-    var scaleX: CGFloat = 1.0
-    var scaleY: CGFloat = 1.0
-    var tiltRad: Double = 0
-    var isHeartBeat = false
+    var isStarJumpBeat = false
 
-    let eatSprite = CompanionSpriteStore.whaleSprites[.attention]
-    let coffeeSprite = CompanionSpriteStore.whaleSprites[.done]
-    let workSprite = CompanionSpriteStore.whaleSprites[.working]
+    let fallback = fallbackSprites[.done] ?? fallbackSprites[.working]
 
     if poke > 0.12 {
-        sprite = eatSprite ?? coffeeSprite ?? workSprite
-        scaleX = 1.06
-        scaleY = 1.08
+        sprite = actions.dance.first ?? fallback
+        isStarJumpBeat = true
     } else {
         switch action {
-        case .hopPortal(let p, let isExit):
-            sprite = (isExit ? coffeeSprite : eatSprite) ?? workSprite
-            flipX = 1
-            let s = CGFloat(sin(p * .pi))
-            scaleX = 1.0 - s * 0.05
-            scaleY = 1.0 + s * 0.09
-            tiltRad = (isExit ? 1.0 : -1.0) * Double(cos(p * .pi)) * 0.14
+        case .hopPortal(_, let isExit):
+            sprite = actions.dance.first ?? fallback
+            flipX = isExit ? 1 : -1
 
         case .run(let facing):
-            // Bouncy low-pixel stroll alternating between full-body coffee & rice-bowl poses!
-            let stepPhase = t * 7.6
-            let hopWave = CGFloat(abs(sin(stepPhase)))
-            sprite = (facing > 0 ? coffeeSprite : eatSprite) ?? workSprite
-            flipX = 1 // Keep whale logo & chopsticks unmirrored while leaning cleanly into direction of travel
-            liftY += hopWave * 4.4
-            scaleX = 1.0 + (1.0 - hopWave) * 0.05 - hopWave * 0.03
-            scaleY = 1.0 + hopWave * 0.06 - (1.0 - hopWave) * 0.04
-            tiltRad = Double(facing) * (0.06 + Double(sin(stepPhase * 2.0)) * 0.04)
-
-        case .dance:
-            // Cute pixel break on the neon stage: alternating Laptop Coding -> Rice Bowl -> Coffee Sip!
-            let beatPhase = t * 1.6
-            let beatIdx = Int(floor(beatPhase))
-            let beatFrac = beatPhase.truncatingRemainder(dividingBy: 1.0)
-            let slot = beatIdx % 3
-
-            switch slot {
-            case 0:
-                sprite = workSprite ?? coffeeSprite
-            case 1:
-                sprite = eatSprite ?? coffeeSprite
-                isHeartBeat = true
-            default:
-                sprite = coffeeSprite ?? eatSprite
+            // Crisp 4-frame running cycle (8 FPS), mirrored cleanly when running left, ZERO cardboard warping!
+            flipX = facing
+            if !actions.run.isEmpty {
+                let frameIdx = Int(floor(t * 8.0)) % actions.run.count
+                sprite = actions.run[frameIdx]
+                // Natural vertical arc matching the mid-air skip frame (frame 1)
+                if frameIdx == 1 {
+                    liftY += 3.8
+                } else if frameIdx == 0 || frameIdx == 2 {
+                    liftY += 1.0
+                }
+            } else {
+                sprite = fallback
+                liftY += CGFloat(abs(sin(t * 8.0))) * 3.5
             }
-            flipX = 1
 
-            let beatArc = CGFloat(sin(beatFrac * .pi))
-            liftY += beatArc * (slot == 1 ? 4.2 : 2.4)
-            scaleX = 1.0 + beatArc * 0.04
-            scaleY = 1.0 - beatArc * 0.03
-            tiltRad = sin(beatFrac * .pi * 2.0) * 0.055
+        case .dance(let dp):
+            // Expressive 8-beat hand-waving & star-jumping ("手舞足蹈 / 蹦蹦跳跳") sequence!
+            flipX = 1
+            if actions.dance.count >= 4 {
+                let sequence = [0, 1, 3, 2, 0, 1, 2, 3]
+                let stepPos = dp * Double(sequence.count)
+                let beatIdx = min(sequence.count - 1, max(0, Int(floor(stepPos))))
+                let beatFrac = stepPos - floor(stepPos)
+                let spriteIdx = sequence[beatIdx]
+                sprite = actions.dance[spriteIdx]
+                if spriteIdx == 0 {
+                    // Genuine joyful star-jump arc on peace-sign jump beats!
+                    liftY += CGFloat(sin(beatFrac * .pi)) * 8.5
+                    isStarJumpBeat = true
+                } else if spriteIdx == 1 || spriteIdx == 2 {
+                    liftY += CGFloat(sin(beatFrac * .pi)) * 2.4
+                } else {
+                    liftY += CGFloat(abs(sin(beatFrac * .pi * 2.0))) * 1.8
+                }
+            } else {
+                sprite = fallback
+                liftY += CGFloat(abs(sin(t * 6.0))) * 3.5
+            }
         }
     }
 
-    drawBottomRimShimmer(ctx: &ctx, sampler: sampler, cx: center.x, color: primaryCyan)
+    drawBottomRimShimmer(ctx: &ctx, sampler: sampler, cx: center.x, color: primary)
 
-    // Stage floor effects when roaming
     if case .roaming = phase {
         switch action {
         case .run(let facing):
-            // Silky DeepSeek cyber-cyan data wake ribbon & trailing sparkles
             drawHorizontalWakeRibbon(
                 ctx: &ctx,
                 startX: center.x - facing * 10,
                 y: groundY - 8,
                 facing: facing,
-                length: 86,
+                length: 78,
                 minX: xMin,
                 maxX: xMax,
-                primary: primaryCyan,
-                secondary: electricBlue
+                primary: primary,
+                secondary: secondary
             )
             for i in 0..<4 {
                 let ph = (t * 1.45 + Double(i) * 0.25).truncatingRemainder(dividingBy: 1.0)
-                let sx = center.x - facing * (12 + CGFloat(ph) * 68)
+                let sx = center.x - facing * (12 + CGFloat(ph) * 62)
                 guard sx >= xMin && sx <= xMax else { continue }
-                let sy = groundY - 9 + CGFloat(sin(ph * .pi * 2 + Double(i))) * 4.5
-                let col = i % 2 == 0 ? primaryCyan : neonMint
-                drawExcursionStar(ctx: &ctx, center: CGPoint(x: sx, y: sy), radius: 2.8, color: col.opacity(sin(ph * .pi) * 0.94))
+                let sy = groundY - 9 + CGFloat(sin(ph * .pi * 2 + Double(i))) * 4.2
+                let col = i % 2 == 0 ? primary : sparkleAlt
+                drawExcursionStar(ctx: &ctx, center: CGPoint(x: sx, y: sy), radius: 2.7, color: col.opacity(sin(ph * .pi) * 0.92))
             }
 
         case .dance:
-            // Glowing pulsing neon cyber-idol stage ring beneath her dancing feet!
-            let pulse = CGFloat(0.5 + 0.5 * sin(t * 8.0))
-            let ringW = spriteSize * (0.95 + pulse * 0.22)
-            let ringH: CGFloat = 6.5 + pulse * 1.6
+            // Glowing pulsing stage ring beneath her dancing feet!
+            let pulse = CGFloat(0.5 + 0.5 * sin(t * 7.5))
+            let ringW = spriteSize * (0.94 + pulse * 0.18)
+            let ringH: CGFloat = 6.2 + pulse * 1.4
             let stageRect = CGRect(x: center.x - ringW * 0.5, y: groundY - ringH * 0.5, width: ringW, height: ringH)
             ctx.fill(
                 Path(ellipseIn: stageRect),
                 with: .radialGradient(
-                    Gradient(colors: [primaryCyan.opacity(0.42), electricBlue.opacity(0.18), .clear]),
+                    Gradient(colors: [primary.opacity(0.36), secondary.opacity(0.14), .clear]),
                     center: CGPoint(x: center.x, y: groundY),
                     startRadius: 1,
                     endRadius: ringW * 0.55
@@ -1364,61 +1171,51 @@ private func drawWhaleExcursion(
             ctx.stroke(
                 Path(ellipseIn: stageRect),
                 with: .linearGradient(
-                    Gradient(colors: [primaryCyan.opacity(0.92), neonMint.opacity(0.85), electricBlue.opacity(0.92)]),
+                    Gradient(colors: [primary.opacity(0.88), sparkleAlt.opacity(0.84), secondary.opacity(0.88)]),
                     startPoint: CGPoint(x: stageRect.minX, y: groundY),
                     endPoint: CGPoint(x: stageRect.maxX, y: groundY)
                 ),
-                lineWidth: 1.25
-            )
-            // Soft outer beat-pulse echo ring
-            let echoP = CGFloat((t * 1.9).truncatingRemainder(dividingBy: 1.0))
-            let echoW = ringW + echoP * 14
-            let echoH = ringH + echoP * 4
-            ctx.stroke(
-                Path(ellipseIn: CGRect(x: center.x - echoW * 0.5, y: groundY - echoH * 0.5, width: echoW, height: echoH)),
-                with: .color(primaryCyan.opacity(Double(1.0 - echoP) * 0.65)),
-                lineWidth: 1.0
+                lineWidth: 1.2
             )
 
         case .hopPortal:
             break
         }
 
-        // Ground shadow
-        let sScale = max(0.45, 1.0 - liftY / 20.0)
+        // Crisp ground shadow shrinking naturally when jumping high
+        let sScale = max(0.42, 1.0 - liftY / 20.0)
         ctx.fill(
             Path(ellipseIn: CGRect(x: center.x - 9 * sScale, y: groundY - 1.8, width: 18 * sScale, height: 3.4)),
             with: .color(Color.black.opacity(0.24 * Double(sScale)))
         )
     }
 
-    // Draw DeepSeek Cyber Girl crisp die-cut sprite
+    // Draw crisp pixel character sprite with ZERO artificial skew/squash distortion
     let drawY = center.y - liftY
     if let img = sprite {
         let resolved = ctx.resolve(Image(nsImage: img))
         ctx.drawLayer { layer in
             layer.translateBy(x: center.x, y: drawY)
-            layer.rotate(by: .radians(tiltRad))
-            layer.scaleBy(x: flipX * scaleX, y: scaleY)
+            layer.scaleBy(x: flipX, y: 1.0)
             layer.draw(resolved, in: CGRect(x: -spriteSize * 0.5, y: -spriteSize * 0.5, width: spriteSize, height: spriteSize))
         }
     }
 
-    // Floating luminous ♪ ♫ music notes, cyan hearts (on Hand-Heart beat!) & neon sparkles during dance break!
+    // Joyful floating ♪ ♫ music notes & hearts during dance / star-jump beats!
     if case .dance = action {
-        if isHeartBeat {
-            drawExcursionHeart(ctx: &ctx, center: CGPoint(x: center.x, y: drawY - spriteSize * 0.56), size: 6.2, color: Color(red: 0.42, green: 0.96, blue: 1.0).opacity(0.95))
+        if isStarJumpBeat {
+            drawExcursionHeart(ctx: &ctx, center: CGPoint(x: center.x, y: drawY - spriteSize * 0.56), size: 5.8, color: sparkleAlt.opacity(0.95))
         }
         let notes = ["♪", "♫", "✦", "♪"]
         for i in 0..<notes.count {
             let ph = (t * 1.25 + Double(i) * 0.25).truncatingRemainder(dividingBy: 1.0)
             let side: CGFloat = (i % 2 == 0) ? -1 : 1
-            let nx = center.x + side * (11 + CGFloat(i / 2) * 5) + CGFloat(sin(ph * .pi * 2 + Double(i))) * 3.0
-            let ny = drawY - spriteSize * 0.22 - CGFloat(ph) * 13.0
-            let alpha = sin(ph * .pi) * 0.95
-            let col = i % 2 == 0 ? primaryCyan : neonMint
+            let nx = center.x + side * (11 + CGFloat(i / 2) * 5) + CGFloat(sin(ph * .pi * 2 + Double(i))) * 2.8
+            let ny = drawY - spriteSize * 0.22 - CGFloat(ph) * 12.5
+            let alpha = sin(ph * .pi) * 0.94
+            let col = i % 2 == 0 ? primary : sparkleAlt
             if notes[i] == "✦" {
-                drawExcursionStar(ctx: &ctx, center: CGPoint(x: nx, y: ny), radius: 2.8, color: Color.white.opacity(alpha))
+                drawExcursionStar(ctx: &ctx, center: CGPoint(x: nx, y: ny), radius: 2.7, color: Color.white.opacity(alpha))
             } else {
                 let noteText = Text(notes[i])
                     .font(.system(size: 8.5, weight: .bold, design: .rounded))
