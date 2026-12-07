@@ -14,10 +14,10 @@
 
 ## 🚀 使用方式
 
-### 方式一：直接下载免安装 `.exe`（推荐给朋友）
+### 方式一：直接下载免安装压缩包 / `.exe`（推荐给朋友）
 1. 打开仓库右侧 **Releases** 页面（[点击直达最新 Windows 构建](https://github.com/jianweiyang666-star/AINotchIsland/releases/tag/windows-latest)）；
-2. 下载 `AINotchIsland-Windows-*-Portable.exe`（便携免安装）或 `Setup.exe`（安装包）；
-3. 双击即可在屏幕正上方出现灵动岛，右键右下角系统托盘图标可切皮肤、试看动画或开启开机自启。
+2. 下载 `AINotchIsland-Windows-1.0.0-x64-Portable.zip`（解压后直接双击 `AINotchIsland.exe`，免装 Node.js / 免安装）或 GitHub Actions 构建的单文件 `.exe`；
+3. 启动后屏幕正上方即会出现灵动岛，右键右下角系统托盘图标可切皮肤、试看动画或开启开机自启。
 
 > 提示：由于安装包未购买商业代码签名证书，Windows SmartScreen 首次打开可能提示“已保护你的电脑”，点 **更多信息 → 仍要运行** 即可。
 

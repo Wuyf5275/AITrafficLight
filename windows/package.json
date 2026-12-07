@@ -18,7 +18,8 @@
   },
   "build": {
     "appId": "com.ainotchisland.windows",
-    "productName": "AI灵动岛",
+    "productName": "AINotchIsland",
+    "executableName": "AINotchIsland",
     "copyright": "Copyright © 2026 AINotchIsland",
     "directories": {
       "output": "dist",
@@ -31,7 +32,7 @@
     ],
     "win": {
       "icon": "assets/icon.ico",
-      "artifactName": "AINotchIsland-Windows-${version}-${arch}-${ext}.${ext}",
+      "artifactName": "AINotchIsland-Windows-${version}-${arch}.${ext}",
       "target": [
         {
           "target": "portable",
@@ -41,6 +42,12 @@
         },
         {
           "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
           "arch": [
             "x64"
           ]
