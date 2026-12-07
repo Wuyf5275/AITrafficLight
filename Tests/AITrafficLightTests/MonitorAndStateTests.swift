@@ -1158,4 +1158,50 @@ struct MonitorAndStateTests {
             Issue.record("Expected ClineMonitor cache invalidation to detect updated completed state")
         }
     }
+
+    @Test
+    func localUsageMonitorAggregatesTokensAndHighContextUsage() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let now = DateParsing.parse("2026-12-07T15:00:00Z")!
+        let todayISO = "2026-12-07T14:30:00Z"
+
+        // Antigravity transcript with 82% context
+        let agyDir = tempDir.appendingPathComponent("agy", isDirectory: true)
+        let agyLogDir = agyDir.appendingPathComponent("brain/conv-1/.system_generated/logs", isDirectory: true)
+        try FileManager.default.createDirectory(at: agyLogDir, withIntermediateDirectories: true)
+        let agyLog = agyLogDir.appendingPathComponent("transcript.jsonl")
+        let agyLine = #"{"type":"PLANNER_RESPONSE","created_at":"\#(todayISO)","model":"gemini-4","input_tokens":20000,"cache_read_tokens":800000,"output_tokens":4000}"# + "\n"
+        try agyLine.write(to: agyLog, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: agyLog.path)
+
+        // Claude session with deduped message.id
+        let claudeDir = tempDir.appendingPathComponent("claude", isDirectory: true)
+        let claudeProj = claudeDir.appendingPathComponent("projects/-proj", isDirectory: true)
+        try FileManager.default.createDirectory(at: claudeProj, withIntermediateDirectories: true)
+        let claudeFile = claudeProj.appendingPathComponent("sess-1.jsonl")
+        let claudeLines = [
+            #"{"timestamp":"\#(todayISO)","message":{"id":"m1","model":"claude-sonnet","usage":{"input_tokens":1000,"output_tokens":50,"cache_read_input_tokens":150000}}}"#,
+            #"{"timestamp":"\#(todayISO)","message":{"id":"m1","model":"claude-sonnet","usage":{"input_tokens":1000,"output_tokens":200,"cache_read_input_tokens":150000}}}"#
+        ].joined(separator: "\n") + "\n"
+        try claudeLines.write(to: claudeFile, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: claudeFile.path)
+
+        let monitor = LocalUsageMonitor(
+            antigravityDir: agyDir,
+            claudeDir: claudeDir,
+            codexDir: tempDir.appendingPathComponent("no_codex", isDirectory: true),
+            workBuddyDBPath: tempDir.appendingPathComponent("no_wb.db").path,
+            qwenWorkDBPath: tempDir.appendingPathComponent("no_qw.db").path,
+            openCodeBaseDirs: [],
+            clineRoots: []
+        )
+        let snap = monitor.poll(enabledApps: [.antigravity, .claude], now: now)
+        #expect(snap.todayTotalTokens == 975_200)
+        #expect(snap.contextByTaskKey["antigravity:conv-1"]?.percent == 82)
+        #expect(snap.contextByTaskKey["claude:sess-1"]?.percent == 76)
+        #expect(snap.highContextTaskCount == 2)
+        #expect(UsageSnapshot.formatTokens(1_323_200) == "1.32M")
+    }
 }

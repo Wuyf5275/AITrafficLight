@@ -59,6 +59,17 @@
 
         <div class="divider"></div>
 
+        <button id="usage-strip" class="usage-strip" title="点击查看今日各平台本地 Token 用量与每日预算提醒设置">
+          <span id="usage-strip-icon" class="usage-strip-icon">⚡</span>
+          <span id="usage-strip-total" class="usage-strip-total">今日 0</span>
+          <span id="usage-mini-bar" class="usage-mini-bar"></span>
+          <span class="usage-strip-spacer"></span>
+          <span id="usage-strip-tag" class="usage-strip-tag">纯本地统计</span>
+          <span id="usage-strip-caret" class="usage-strip-caret">▾</span>
+        </button>
+
+        <div class="divider"></div>
+
         <div class="footer-row">
           <button id="hook-btn" class="foot-pill" title="安装或移除 Claude Code 实时审批 Hook">
             <span id="hook-dot" class="foot-dot"></span>
@@ -78,6 +89,9 @@
         </div>
         <div id="dock-backdrop" class="dock-backdrop hidden">
           <div id="dock-popover" class="dock-popover"></div>
+        </div>
+        <div id="usage-backdrop" class="usage-backdrop hidden">
+          <div id="usage-popover" class="usage-popover"></div>
         </div>
       </div>
     </div>

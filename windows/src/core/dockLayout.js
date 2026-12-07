@@ -2,7 +2,7 @@
 
 const COMPACT_H_WIN = Object.freeze({ width: 220, height: 104 });
 const COMPACT_SIDE_WIN = Object.freeze({ width: 72, height: 168 });
-const EXPANDED_WIN = Object.freeze({ width: 484, height: 472 });
+const EXPANDED_WIN = Object.freeze({ width: 484, height: 504 });
 
 const DOCK_MODES = Object.freeze({
   topEdge: 'topEdge',

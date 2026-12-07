@@ -10,6 +10,7 @@ const { CursorMonitor } = require('../core/cursorMonitor');
 const { QwenWorkMonitor } = require('../core/qwenWorkMonitor');
 const { OpenCodeMonitor } = require('../core/openCodeMonitor');
 const { ClineMonitor } = require('../core/clineMonitor');
+const { LocalUsageMonitor, formatTokens } = require('../core/localUsageMonitor');
 const { ClaudeHookManager } = require('../core/claudeHookManager');
 const { StateStore } = require('../core/stateStore');
 
@@ -44,4 +45,10 @@ console.log(`Antigravity: ${agyObs.length}, Codex: ${codexObs.length}, Claude: $
 console.log(`=== Reconciled Island Tasks (${reconciled.length}) ===`);
 for (const t of reconciled) {
   console.log(`[${t.state.toUpperCase()}] [${t.app}] ${t.title} | ${t.subtitle} | id=${t.conversationId}`);
+}
+const usage = new LocalUsageMonitor().poll({ now });
+console.log('=== Local Usage Today (Windows/Node Core) ===');
+console.log(`Total: ${formatTokens(usage.todayTotalTokens)} (in=${formatTokens(usage.todayInputTokens)}, out=${formatTokens(usage.todayOutputTokens)}, cache=${formatTokens(usage.todayCacheTokens)}, estCost=$${usage.todayEstimatedCostUSD.toFixed(2)})`);
+for (const s of usage.byApp) {
+  console.log(`  - ${s.app}: ${formatTokens(s.todayTokens)} (${s.sessionCount} sessions)`);
 }

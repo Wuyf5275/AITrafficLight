@@ -28,6 +28,12 @@ if CommandLine.arguments.contains("--dump-once") {
     for t in tasks.prefix(30) {
         print("[\(t.state.rawValue.uppercased())] [\(t.app.displayName)] \(t.title) | \(t.subtitle) | id=\(t.conversationId)")
     }
+    let usage = LocalUsageMonitor().poll(now: now)
+    print("=== Local Usage Today ===")
+    print("Total: \(UsageSnapshot.formatTokens(usage.todayTotalTokens)) (in=\(UsageSnapshot.formatTokens(usage.todayInputTokens)), out=\(UsageSnapshot.formatTokens(usage.todayOutputTokens)), cache=\(UsageSnapshot.formatTokens(usage.todayCacheTokens)), estCost=$\(String(format: "%.2f", usage.todayEstimatedCostUSD)))")
+    for s in usage.byApp {
+        print("  - \(s.app.displayName): \(UsageSnapshot.formatTokens(s.todayTokens)) (\(s.sessionCount) sessions)")
+    }
     exit(0)
 }
 

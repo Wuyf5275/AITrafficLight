@@ -43,6 +43,9 @@ public final class MonitorCoordinator: ObservableObject {
     @Published public var selectedFilter: DrawerFilter = .all
     @Published public var isDrawerOpen: Bool = false
     @Published public var isPlatformPickerOpen: Bool = false
+    @Published public var isUsagePopoverOpen: Bool = false
+    @Published public private(set) var usageSnapshot: UsageSnapshot = .empty
+    @Published public private(set) var dailyTokenBudget: Int = 0
     @Published public var isClaudeHookInstalled: Bool = false
     @Published public var isAccessibilityTrusted: Bool = CodexAccessibilityMonitor.isTrusted()
     @Published public var dockMode: DockMode = .notch
@@ -71,6 +74,7 @@ public final class MonitorCoordinator: ObservableObject {
     private let qwenWorkMonitor: QwenWorkMonitor
     private let openCodeMonitor: OpenCodeMonitor
     private let clineMonitor: ClineMonitor
+    private let localUsageMonitor: LocalUsageMonitor
     private let hookManager: ClaudeHookManager
 
     private enum FrontmostTarget: Equatable {
@@ -107,11 +111,15 @@ public final class MonitorCoordinator: ObservableObject {
     private var frontmostTarget: FrontmostTarget? = nil
     private var activeViewingStartedAt: Date? = nil
     private var autoReadCheckWorkItem: DispatchWorkItem?
+    private var lastUsagePollAt: Date? = nil
+    private var lastBudgetWarnDayKey: String? = nil
 
     private static let themeDefaultsKey = "AINotchIsland.Theme"
     private static let hoverExpandDefaultsKey = "AINotchIsland.HoverExpand"
     private static let autoReadGreenDefaultsKey = "AINotchIsland.AutoReadGreen"
     private static let disabledAppsDefaultsKey = "AINotchIsland.DisabledApps"
+    private static let dailyTokenBudgetDefaultsKey = "AINotchIsland.DailyTokenBudget"
+    private static let usagePollInterval: TimeInterval = 15.0
     private static let autoReadDwellSingle: TimeInterval = 2.0
     private static let autoReadDwellMultiple: TimeInterval = 3.5
     private static let maxUserIdleForAutoRead: TimeInterval = 25.0
@@ -127,6 +135,7 @@ public final class MonitorCoordinator: ObservableObject {
         qwenWorkMonitor: QwenWorkMonitor = QwenWorkMonitor(),
         openCodeMonitor: OpenCodeMonitor = OpenCodeMonitor(),
         clineMonitor: ClineMonitor = ClineMonitor(),
+        localUsageMonitor: LocalUsageMonitor = LocalUsageMonitor(),
         hookManager: ClaudeHookManager = ClaudeHookManager()
     ) {
         self.stateStore = stateStore
@@ -139,6 +148,7 @@ public final class MonitorCoordinator: ObservableObject {
         self.qwenWorkMonitor = qwenWorkMonitor
         self.openCodeMonitor = openCodeMonitor
         self.clineMonitor = clineMonitor
+        self.localUsageMonitor = localUsageMonitor
         self.hookManager = hookManager
         self.isClaudeHookInstalled = hookManager.isInstalled()
 
@@ -155,6 +165,36 @@ public final class MonitorCoordinator: ObservableObject {
         if let rawDisabled = UserDefaults.standard.stringArray(forKey: Self.disabledAppsDefaultsKey) {
             self.disabledApps = Set(rawDisabled.compactMap(AIApp.init(rawValue:)))
         }
+        if UserDefaults.standard.object(forKey: Self.dailyTokenBudgetDefaultsKey) != nil {
+            self.dailyTokenBudget = max(0, UserDefaults.standard.integer(forKey: Self.dailyTokenBudgetDefaultsKey))
+        }
+    }
+
+    public var budgetUsageRatio: Double? {
+        guard dailyTokenBudget > 0 else { return nil }
+        return Double(usageSnapshot.todayTotalTokens) / Double(dailyTokenBudget)
+    }
+
+    public var isBudgetWarning: Bool {
+        guard let ratio = budgetUsageRatio else { return false }
+        return ratio >= 0.8
+    }
+
+    public var isBudgetExceeded: Bool {
+        guard let ratio = budgetUsageRatio else { return false }
+        return ratio >= 1.0
+    }
+
+    public func contextUsage(for task: TaskItem) -> ConversationContextUsage? {
+        usageSnapshot.contextByTaskKey[task.uniqueKey]
+    }
+
+    public func setDailyTokenBudget(_ tokens: Int) {
+        let clamped = max(0, tokens)
+        dailyTokenBudget = clamped
+        UserDefaults.standard.set(clamped, forKey: Self.dailyTokenBudgetDefaultsKey)
+        lastBudgetWarnDayKey = nil
+        refreshNow(forceUsage: true)
     }
 
     public var enabledApps: Set<AIApp> {
@@ -212,7 +252,7 @@ public final class MonitorCoordinator: ObservableObject {
         tasks.removeAll { !allowed.contains($0.app) }
         let keptKeys = Set(tasks.map(\.uniqueKey))
         greenFirstSeenAt = greenFirstSeenAt.filter { keptKeys.contains($0.key) }
-        refreshNow()
+        refreshNow(forceUsage: true)
     }
 
     public var effectiveTasks: [TaskItem] {
@@ -335,7 +375,7 @@ public final class MonitorCoordinator: ObservableObject {
         }
     }
 
-    public func refreshNow() {
+    public func refreshNow(forceUsage: Bool = false) {
         if isPolling {
             pendingRefresh = true
             return
@@ -353,7 +393,11 @@ public final class MonitorCoordinator: ObservableObject {
         let qwenWork = qwenWorkMonitor
         let openCode = openCodeMonitor
         let cline = clineMonitor
+        let usageMon = localUsageMonitor
         let store = stateStore
+        let shouldPollUsage = forceUsage
+            || lastUsagePollAt == nil
+            || Date().timeIntervalSince(lastUsagePollAt ?? .distantPast) >= Self.usagePollInterval
 
         pollQueue.async { [weak self] in
             let now = Date()
@@ -386,6 +430,9 @@ public final class MonitorCoordinator: ObservableObject {
             }
             let reconciled = store.reconcile(observed: observed)
             let trusted = CodexAccessibilityMonitor.isTrusted()
+            let nextUsage: UsageSnapshot? = shouldPollUsage
+                ? usageMon.poll(enabledApps: allowedApps, now: now)
+                : nil
 
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -393,7 +440,7 @@ public final class MonitorCoordinator: ObservableObject {
                 if self.stateEpoch != pollEpoch {
                     // User or auto-read mutated state while this poll was in flight; discard stale snapshot and re-poll.
                     self.pendingRefresh = false
-                    self.refreshNow()
+                    self.refreshNow(forceUsage: shouldPollUsage)
                     return
                 }
                 if self.tasks != reconciled {
@@ -401,6 +448,13 @@ public final class MonitorCoordinator: ObservableObject {
                 }
                 if self.isAccessibilityTrusted != trusted {
                     self.isAccessibilityTrusted = trusted
+                }
+                if let nextUsage {
+                    self.lastUsagePollAt = now
+                    if self.usageSnapshot != nextUsage {
+                        self.usageSnapshot = nextUsage
+                    }
+                    self.maybeEmitBudgetWarningToast(now: now)
                 }
                 self.lastUpdated = now
                 self.evaluateAutoRead(now: now)
@@ -410,6 +464,26 @@ public final class MonitorCoordinator: ObservableObject {
                 }
             }
         }
+    }
+
+    private func maybeEmitBudgetWarningToast(now: Date) {
+        guard dailyTokenBudget > 0, let ratio = budgetUsageRatio, ratio >= 0.8 else { return }
+        let comps = Calendar.current.dateComponents([.year, .month, .day], from: now)
+        let dayKey = "\(comps.year ?? 0)-\(comps.month ?? 0)-\(comps.day ?? 0)-\(ratio >= 1.0 ? "over" : "warn")"
+        guard lastBudgetWarnDayKey != dayKey else { return }
+        lastBudgetWarnDayKey = dayKey
+        let pct = Int(round(ratio * 100.0))
+        pokeToastText = ratio >= 1.0
+            ? "今日 Token 用量已达 \(pct)%，超过预算啦"
+            : "今日 Token 用量已达 \(pct)%，注意节流哦～"
+        pokeClearTask?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.pokeToastText = nil
+            }
+        }
+        pokeClearTask = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4.0, execute: work)
     }
 
     public func jump(to task: TaskItem) {

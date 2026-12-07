@@ -136,7 +136,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         islandPanel.onEscapePressed = { [weak self] in
             guard let self else { return }
-            if self.coordinator.isPlatformPickerOpen {
+            if self.coordinator.isUsagePopoverOpen {
+                self.coordinator.isUsagePopoverOpen = false
+            } else if self.coordinator.isPlatformPickerOpen {
                 self.coordinator.isPlatformPickerOpen = false
             } else {
                 self.closeIsland()
@@ -263,6 +265,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         platformMenuItem.submenu = platformSubmenu
         menu.addItem(platformMenuItem)
+
+        // Local usage & daily budget alert submenu
+        let todayFormatted = UsageSnapshot.formatTokens(coordinator.usageSnapshot.todayTotalTokens)
+        let budgetSummary: String
+        if coordinator.dailyTokenBudget > 0, let ratio = coordinator.budgetUsageRatio {
+            let pct = Int(round(ratio * 100.0))
+            budgetSummary = "今日用量：\(todayFormatted)（预算 \(pct)%）"
+        } else {
+            budgetSummary = "今日用量：\(todayFormatted)"
+        }
+        let usageMenuItem = NSMenuItem(title: budgetSummary, action: nil, keyEquivalent: "")
+        let usageSubmenu = NSMenu()
+        let budgetPresets: [(Int, String)] = [
+            (0, "关闭每日预算提醒（仅统计）"),
+            (5_000_000, "每日提醒阈值：5M tokens"),
+            (10_000_000, "每日提醒阈值：10M tokens"),
+            (20_000_000, "每日提醒阈值：20M tokens"),
+            (50_000_000, "每日提醒阈值：50M tokens")
+        ]
+        for (limit, label) in budgetPresets {
+            let entry = NSMenuItem(
+                title: coordinator.dailyTokenBudget == limit ? "✓ \(label)" : label,
+                action: #selector(selectDailyBudgetMenuAction(_:)),
+                keyEquivalent: ""
+            )
+            entry.target = self
+            entry.tag = limit
+            usageSubmenu.addItem(entry)
+        }
+        usageMenuItem.submenu = usageSubmenu
+        menu.addItem(usageMenuItem)
 
         // Showcase animation preview submenu
         let previewLabel: String
@@ -438,6 +471,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             .store(in: &cancellables)
 
+        coordinator.$isUsagePopoverOpen
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self, self.coordinator.isDrawerOpen else { return }
+                self.applyPanelLayout(immediate: false)
+            }
+            .store(in: &cancellables)
+
         coordinator.$theme
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
@@ -600,14 +642,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.26, execute: work)
         } else {
             hoverOpenWorkItem?.cancel()
-            guard coordinator.isDrawerOpen, !isPinnedOpen, !coordinator.isPlatformPickerOpen else { return }
+            guard coordinator.isDrawerOpen,
+                  !isPinnedOpen,
+                  !coordinator.isPlatformPickerOpen,
+                  !coordinator.isUsagePopoverOpen else { return }
             hoverCloseWorkItem?.cancel()
             let work = DispatchWorkItem { [weak self] in
                 Task { @MainActor [weak self] in
                     guard let self,
                           self.coordinator.isDrawerOpen,
                           !self.isPinnedOpen,
-                          !self.coordinator.isPlatformPickerOpen else { return }
+                          !self.coordinator.isPlatformPickerOpen,
+                          !self.coordinator.isUsagePopoverOpen else { return }
                     self.closeIsland()
                 }
             }
@@ -655,6 +701,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard coordinator.isDrawerOpen else { return }
         isTransitioningDrawer = true
         coordinator.isPlatformPickerOpen = false
+        coordinator.isUsagePopoverOpen = false
         coordinator.isDrawerOpen = false
 
         if let globalClickMonitor {
@@ -770,6 +817,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     // MARK: - Actions
+
+    @objc private func selectDailyBudgetMenuAction(_ sender: NSMenuItem) {
+        coordinator.setDailyTokenBudget(sender.tag)
+    }
 
     @objc private func toggleIslandVisibility() {
         if islandPanel.isVisible {

@@ -48,12 +48,13 @@ enum IslandMetrics {
         let width = coordinator.isFusedToTop ? expandedFusedWidth : expandedFloatingWidth
         let notchClearance: CGFloat = coordinator.isNotchActive ? max(28, coordinator.notchHeight - 2) : 6
         let baseListHeight = expandedListHeight(for: coordinator.filteredTasks.count)
-        // Ensure enough vertical room so the 2-column platform picker popover never clips even with 0 tasks
-        let listHeight = coordinator.isPlatformPickerOpen ? max(baseListHeight, 126) : baseListHeight
+        // Ensure enough vertical room so popovers never clip even with 0 tasks
+        let anyPopoverOpen = coordinator.isPlatformPickerOpen || coordinator.isUsagePopoverOpen
+        let listHeight = anyPopoverOpen ? max(baseListHeight, 126) : baseListHeight
         // Exact sum of expandedContent chrome:
         // hero (54 + top 4/8 + bottom 8) + themeStrip (30 + bottom 8) + filterBar (24 + bottom 7)
-        // + 2 dividers (1.5) + footerBar (24 + vertical 14) = 174.5 (notch) / 178.5 (non-notch)
-        let baseChrome: CGFloat = coordinator.isNotchActive ? 175 : 179
+        // + 3 dividers (2.25) + usageStrip (24 + vertical 6) + footerBar (24 + vertical 14) = 205 (notch) / 209 (non-notch)
+        let baseChrome: CGFloat = coordinator.isNotchActive ? 206 : 210
         let errorBannerHeight: CGFloat = (coordinator.claudeHookErrorMessage?.isEmpty == false) ? 34 : 0
         let height = notchClearance + baseChrome + listHeight + errorBannerHeight
         return CGSize(width: width, height: height)
@@ -137,6 +138,22 @@ struct DynamicIslandView: View {
                                     .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .topTrailing)))
                             }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else if coordinator.isUsagePopoverOpen {
+                            ZStack(alignment: .bottom) {
+                                Color.black.opacity(0.28)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                                            coordinator.isUsagePopoverOpen = false
+                                        }
+                                    }
+
+                                usagePopover
+                                    .padding(.horizontal, coordinator.isFusedToTop ? (IslandMetrics.topEarExpanded + 14) : 16)
+                                    .padding(.bottom, 42)
+                                    .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)))
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                     }
             } else {
@@ -160,6 +177,7 @@ struct DynamicIslandView: View {
         .animation(.spring(response: 0.32, dampingFraction: 0.84), value: coordinator.effectiveTasks.count)
         .animation(.spring(response: 0.32, dampingFraction: 0.84), value: coordinator.filteredTasks.count)
         .animation(.spring(response: 0.26, dampingFraction: 0.86), value: coordinator.isPlatformPickerOpen)
+        .animation(.spring(response: 0.26, dampingFraction: 0.86), value: coordinator.isUsagePopoverOpen)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .preferredColorScheme(.dark)
         .onHover { hovering in
@@ -169,6 +187,7 @@ struct DynamicIslandView: View {
         .onChange(of: coordinator.isDrawerOpen) { _, open in
             if !open {
                 coordinator.isPlatformPickerOpen = false
+                coordinator.isUsagePopoverOpen = false
             }
         }
     }
@@ -427,6 +446,22 @@ struct DynamicIslandView: View {
                 .padding(.vertical, 5)
                 .background(Color.orange.opacity(0.16))
             }
+
+            Rectangle()
+                .fill(
+                    LinearGradient(
+                        colors: [.clear, Color.white.opacity(0.16), .clear],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+                .frame(height: 0.75)
+                .padding(.horizontal, sideInset)
+
+            usageSummaryStrip
+                .frame(height: 24)
+                .padding(.horizontal, sideInset)
+                .padding(.vertical, 3)
 
             Rectangle()
                 .fill(
@@ -700,6 +735,7 @@ struct DynamicIslandView: View {
 
             Button {
                 withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                    coordinator.isUsagePopoverOpen = false
                     if !coordinator.isPlatformPickerOpen {
                         draftDisabledApps = coordinator.disabledApps
                     }
@@ -959,7 +995,8 @@ struct DynamicIslandView: View {
     private func taskListArea(sideInset: CGFloat) -> some View {
         let items = coordinator.filteredTasks
         let baseHeight = IslandMetrics.expandedListHeight(for: items.count)
-        let viewportHeight = coordinator.isPlatformPickerOpen ? max(baseHeight, 126) : baseHeight
+        let anyPopoverOpen = coordinator.isPlatformPickerOpen || coordinator.isUsagePopoverOpen
+        let viewportHeight = anyPopoverOpen ? max(baseHeight, 126) : baseHeight
         let isScrollable = items.count >= 3
 
         if items.isEmpty {
@@ -978,6 +1015,7 @@ struct DynamicIslandView: View {
                 ForEach(items) { task in
                     IslandTaskRow(
                         task: task,
+                        contextUsage: coordinator.contextUsage(for: task),
                         justJumped: coordinator.jumpedTaskKey == task.uniqueKey,
                         onJump: {
                             coordinator.jump(to: task)
@@ -1008,6 +1046,7 @@ struct DynamicIslandView: View {
                     ForEach(items) { task in
                         IslandTaskRow(
                             task: task,
+                            contextUsage: coordinator.contextUsage(for: task),
                             justJumped: coordinator.jumpedTaskKey == task.uniqueKey,
                             onJump: {
                                 coordinator.jump(to: task)
@@ -1140,7 +1179,7 @@ struct DynamicIslandView: View {
             }
 
             Button {
-                coordinator.refreshNow()
+                coordinator.refreshNow(forceUsage: true)
             } label: {
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: 11))
@@ -1151,6 +1190,274 @@ struct DynamicIslandView: View {
             }
             .buttonStyle(.plain)
             .help("立即刷新状态")
+        }
+    }
+
+    // MARK: - Local Usage Strip & Detail Popover
+
+    private var usageSummaryStrip: some View {
+        let snap = coordinator.usageSnapshot
+        let totalText = UsageSnapshot.formatTokens(snap.todayTotalTokens)
+        let accent: Color = coordinator.isBudgetExceeded
+            ? IslandMood.attention.accentColor
+            : (coordinator.isBudgetWarning ? Color.orange : Color(red: 0.45, green: 0.86, blue: 1.0))
+
+        return Button {
+            withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                coordinator.isPlatformPickerOpen = false
+                coordinator.isUsagePopoverOpen.toggle()
+            }
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: coordinator.isBudgetWarning ? "exclamationmark.triangle.fill" : "bolt.fill")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(accent)
+
+                Text("今日 \(totalText)")
+                    .font(.system(size: 10.4, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .fixedSize(horizontal: true, vertical: true)
+
+                usageMiniBar
+
+                Spacer(minLength: 4)
+
+                usageRightStatusBadge
+
+                Image(systemName: coordinator.isUsagePopoverOpen ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.55))
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(
+                Capsule()
+                    .fill(
+                        coordinator.isBudgetExceeded
+                            ? IslandMood.attention.accentColor.opacity(0.18)
+                            : (coordinator.isBudgetWarning ? Color.orange.opacity(0.16) : Color.white.opacity(0.06))
+                    )
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(
+                        coordinator.isBudgetWarning ? accent.opacity(0.45) : Color.white.opacity(0.10),
+                        lineWidth: 0.65
+                    )
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help("点击查看今日各平台本地 Token 用量与每日预算提醒设置")
+    }
+
+    private var usageMiniBar: some View {
+        let snap = coordinator.usageSnapshot
+        return GeometryReader { geo in
+            let w = geo.size.width
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.12))
+                if let ratio = coordinator.budgetUsageRatio {
+                    let frac = min(max(ratio, 0), 1)
+                    let fillCol: Color = ratio >= 1.0
+                        ? IslandMood.attention.accentColor
+                        : (ratio >= 0.8 ? Color.orange : Color(red: 0.32, green: 0.86, blue: 0.65))
+                    Capsule()
+                        .fill(fillCol)
+                        .frame(width: max(4, w * frac))
+                } else if snap.todayTotalTokens > 0 {
+                    HStack(spacing: 1) {
+                        ForEach(snap.byApp.prefix(4)) { item in
+                            let frac = Double(item.todayTokens) / Double(max(1, snap.todayTotalTokens))
+                            Rectangle()
+                                .fill(tintColor(for: item.app))
+                                .frame(width: max(3, w * frac))
+                        }
+                    }
+                    .clipShape(Capsule())
+                }
+            }
+        }
+        .frame(width: 64, height: 5)
+    }
+
+    @ViewBuilder
+    private var usageRightStatusBadge: some View {
+        let snap = coordinator.usageSnapshot
+        if let ratio = coordinator.budgetUsageRatio {
+            let pct = Int(round(ratio * 100.0))
+            let col: Color = ratio >= 1.0 ? IslandMood.attention.accentColor : (ratio >= 0.8 ? Color.orange : .white.opacity(0.72))
+            Text("预算 \(pct)%")
+                .font(.system(size: 9.8, weight: .semibold, design: .rounded))
+                .foregroundStyle(col)
+                .fixedSize(horizontal: true, vertical: true)
+        } else if let rl = snap.codexRateLimits, let p = rl.primaryUsedPercent {
+            Text("Codex 5h \(p)%")
+                .font(.system(size: 9.8, weight: .medium, design: .rounded))
+                .foregroundStyle(p >= 80 ? Color.orange : .white.opacity(0.70))
+                .fixedSize(horizontal: true, vertical: true)
+        } else if snap.highContextTaskCount > 0 {
+            Text("\(snap.highContextTaskCount) 个高上下文")
+                .font(.system(size: 9.8, weight: .semibold, design: .rounded))
+                .foregroundStyle(Color.orange.opacity(0.95))
+                .fixedSize(horizontal: true, vertical: true)
+        } else if let top = snap.byApp.first {
+            Text("\(top.app.shortTag) 最多")
+                .font(.system(size: 9.8, weight: .medium, design: .rounded))
+                .foregroundStyle(.white.opacity(0.62))
+                .fixedSize(horizontal: true, vertical: true)
+        } else {
+            Text("纯本地统计")
+                .font(.system(size: 9.8, weight: .medium, design: .rounded))
+                .foregroundStyle(.white.opacity(0.50))
+                .fixedSize(horizontal: true, vertical: true)
+        }
+    }
+
+    private var usagePopover: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            usagePopoverHeader
+            Rectangle().fill(Color.white.opacity(0.12)).frame(height: 0.65)
+            usagePopoverTotals
+            usagePopoverBreakdown
+            Rectangle().fill(Color.white.opacity(0.12)).frame(height: 0.65)
+            usagePopoverBudgetRow
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color(red: 0.08, green: 0.10, blue: 0.15).opacity(0.98))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.9)
+        )
+        .shadow(color: Color.black.opacity(0.62), radius: 18, x: 0, y: 10)
+    }
+
+    private var usagePopoverHeader: some View {
+        HStack {
+            HStack(spacing: 5) {
+                Image(systemName: "bolt.fill")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(Color(red: 0.45, green: 0.86, blue: 1.0))
+                Text("今日本地用量统计")
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.90))
+            }
+            Spacer()
+            Button {
+                withAnimation(.spring(response: 0.20, dampingFraction: 0.88)) {
+                    coordinator.isUsagePopoverOpen = false
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.72))
+                    .frame(width: 18, height: 18)
+                    .background(Color.white.opacity(0.10), in: Circle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var usagePopoverTotals: some View {
+        let snap = coordinator.usageSnapshot
+        let costStr = snap.todayEstimatedCostUSD >= 0.01
+            ? String(format: "约 $%.2f", snap.todayEstimatedCostUSD)
+            : "纯本地估算"
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(UsageSnapshot.formatTokens(snap.todayTotalTokens))
+                    .font(.system(size: 17, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                Text("tokens")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.58))
+                Spacer()
+                Text(costStr)
+                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color(red: 0.45, green: 0.90, blue: 0.72))
+            }
+            Text("输入 \(UsageSnapshot.formatTokens(snap.todayInputTokens)) · 输出 \(UsageSnapshot.formatTokens(snap.todayOutputTokens)) · 缓存 \(UsageSnapshot.formatTokens(snap.todayCacheTokens))")
+                .font(.system(size: 9.8, design: .rounded))
+                .foregroundStyle(.white.opacity(0.56))
+        }
+    }
+
+    @ViewBuilder
+    private var usagePopoverBreakdown: some View {
+        let snap = coordinator.usageSnapshot
+        if snap.byApp.isEmpty {
+            Text("今天还没有读取到已开启平台的本地 Token 记录")
+                .font(.system(size: 10.5))
+                .foregroundStyle(.white.opacity(0.52))
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.vertical, 6)
+        } else {
+            VStack(spacing: 5) {
+                ForEach(snap.byApp.prefix(4)) { item in
+                    usagePlatformRow(item: item, total: max(1, snap.todayTotalTokens))
+                }
+            }
+        }
+    }
+
+    private func usagePlatformRow(item: PlatformUsageSummary, total: Int) -> some View {
+        let tint = tintColor(for: item.app)
+        let frac = min(max(Double(item.todayTokens) / Double(total), 0.04), 1.0)
+        let pct = Int(round(Double(item.todayTokens) / Double(total) * 100.0))
+        return HStack(spacing: 6) {
+            Circle().fill(tint).frame(width: 6, height: 6)
+            Text(item.app.shortTag)
+                .font(.system(size: 10.2, weight: .medium, design: .rounded))
+                .foregroundStyle(.white.opacity(0.88))
+                .frame(width: 58, alignment: .leading)
+                .lineLimit(1)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.10))
+                    Capsule().fill(tint.opacity(0.85)).frame(width: max(4, geo.size.width * frac))
+                }
+            }
+            .frame(height: 5)
+            Text("\(UsageSnapshot.formatTokens(item.todayTokens)) (\(pct)%)")
+                .font(.system(size: 9.8, weight: .medium, design: .rounded))
+                .foregroundStyle(.white.opacity(0.70))
+                .frame(width: 82, alignment: .trailing)
+        }
+    }
+
+    private var usagePopoverBudgetRow: some View {
+        let presets: [(Int, String)] = [
+            (0, "关"),
+            (5_000_000, "5M"),
+            (10_000_000, "10M"),
+            (20_000_000, "20M"),
+            (50_000_000, "50M")
+        ]
+        return HStack(spacing: 4) {
+            Text("日预算提醒")
+                .font(.system(size: 9.8, weight: .medium))
+                .foregroundStyle(.white.opacity(0.62))
+            Spacer(minLength: 4)
+            ForEach(presets, id: \.0) { limit, label in
+                let selected = coordinator.dailyTokenBudget == limit
+                Button {
+                    coordinator.setDailyTokenBudget(limit)
+                } label: {
+                    Text(label)
+                        .font(.system(size: 9.6, weight: selected ? .bold : .medium, design: .rounded))
+                        .foregroundStyle(selected ? Color(red: 0.05, green: 0.14, blue: 0.10) : .white.opacity(0.76))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(
+                            Capsule().fill(selected ? IslandMood.done.accentColor : Color.white.opacity(0.10))
+                        )
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 
@@ -1382,6 +1689,7 @@ private struct IslandFilterPill: View {
 
 private struct IslandTaskRow: View {
     let task: TaskItem
+    let contextUsage: ConversationContextUsage?
     let justJumped: Bool
     let onJump: () -> Void
     let onMarkRead: () -> Void
@@ -1430,6 +1738,16 @@ private struct IslandTaskRow: View {
                             }
 
                             Spacer(minLength: 2)
+
+                            if let ctx = contextUsage, ctx.percent >= 70 {
+                                let isHot = ctx.percent >= 90
+                                Text("上下文 \(ctx.percent)%")
+                                    .font(.system(size: 9.2, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(isHot ? IslandMood.attention.accentColor : Color.orange)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background((isHot ? IslandMood.attention.accentColor : Color.orange).opacity(0.18), in: Capsule())
+                            }
 
                             Text(relativeTimeString(from: task.updatedAt))
                                 .font(.system(size: 10.2, design: .rounded))

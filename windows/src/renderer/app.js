@@ -24,6 +24,14 @@
   const platformPopoverEl = document.getElementById('platform-popover');
   const dockBackdropEl = document.getElementById('dock-backdrop');
   const dockPopoverEl = document.getElementById('dock-popover');
+  const usageStripEl = document.getElementById('usage-strip');
+  const usageStripIconEl = document.getElementById('usage-strip-icon');
+  const usageStripTotalEl = document.getElementById('usage-strip-total');
+  const usageMiniBarEl = document.getElementById('usage-mini-bar');
+  const usageStripTagEl = document.getElementById('usage-strip-tag');
+  const usageStripCaretEl = document.getElementById('usage-strip-caret');
+  const usageBackdropEl = document.getElementById('usage-backdrop');
+  const usagePopoverEl = document.getElementById('usage-popover');
   const hookBtn = document.getElementById('hook-btn');
   const hookDot = document.getElementById('hook-dot');
   const hookLabel = document.getElementById('hook-label');
@@ -51,6 +59,19 @@
     hoverToExpand: true,
     autoReadGreen: true,
     disabledApps: [],
+    dailyTokenBudget: 0,
+    usageSnapshot: {
+      updatedAtMs: 0,
+      todayTotalTokens: 0,
+      todayInputTokens: 0,
+      todayOutputTokens: 0,
+      todayCacheTokens: 0,
+      todayEstimatedCostUSD: 0,
+      byApp: [],
+      contextByTaskKey: {},
+      highContextTaskCount: 0,
+      codexRateLimits: null,
+    },
     supportedApps: [
       { id: 'antigravity', label: 'Gemini (AGY)', shortTag: 'Gemini', color: '#8cb8ff' },
       { id: 'codex', label: 'Codex (GPT)', shortTag: 'Codex', color: '#56f0e0' },
@@ -66,6 +87,8 @@
   let isPinnedOpen = false;
   let isPlatformPickerOpen = false;
   let isDockPickerOpen = false;
+  let isUsagePopoverOpen = false;
+  let lastBudgetToastDayKey = null;
   let draftDisabledApps = new Set();
   let hoverOpenTimer = null;
   let hoverCloseTimer = null;
@@ -215,10 +238,10 @@
   shellEl.addEventListener('mouseleave', () => {
     clearTimeout(hoverOpenTimer);
     hoverOpenTimer = null;
-    if (state.isDrawerOpen && !isPinnedOpen && !isPlatformPickerOpen && !isDockPickerOpen) {
+    if (state.isDrawerOpen && !isPinnedOpen && !isPlatformPickerOpen && !isDockPickerOpen && !isUsagePopoverOpen) {
       clearTimeout(hoverCloseTimer);
       hoverCloseTimer = setTimeout(() => {
-        if (state.isDrawerOpen && !isPinnedOpen && !isPlatformPickerOpen && !isDockPickerOpen) {
+        if (state.isDrawerOpen && !isPinnedOpen && !isPlatformPickerOpen && !isDockPickerOpen && !isUsagePopoverOpen) {
           api.setDrawerOpen(false);
         }
       }, 340);
@@ -227,6 +250,11 @@
 
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      if (isUsagePopoverOpen) {
+        isUsagePopoverOpen = false;
+        renderUI();
+        return;
+      }
       if (isDockPickerOpen) {
         isDockPickerOpen = false;
         renderUI();
@@ -348,9 +376,198 @@
     return true;
   }
 
+  function formatTokens(count) {
+    const n = Math.max(0, Math.round(Number(count) || 0));
+    if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(2)}B`;
+    if (n >= 1_000_000) {
+      const v = n / 1_000_000;
+      return v >= 100 ? `${Math.round(v)}M` : (v >= 10 ? `${v.toFixed(1)}M` : `${v.toFixed(2)}M`);
+    }
+    if (n >= 1_000) {
+      const v = n / 1_000;
+      return v >= 100 ? `${Math.round(v)}K` : `${v.toFixed(1)}K`;
+    }
+    return String(n);
+  }
+
+  function getUsageSnapshot() {
+    return state.usageSnapshot || {
+      todayTotalTokens: 0,
+      todayInputTokens: 0,
+      todayOutputTokens: 0,
+      todayCacheTokens: 0,
+      todayEstimatedCostUSD: 0,
+      byApp: [],
+      contextByTaskKey: {},
+      highContextTaskCount: 0,
+      codexRateLimits: null,
+    };
+  }
+
   function syncPickerOpenHeight() {
-    const anyPickerOpen = state.isDrawerOpen && (isPlatformPickerOpen || isDockPickerOpen);
+    const anyPickerOpen = state.isDrawerOpen && (isPlatformPickerOpen || isDockPickerOpen || isUsagePopoverOpen);
     expandedContentEl.classList.toggle('picker-open', anyPickerOpen);
+  }
+
+  function renderUsageStrip() {
+    const snap = getUsageSnapshot();
+    const budget = Math.max(0, Number(state.dailyTokenBudget) || 0);
+    const ratio = budget > 0 ? snap.todayTotalTokens / budget : null;
+    const isExceeded = ratio !== null && ratio >= 1.0;
+    const isWarn = ratio !== null && ratio >= 0.8;
+
+    usageStripEl.classList.toggle('warn', isWarn && !isExceeded);
+    usageStripEl.classList.toggle('exceeded', isExceeded);
+    usageStripIconEl.textContent = isWarn ? '⚠' : '⚡';
+    usageStripTotalEl.textContent = `今日 ${formatTokens(snap.todayTotalTokens)}`;
+    usageStripCaretEl.textContent = isUsagePopoverOpen ? '▴' : '▾';
+
+    usageMiniBarEl.innerHTML = '';
+    const appColorMap = new Map(getSupportedApps().map((a) => [a.id, a.color]));
+    if (ratio !== null) {
+      const seg = document.createElement('span');
+      seg.className = 'usage-mini-seg';
+      seg.style.width = `${Math.max(5, Math.min(100, Math.round(ratio * 100)))}%`;
+      seg.style.background = isExceeded ? '#ff5c61' : (isWarn ? '#ffb86c' : '#38de8f');
+      usageMiniBarEl.appendChild(seg);
+    } else if (snap.todayTotalTokens > 0 && Array.isArray(snap.byApp)) {
+      for (const item of snap.byApp.slice(0, 4)) {
+        const seg = document.createElement('span');
+        seg.className = 'usage-mini-seg';
+        seg.style.width = `${Math.max(4, Math.round((item.todayTokens / snap.todayTotalTokens) * 100))}%`;
+        seg.style.background = appColorMap.get(item.app) || '#8cb8ff';
+        usageMiniBarEl.appendChild(seg);
+      }
+    }
+
+    usageStripTagEl.classList.remove('warn', 'exceeded');
+    if (ratio !== null) {
+      const pct = Math.round(ratio * 100);
+      usageStripTagEl.textContent = `预算 ${pct}%`;
+      if (isExceeded) usageStripTagEl.classList.add('exceeded');
+      else if (isWarn) usageStripTagEl.classList.add('warn');
+    } else if (snap.codexRateLimits && snap.codexRateLimits.primaryUsedPercent != null) {
+      const p = snap.codexRateLimits.primaryUsedPercent;
+      usageStripTagEl.textContent = `Codex 5h ${p}%`;
+      if (p >= 80) usageStripTagEl.classList.add('warn');
+    } else if (snap.highContextTaskCount > 0) {
+      usageStripTagEl.textContent = `${snap.highContextTaskCount} 个高上下文`;
+      usageStripTagEl.classList.add('warn');
+    } else if (snap.byApp && snap.byApp.length > 0) {
+      const top = snap.byApp[0];
+      const found = getSupportedApps().find((a) => a.id === top.app);
+      usageStripTagEl.textContent = `${found ? found.shortTag : top.app} 最多`;
+    } else {
+      usageStripTagEl.textContent = '纯本地统计';
+    }
+  }
+
+  function renderUsagePopover() {
+    syncPickerOpenHeight();
+    const show = isUsagePopoverOpen && state.isDrawerOpen;
+    if (!show) {
+      usageBackdropEl.classList.add('hidden');
+      return;
+    }
+    usageBackdropEl.classList.remove('hidden');
+    usagePopoverEl.innerHTML = '';
+
+    const snap = getUsageSnapshot();
+    const budget = Math.max(0, Number(state.dailyTokenBudget) || 0);
+    const apps = getSupportedApps();
+    const appMeta = new Map(apps.map((a) => [a.id, a]));
+
+    const header = document.createElement('div');
+    header.className = 'usage-pop-header';
+    const title = document.createElement('span');
+    title.className = 'usage-pop-title';
+    title.textContent = '⚡ 今日本地用量统计';
+    header.appendChild(title);
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'pop-close-btn';
+    closeBtn.textContent = '✕';
+    closeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      isUsagePopoverOpen = false;
+      renderUI();
+    });
+    header.appendChild(closeBtn);
+    usagePopoverEl.appendChild(header);
+
+    const div1 = document.createElement('div');
+    div1.className = 'platform-pop-divider';
+    usagePopoverEl.appendChild(div1);
+
+    const summaryRow = document.createElement('div');
+    summaryRow.className = 'usage-pop-summary';
+    const leftBig = document.createElement('div');
+    leftBig.innerHTML = `<span class="usage-pop-big">${formatTokens(snap.todayTotalTokens)}</span><span class="usage-pop-unit">tokens</span>`;
+    const rightCost = document.createElement('span');
+    rightCost.className = 'usage-pop-cost';
+    rightCost.textContent = snap.todayEstimatedCostUSD >= 0.01 ? `约 $${snap.todayEstimatedCostUSD.toFixed(2)}` : '纯本地估算';
+    summaryRow.appendChild(leftBig);
+    summaryRow.appendChild(rightCost);
+    usagePopoverEl.appendChild(summaryRow);
+
+    const sub = document.createElement('div');
+    sub.className = 'usage-pop-sub';
+    sub.textContent = `输入 ${formatTokens(snap.todayInputTokens)} · 输出 ${formatTokens(snap.todayOutputTokens)} · 缓存 ${formatTokens(snap.todayCacheTokens)}`;
+    usagePopoverEl.appendChild(sub);
+
+    const list = document.createElement('div');
+    list.className = 'usage-pop-list';
+    if (!snap.byApp || snap.byApp.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'usage-pop-empty';
+      empty.textContent = '今天还没有读取到已开启平台的本地 Token 记录';
+      list.appendChild(empty);
+    } else {
+      const total = Math.max(1, snap.todayTotalTokens);
+      for (const item of snap.byApp.slice(0, 4)) {
+        const meta = appMeta.get(item.app);
+        const color = meta ? meta.color : '#8cb8ff';
+        const pct = Math.round((item.todayTokens / total) * 100);
+        const row = document.createElement('div');
+        row.className = 'usage-pop-row';
+        row.innerHTML = `<span class="pop-dot" style="background:${color}"></span><span class="usage-pop-name">${meta ? meta.shortTag : item.app}</span><span class="usage-pop-track"><span class="usage-pop-fill" style="width:${Math.max(4, pct)}%;background:${color}"></span></span><span class="usage-pop-val">${formatTokens(item.todayTokens)} (${pct}%)</span>`;
+        list.appendChild(row);
+      }
+    }
+    usagePopoverEl.appendChild(list);
+
+    const div2 = document.createElement('div');
+    div2.className = 'platform-pop-divider';
+    usagePopoverEl.appendChild(div2);
+
+    const budgetRow = document.createElement('div');
+    budgetRow.className = 'usage-pop-budget';
+    const bLabel = document.createElement('span');
+    bLabel.className = 'usage-budget-label';
+    bLabel.textContent = '日预算提醒';
+    budgetRow.appendChild(bLabel);
+
+    const pills = document.createElement('div');
+    pills.className = 'usage-budget-pills';
+    const presets = [
+      { limit: 0, label: '关' },
+      { limit: 5_000_000, label: '5M' },
+      { limit: 10_000_000, label: '10M' },
+      { limit: 20_000_000, label: '20M' },
+      { limit: 50_000_000, label: '50M' },
+    ];
+    for (const p of presets) {
+      const btn = document.createElement('button');
+      btn.className = `usage-budget-btn${budget === p.limit ? ' active' : ''}`;
+      btn.textContent = p.label;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        isPinnedOpen = true;
+        if (api.setDailyTokenBudget) api.setDailyTokenBudget(p.limit);
+      });
+      pills.appendChild(btn);
+    }
+    budgetRow.appendChild(pills);
+    usagePopoverEl.appendChild(budgetRow);
   }
 
   function renderDockPopover() {
@@ -569,6 +786,7 @@
       e.stopPropagation();
       isPinnedOpen = true;
       isDockPickerOpen = false;
+      isUsagePopoverOpen = false;
       if (!isPlatformPickerOpen) {
         draftDisabledApps = getDisabledSet();
       }
@@ -576,6 +794,7 @@
       renderFilters(counts);
       renderPlatformPopover();
       renderDockPopover();
+      renderUsagePopover();
     });
     filterRowEl.appendChild(platBtn);
   }
@@ -644,6 +863,16 @@
 
       const right = document.createElement('div');
       right.className = 'task-right';
+
+      const ctxMap = getUsageSnapshot().contextByTaskKey || {};
+      const ctx = ctxMap[task.uniqueKey];
+      if (ctx && ctx.percent >= 70) {
+        const ctxEl = document.createElement('span');
+        ctxEl.className = `context-badge${ctx.percent >= 90 ? ' hot' : ''}`;
+        ctxEl.textContent = `上下文 ${ctx.percent}%`;
+        ctxEl.title = `当前上下文已使用 ${ctx.percent}% (${formatTokens(ctx.usedTokens)} / ${formatTokens(ctx.windowTokens)})`;
+        right.appendChild(ctxEl);
+      }
 
       const timeEl = document.createElement('span');
       timeEl.className = 'task-time';
@@ -731,14 +960,18 @@
       renderThemeStrip();
       renderFilters(counts);
       renderTaskList();
+      renderUsageStrip();
       renderPlatformPopover();
       renderDockPopover();
+      renderUsagePopover();
     } else {
       isPlatformPickerOpen = false;
       isDockPickerOpen = false;
+      isUsagePopoverOpen = false;
       expandedContentEl.classList.remove('picker-open');
       platformBackdropEl.classList.add('hidden');
       dockBackdropEl.classList.add('hidden');
+      usageBackdropEl.classList.add('hidden');
     }
 
     // Footer controls
@@ -776,6 +1009,7 @@
   collapseBtn.addEventListener('click', () => {
     isPlatformPickerOpen = false;
     isDockPickerOpen = false;
+    isUsagePopoverOpen = false;
     isPinnedOpen = false;
     api.setDrawerOpen(false);
   });
@@ -800,6 +1034,24 @@
   });
 
   dockPopoverEl.addEventListener('click', (e) => {
+    e.stopPropagation();
+  });
+
+  usageStripEl.addEventListener('click', (e) => {
+    e.stopPropagation();
+    isPinnedOpen = true;
+    isPlatformPickerOpen = false;
+    isDockPickerOpen = false;
+    isUsagePopoverOpen = !isUsagePopoverOpen;
+    renderUI();
+  });
+
+  usageBackdropEl.addEventListener('click', () => {
+    isUsagePopoverOpen = false;
+    renderUI();
+  });
+
+  usagePopoverEl.addEventListener('click', (e) => {
     e.stopPropagation();
   });
 
@@ -833,6 +1085,7 @@
     e.stopPropagation();
     isPinnedOpen = true;
     isPlatformPickerOpen = false;
+    isUsagePopoverOpen = false;
     isDockPickerOpen = !isDockPickerOpen;
     renderUI();
   });
@@ -931,6 +1184,21 @@
     }
     if (!state.isDrawerOpen) {
       isPinnedOpen = false;
+    }
+    const budget = Math.max(0, Number(state.dailyTokenBudget) || 0);
+    const snap = getUsageSnapshot();
+    if (budget > 0 && snap.todayTotalTokens > 0) {
+      const ratio = snap.todayTotalTokens / budget;
+      if (ratio >= 0.8) {
+        const now = new Date();
+        const key = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}-${ratio >= 1.0 ? 'over' : 'warn'}`;
+        if (lastBudgetToastDayKey !== key) {
+          lastBudgetToastDayKey = key;
+          const pct = Math.round(ratio * 100);
+          showToast(ratio >= 1.0 ? `今日 Token 用量已达 ${pct}%，超过预算啦` : `今日 Token 用量已达 ${pct}%，注意节流哦～`, 4000);
+          return;
+        }
+      }
     }
     renderUI();
   }

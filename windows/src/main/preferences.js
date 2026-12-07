@@ -12,6 +12,7 @@ const DEFAULT_PREFS = Object.freeze({
   hoverToExpand: true,
   autoReadGreen: true,
   disabledApps: [], // empty = all supported platforms enabled (全量)
+  dailyTokenBudget: 0, // 0 = display usage only (no budget alert)
   floatingTopCenter: null, // { x, y }
 });
 

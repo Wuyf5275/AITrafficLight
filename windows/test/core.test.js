@@ -18,6 +18,7 @@ const { CursorMonitor } = require('../src/core/cursorMonitor');
 const { QwenWorkMonitor } = require('../src/core/qwenWorkMonitor');
 const { OpenCodeMonitor } = require('../src/core/openCodeMonitor');
 const { ClineMonitor } = require('../src/core/clineMonitor');
+const { LocalUsageMonitor, formatTokens } = require('../src/core/localUsageMonitor');
 const { ClaudeHookManager } = require('../src/core/claudeHookManager');
 const {
   COMPACT_H_WIN,
@@ -719,6 +720,102 @@ test('Windows hardening: ClaudeHook BOM/backup/full-events/script-cleanup, Claud
     assert.equal(second.length, 1);
     store.markRead(second[0], fortyDaysLater);
     assert.equal(store.reconcile([oldObs]).length, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('LocalUsageMonitor aggregates local tokens, high-context alerts, Codex rate limits & honors enabledApps', () => {
+  const dir = makeTempDir();
+  try {
+    const now = new Date('2026-12-07T15:00:00Z');
+    const todayISO = '2026-12-07T14:30:00Z';
+    const yesterdayISO = '2026-12-06T02:00:00Z';
+
+    // 1. Antigravity transcript (today + yesterday + high context 82%)
+    const agyDir = path.join(dir, 'agy');
+    const agyLogDir = path.join(agyDir, 'brain', 'conv-1', '.system_generated', 'logs');
+    fs.mkdirSync(agyLogDir, { recursive: true });
+    const agyLog = path.join(agyLogDir, 'transcript.jsonl');
+    fs.writeFileSync(agyLog, [
+      JSON.stringify({ type: 'PLANNER_RESPONSE', created_at: yesterdayISO, model: 'gemini-4', input_tokens: 99999, cache_read_tokens: 0, output_tokens: 500 }),
+      JSON.stringify({ type: 'PLANNER_RESPONSE', created_at: todayISO, model: 'gemini-4', input_tokens: 20000, cache_read_tokens: 800000, output_tokens: 4000 }),
+    ].join('\n') + '\n', 'utf8');
+    fs.utimesSync(agyLog, now, now);
+
+    // 2. Claude Code JSONL (dedup same message.id)
+    const claudeDir = path.join(dir, 'claude');
+    const claudeProj = path.join(claudeDir, 'projects', '-proj');
+    fs.mkdirSync(claudeProj, { recursive: true });
+    const claudeFile = path.join(claudeProj, 'sess-1.jsonl');
+    fs.writeFileSync(claudeFile, [
+      JSON.stringify({ timestamp: todayISO, message: { id: 'm1', model: 'claude-sonnet', usage: { input_tokens: 1000, output_tokens: 50, cache_read_input_tokens: 150000 } } }),
+      JSON.stringify({ timestamp: todayISO, message: { id: 'm1', model: 'claude-sonnet', usage: { input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 150000 } } }),
+    ].join('\n') + '\n', 'utf8');
+    fs.utimesSync(claudeFile, now, now);
+
+    // 3. WorkBuddy session_usage DB
+    const wbPath = path.join(dir, 'workbuddy.db');
+    const wb = new DatabaseSync(wbPath);
+    wb.exec(`CREATE TABLE session_usage (session_id TEXT, used INTEGER, size INTEGER, updated_at INTEGER);`);
+    wb.prepare('INSERT INTO session_usage VALUES (?, ?, ?, ?)').run('wb-1', 160000, 200000, now.getTime() - 10000);
+    wb.close();
+
+    // 4. Codex DB + rollout with rate_limits
+    const codexDir = path.join(dir, 'codex');
+    fs.mkdirSync(codexDir, { recursive: true });
+    const rolloutPath = path.join(codexDir, 'rollout.jsonl');
+    fs.writeFileSync(rolloutPath, JSON.stringify({
+      timestamp: todayISO,
+      type: 'event_msg',
+      payload: {
+        type: 'token_count',
+        info: { model_context_window: 200000, last_token_usage: { input_tokens: 180000, cached_input_tokens: 100000, output_tokens: 2000 } },
+        rate_limits: { primary: { used_percent: 42, resets_at: 1796660000 }, secondary: { used_percent: 18, resets_at: 1797000000 } },
+      },
+    }) + '\n', 'utf8');
+    fs.utimesSync(rolloutPath, now, now);
+    const codexDb = new DatabaseSync(path.join(codexDir, 'state_5.sqlite'));
+    codexDb.exec(`CREATE TABLE threads (id TEXT, rollout_path TEXT, tokens_used INTEGER, updated_at INTEGER, updated_at_ms INTEGER, archived INTEGER, thread_source TEXT);`);
+    codexDb.prepare('INSERT INTO threads VALUES (?, ?, ?, ?, ?, 0, NULL)').run('cdx-1', rolloutPath, 182000, Math.floor(now.getTime() / 1000), now.getTime());
+    codexDb.close();
+
+    // 5. Cline taskHistory.json
+    const clineRoot = path.join(dir, 'cline');
+    fs.mkdirSync(path.join(clineRoot, 'state'), { recursive: true });
+    fs.writeFileSync(path.join(clineRoot, 'state', 'taskHistory.json'), JSON.stringify([
+      { id: 't1', ts: now.getTime() - 5000, tokensIn: 5000, tokensOut: 1000, cacheReads: 0, cacheWrites: 0, totalCost: 0.12 },
+    ]), 'utf8');
+
+    const mon = new LocalUsageMonitor({
+      antigravityDir: agyDir,
+      claudeDir,
+      codexDir,
+      workBuddyDBPath: wbPath,
+      qwenWorkDBPath: path.join(dir, 'no_qw.db'),
+      openCodeBaseDirs: [],
+      clineRoots: [{ hostId: 'code', flavorName: 'Cline', rootDir: clineRoot }],
+    });
+
+    const snap = mon.poll({ now });
+    assert.equal(snap.byApp.length, 5);
+    assert.equal(snap.byApp.find((s) => s.app === 'antigravity').todayTokens, 824000);
+    assert.equal(snap.byApp.find((s) => s.app === 'claude').todayTokens, 151200);
+    assert.equal(snap.byApp.find((s) => s.app === 'workbuddy').todayTokens, 160000);
+    assert.equal(snap.byApp.find((s) => s.app === 'codex').todayTokens, 182000);
+    assert.equal(snap.byApp.find((s) => s.app === 'cline').todayTokens, 6000);
+    assert.equal(snap.contextByTaskKey['antigravity:conv-1'].percent, 82);
+    assert.equal(snap.contextByTaskKey['claude:sess-1'].percent, 76);
+    assert.equal(snap.contextByTaskKey['workbuddy:wb-1'].percent, 80);
+    assert.equal(snap.contextByTaskKey['codex:cdx-1'].percent, 90);
+    assert.equal(snap.highContextTaskCount, 4);
+    assert.equal(snap.codexRateLimits.primaryUsedPercent, 42);
+    assert.equal(formatTokens(1_323_200), '1.32M');
+
+    // Honors enabledApps filter
+    const onlyClaude = mon.poll({ enabledApps: new Set(['claude']), now });
+    assert.equal(onlyClaude.byApp.length, 1);
+    assert.equal(onlyClaude.todayTotalTokens, 151200);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

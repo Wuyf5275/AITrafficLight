@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('islandAPI', {
   toggleAppEnabled: (appId) => ipcRenderer.send('island:toggle-app-enabled', appId),
   enableAllApps: () => ipcRenderer.send('island:enable-all-apps'),
   setDisabledApps: (disabledApps) => ipcRenderer.send('island:set-disabled-apps', Array.isArray(disabledApps) ? disabledApps : []),
+  setDailyTokenBudget: (tokens) => ipcRenderer.send('island:set-daily-token-budget', Number(tokens) || 0),
   jumpToTask: (uniqueKey) => ipcRenderer.send('island:jump-task', uniqueKey),
   markRead: (uniqueKey) => ipcRenderer.send('island:mark-read', uniqueKey),
   markAllGreenRead: () => ipcRenderer.send('island:mark-all-green-read'),

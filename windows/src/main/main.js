@@ -10,6 +10,7 @@ const { CursorMonitor } = require('../core/cursorMonitor');
 const { QwenWorkMonitor } = require('../core/qwenWorkMonitor');
 const { OpenCodeMonitor } = require('../core/openCodeMonitor');
 const { ClineMonitor } = require('../core/clineMonitor');
+const { LocalUsageMonitor, formatTokens } = require('../core/localUsageMonitor');
 const { ClaudeHookManager } = require('../core/claudeHookManager');
 const { StateStore } = require('../core/stateStore');
 const { jumpToTask } = require('../core/appJumper');
@@ -80,9 +81,25 @@ let cursorMonitor;
 let qwenWorkMonitor;
 let openCodeMonitor;
 let clineMonitor;
+let localUsageMonitor;
+
+const EMPTY_USAGE = {
+  updatedAtMs: 0,
+  todayTotalTokens: 0,
+  todayInputTokens: 0,
+  todayOutputTokens: 0,
+  todayCacheTokens: 0,
+  todayEstimatedCostUSD: 0,
+  byApp: [],
+  contextByTaskKey: {},
+  highContextTaskCount: 0,
+  codexRateLimits: null,
+};
 
 const runtime = {
   tasks: [],
+  usageSnapshot: EMPTY_USAGE,
+  lastUsagePollAtMs: 0,
   selectedFilter: 'all',
   isDrawerOpen: false,
   isIslandVisible: true,
@@ -261,7 +278,7 @@ function setDisabledApps(disabledSet) {
     if (!kept.has(key)) runtime.greenFirstSeenAt.delete(key);
   }
   pushStateToRenderer();
-  refreshNow();
+  refreshNow(true);
 }
 
 function toggleAppEnabled(appId) {
@@ -308,6 +325,8 @@ function buildStatePayload() {
     autoReadGreen: prefs.autoReadGreen,
     disabledApps,
     supportedApps: SUPPORTED_APPS,
+    usageSnapshot: runtime.usageSnapshot,
+    dailyTokenBudget: Math.max(0, Number(prefs.dailyTokenBudget) || 0),
     platform: process.platform,
   };
 }
@@ -469,7 +488,7 @@ async function evaluateAutoRead(now) {
   pushStateToRenderer();
 }
 
-async function refreshNow() {
+async function refreshNow(forceUsage = false) {
   if (runtime.isPolling) {
     runtime.pendingRefresh = true;
     return;
@@ -480,6 +499,7 @@ async function refreshNow() {
 
   try {
     const now = new Date();
+    const nowMs = now.getTime();
     const enabledApps = getEnabledAppSet();
     const observed = [];
     if (enabledApps.has('antigravity')) observed.push(...antigravityMonitor.poll(now));
@@ -492,20 +512,30 @@ async function refreshNow() {
     if (enabledApps.has('cline')) observed.push(...clineMonitor.poll(now));
     const reconciled = stateStore.reconcile(observed);
 
+    let usageChanged = false;
+    if (localUsageMonitor && (forceUsage || !runtime.lastUsagePollAtMs || (nowMs - runtime.lastUsagePollAtMs) >= 15_000)) {
+      const nextUsage = localUsageMonitor.poll({ enabledApps, now });
+      runtime.lastUsagePollAtMs = nowMs;
+      const prevSig = `${runtime.usageSnapshot.todayTotalTokens}|${runtime.usageSnapshot.highContextTaskCount}|${runtime.usageSnapshot.byApp.length}`;
+      const nextSig = `${nextUsage.todayTotalTokens}|${nextUsage.highContextTaskCount}|${nextUsage.byApp.length}`;
+      runtime.usageSnapshot = nextUsage;
+      if (prevSig !== nextSig) usageChanged = true;
+    }
+
     if (runtime.stateEpoch !== pollEpoch) {
       runtime.isPolling = false;
       runtime.pendingRefresh = false;
-      setImmediate(refreshNow);
+      setImmediate(() => refreshNow(forceUsage));
       return;
     }
 
     const changed = !tasksEqual(runtime.tasks, reconciled);
-    if (changed) {
+    if (changed || usageChanged) {
       runtime.tasks = reconciled;
-      runtime.lastUpdatedMs = now.getTime();
+      runtime.lastUpdatedMs = nowMs;
       pushStateToRenderer();
     } else if (runtime.lastUpdatedMs === null) {
-      runtime.lastUpdatedMs = now.getTime();
+      runtime.lastUpdatedMs = nowMs;
       pushStateToRenderer();
     }
 
@@ -534,7 +564,7 @@ function markReadByKey(uniqueKey) {
   runtime.greenFirstSeenAt.delete(uniqueKey);
   runtime.tasks = runtime.tasks.filter((t) => t.uniqueKey !== uniqueKey);
   pushStateToRenderer();
-  refreshNow();
+  refreshNow(true);
 }
 
 function markAllGreenRead() {
@@ -548,7 +578,7 @@ function markAllGreenRead() {
   runtime.greenFirstSeenAt.clear();
   runtime.tasks = runtime.tasks.filter((t) => t.state !== 'green');
   pushStateToRenderer();
-  refreshNow();
+  refreshNow(true);
 }
 
 function setDockPreset(presetId) {
@@ -681,6 +711,33 @@ function rebuildTrayMenu() {
           click: () => toggleAppEnabled(a.id),
         })),
       ],
+    },
+    {
+      label: (() => {
+        const totalTxt = formatTokens(runtime.usageSnapshot.todayTotalTokens);
+        const budget = Math.max(0, Number(prefs.dailyTokenBudget) || 0);
+        if (budget > 0) {
+          const pct = Math.round((runtime.usageSnapshot.todayTotalTokens / budget) * 100);
+          return `今日用量：${totalTxt}（预算 ${pct}%）`;
+        }
+        return `今日用量：${totalTxt}`;
+      })(),
+      submenu: [
+        { label: '关闭每日预算提醒（仅统计）', limit: 0 },
+        { label: '每日提醒阈值：5M tokens', limit: 5_000_000 },
+        { label: '每日提醒阈值：10M tokens', limit: 10_000_000 },
+        { label: '每日提醒阈值：20M tokens', limit: 20_000_000 },
+        { label: '每日提醒阈值：50M tokens', limit: 50_000_000 },
+      ].map((entry) => ({
+        label: entry.label,
+        type: 'radio',
+        checked: (Number(prefs.dailyTokenBudget) || 0) === entry.limit,
+        click: () => {
+          prefsStore.update({ dailyTokenBudget: entry.limit });
+          pushStateToRenderer();
+          refreshNow(true);
+        },
+      })),
     },
     {
       label: runtime.previewMoodOverride ? `试看动画效果（预览中）` : '试看动画效果',
@@ -927,8 +984,15 @@ function registerIPC() {
     markAllGreenRead();
   });
 
+  ipcMain.on('island:set-daily-token-budget', (_ev, tokens) => {
+    const clamped = Math.max(0, Math.round(Number(tokens) || 0));
+    prefsStore.update({ dailyTokenBudget: clamped });
+    pushStateToRenderer();
+    refreshNow(true);
+  });
+
   ipcMain.on('island:refresh-now', () => {
-    refreshNow();
+    refreshNow(true);
   });
 
   ipcMain.handle('island:toggle-claude-hook', () => {
@@ -1044,6 +1108,7 @@ app.whenReady().then(() => {
   qwenWorkMonitor = new QwenWorkMonitor();
   openCodeMonitor = new OpenCodeMonitor();
   clineMonitor = new ClineMonitor();
+  localUsageMonitor = new LocalUsageMonitor();
 
   runtime.isClaudeHookInstalled = hookManager.isInstalled();
   runtime.floatingAnchorTopCenter = prefsStore.getAll().floatingTopCenter || getDefaultFloatingTopCenter();
