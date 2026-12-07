@@ -785,38 +785,50 @@ struct DynamicIslandView: View {
                 .frame(height: 0.75)
                 .padding(.horizontal, 4)
 
-            ForEach(AIApp.allCases, id: \.self) { app in
-                let enabled = coordinator.isAppEnabled(app)
-                let tint = tintColor(for: app)
-                Button {
-                    coordinator.toggleAppEnabled(app)
-                } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: enabled ? "checkmark.square.fill" : "square")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(enabled ? tint : .white.opacity(0.38))
-                        Text(app.selectorTitle)
-                            .font(.system(size: 11.2, weight: enabled ? .medium : .regular))
-                            .foregroundStyle(.white.opacity(enabled ? 0.94 : 0.50))
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        Circle()
-                            .fill(tint.opacity(enabled ? 0.90 : 0.25))
-                            .frame(width: 6, height: 6)
+            LazyVGrid(
+                columns: [
+                    GridItem(.flexible(minimum: 120), spacing: 5),
+                    GridItem(.flexible(minimum: 120), spacing: 5)
+                ],
+                spacing: 4.5
+            ) {
+                ForEach(AIApp.allCases, id: \.self) { app in
+                    let enabled = coordinator.isAppEnabled(app)
+                    let tint = tintColor(for: app)
+                    Button {
+                        coordinator.toggleAppEnabled(app)
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: enabled ? "checkmark.square.fill" : "square")
+                                .font(.system(size: 12))
+                                .foregroundStyle(enabled ? tint : .white.opacity(0.36))
+                            Text(app.selectorTitle)
+                                .font(.system(size: 10.8, weight: enabled ? .medium : .regular))
+                                .foregroundStyle(.white.opacity(enabled ? 0.94 : 0.48))
+                                .lineLimit(1)
+                            Spacer(minLength: 2)
+                            Circle()
+                                .fill(tint.opacity(enabled ? 0.90 : 0.24))
+                                .frame(width: 5.5, height: 5.5)
+                        }
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(enabled ? Color.white.opacity(0.07) : Color.white.opacity(0.02))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(enabled ? tint.opacity(0.24) : Color.white.opacity(0.06), lineWidth: 0.6)
+                        )
+                        .contentShape(Rectangle())
                     }
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4.5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(enabled ? Color.white.opacity(0.06) : Color.clear)
-                    )
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
         }
-        .padding(8)
-        .frame(width: 224)
+        .padding(8.5)
+        .frame(width: 316)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(Color(red: 0.08, green: 0.10, blue: 0.15).opacity(0.96))
@@ -834,6 +846,10 @@ struct DynamicIslandView: View {
         case .codex: return Color(red: 0.34, green: 0.94, blue: 0.88)
         case .claude: return Color(red: 1.0, green: 0.72, blue: 0.48)
         case .workBuddy: return Color(red: 0.45, green: 0.73, blue: 1.0)
+        case .cursor: return Color(red: 0.70, green: 0.56, blue: 1.0)
+        case .qwenWork: return Color(red: 0.38, green: 0.68, blue: 1.0)
+        case .openCode: return Color(red: 0.32, green: 0.88, blue: 0.66)
+        case .cline: return Color(red: 1.0, green: 0.50, blue: 0.72)
         }
     }
 
@@ -1396,6 +1412,10 @@ private struct IslandTaskRow: View {
         case .codex: return Color(red: 0.34, green: 0.94, blue: 0.88)
         case .claude: return Color(red: 1.0, green: 0.72, blue: 0.48)
         case .workBuddy: return Color(red: 0.45, green: 0.73, blue: 1.0)
+        case .cursor: return Color(red: 0.70, green: 0.56, blue: 1.0)
+        case .qwenWork: return Color(red: 0.38, green: 0.68, blue: 1.0)
+        case .openCode: return Color(red: 0.32, green: 0.88, blue: 0.66)
+        case .cline: return Color(red: 1.0, green: 0.50, blue: 0.72)
         }
     }
 

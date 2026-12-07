@@ -5,6 +5,10 @@ const path = require('node:path');
 const { AntigravityMonitor } = require('../core/antigravityMonitor');
 const { CodexMonitor } = require('../core/codexMonitor');
 const { ClaudeMonitor } = require('../core/claudeMonitor');
+const { CursorMonitor } = require('../core/cursorMonitor');
+const { QwenWorkMonitor } = require('../core/qwenWorkMonitor');
+const { OpenCodeMonitor } = require('../core/openCodeMonitor');
+const { ClineMonitor } = require('../core/clineMonitor');
 const { ClaudeHookManager } = require('../core/claudeHookManager');
 const { StateStore } = require('../core/stateStore');
 
@@ -16,16 +20,24 @@ const hookManager = new ClaudeHookManager({ supportDirectory: supportDir });
 const agy = new AntigravityMonitor();
 const codex = new CodexMonitor();
 const claude = new ClaudeMonitor({ hookEventsPath: hookManager.hookEventsPath });
+const cursor = new CursorMonitor();
+const qwenWork = new QwenWorkMonitor();
+const openCode = new OpenCodeMonitor();
+const cline = new ClineMonitor();
 const store = new StateStore(path.join(supportDir, 'state.json'));
 
 const now = new Date();
 const agyObs = agy.poll(now);
 const codexObs = codex.poll(now);
 const claudeObs = claude.poll(now);
-const reconciled = store.reconcile([...agyObs, ...codexObs, ...claudeObs]);
+const cursorObs = cursor.poll(now);
+const qwObs = qwenWork.poll(now);
+const ocObs = openCode.poll(now);
+const clineObs = cline.poll(now);
+const reconciled = store.reconcile([...agyObs, ...codexObs, ...claudeObs, ...cursorObs, ...qwObs, ...ocObs, ...clineObs]);
 
 console.log('=== Observed Raw Counts (Windows/Node Core) ===');
-console.log(`Antigravity: ${agyObs.length}, Codex: ${codexObs.length}, Claude: ${claudeObs.length}`);
+console.log(`Antigravity: ${agyObs.length}, Codex: ${codexObs.length}, Claude: ${claudeObs.length}, Cursor: ${cursorObs.length}, QwenWork: ${qwObs.length}, OpenCode: ${ocObs.length}, Cline: ${clineObs.length}`);
 console.log(`=== Reconciled Island Tasks (${reconciled.length}) ===`);
 for (const t of reconciled) {
   console.log(`[${t.state.toUpperCase()}] [${t.app}] ${t.title} | ${t.subtitle} | id=${t.conversationId}`);

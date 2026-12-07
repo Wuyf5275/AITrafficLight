@@ -539,8 +539,8 @@ html, body {
 }
 
 .platform-popover {
-  width: 224px;
-  padding: 8px;
+  width: 316px;
+  padding: 8.5px;
   border-radius: 14px;
   background: #111622;
   border: 1px solid rgba(255, 255, 255, 0.24);
@@ -548,6 +548,12 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.platform-pop-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4.5px;
 }
 
 .platform-pop-header {
@@ -760,6 +766,10 @@ html, body {
 .app-badge.antigravity { background: rgba(94, 152, 255, 0.26); color: #8cb8ff; }
 .app-badge.codex { background: rgba(255, 255, 255, 0.16); color: #eef3ff; }
 .app-badge.claude { background: rgba(242, 140, 74, 0.26); color: #ffb984; }
+.app-badge.cursor { background: rgba(179, 143, 255, 0.24); color: #c7abff; }
+.app-badge.qwenwork { background: rgba(97, 173, 255, 0.24); color: #8ac4ff; }
+.app-badge.opencode { background: rgba(82, 224, 168, 0.24); color: #75f0be; }
+.app-badge.cline { background: rgba(255, 128, 184, 0.24); color: #ffa3cc; }
 
 .task-title {
   font-size: 12px;

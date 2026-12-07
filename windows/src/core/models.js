@@ -4,12 +4,20 @@ const AIApp = Object.freeze({
   antigravity: 'antigravity',
   codex: 'codex',
   claude: 'claude',
+  cursor: 'cursor',
+  qwenWork: 'qwenwork',
+  openCode: 'opencode',
+  cline: 'cline',
 });
 
 const APP_META = Object.freeze({
   antigravity: { displayName: 'Antigravity', shortTag: 'Gemini' },
   codex: { displayName: 'Codex', shortTag: 'Codex' },
   claude: { displayName: 'Claude Code', shortTag: 'Claude' },
+  cursor: { displayName: 'Cursor', shortTag: 'Cursor' },
+  qwenwork: { displayName: '千问办公', shortTag: '千问办公' },
+  opencode: { displayName: 'OpenCode', shortTag: 'OpenCode' },
+  cline: { displayName: 'Cline / Roo Code', shortTag: 'Cline/Roo' },
 });
 
 const TaskLightState = Object.freeze({

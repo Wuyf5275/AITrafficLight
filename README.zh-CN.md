@@ -2,7 +2,7 @@
 
 # 🏝️ AI 灵动岛（AINotchIsland）
 
-> 支持 **macOS（原生 SwiftUI）** 与 **Windows 10/11（`windows/` Electron 版）** 的跨应用 AI 对话状态监控器 —— 将后台运行的 **Gemini (Antigravity)**、**Codex（本地与云端）**、**Claude Code** 和 **腾讯 WorkBuddy** 会话，化身为苹果风格的 **毛玻璃灵动岛 + 5 款全身动效萌宠皮肤**。
+> 支持 **macOS（原生 SwiftUI）** 与 **Windows 10/11（`windows/` Electron 版）** 的跨应用 AI 对话状态监控器 —— 将后台运行的 **Gemini (Antigravity)**、**Codex（本地与云端）**、**Claude Code**、**Cursor**、**千问办公（QwenWork）**、**OpenCode**、**Cline / Roo Code** 和 **腾讯 WorkBuddy** 会话，化身为苹果风格的 **毛玻璃灵动岛 + 5 款全身动效萌宠皮肤**（支持自由勾选要监控的平台，默认全量开启）。
 
 基于 [Wuyf5275/AITrafficLight](https://github.com/Wuyf5275/AITrafficLight)（MIT 协议）二次开发，完整同步上游本地只读监控、安全加固与多端直达能力，全面重做为一体化苹果灵动岛交互与 5 款可一键切换的动态角色皮肤。
 
@@ -46,6 +46,10 @@
 | **Codex Desktop** | `~/.codex/state_*.sqlite`<br>`~/.codex/sessions/**/rollout-*.jsonl`<br>可选 macOS 辅助功能（`AXUIElement`） | `task_started` / 工具执行 / `commentary` → 🟡<br>`request_user_input*` / 审批 / 云端侧边栏「需要用户输入」→ 🔴<br>`task_complete` / 云端收尾 → 🟢 | `codex://threads/<id>`<br>云端（`☁️`）对话及兜底采用 AX 侧边栏直达 |
 | **Claude Code Desktop** | `~/.claude/projects/*/*.jsonl`<br>可选实时 Hook 事件流 | `UserPromptSubmit` / `PostToolUse` / `tool_use` → 🟡<br>`PermissionRequest` / `AskUserQuestion` / `ExitPlanMode` → 🔴<br>`Stop` / `end_turn` → 🟢 | `claude://resume?session=<uuid>`<br>`claude://code/continue?session=<local_id>`<br>`claude://code/needs-input?session=<local_id>` |
 | **腾讯 WorkBuddy** | `~/.workbuddy/workbuddy.db` | 会话开始活动后等待输入 → 🔴<br>规划中 / 执行中 → 🟡<br>已完成 → 🟢 | `workbuddy://chat/<id>` |
+| **Cursor** | `Cursor/User/globalStorage/state.vscdb`（`composerHeaders` + `cursorDiskKV`） | `hasBlockingPendingActions` / `hasPendingPlan` → 🔴<br>`generatingBubbleIds` / 生成中 → 🟡<br>`hasUnreadMessages` / 已完成 → 🟢 | 切到 Cursor 窗口 |
+| **千问办公（QwenWork）** | `QwenWorkCN/data/agents.db`（`chats` / `sub_chats` / `messages` / `task_run_logs`） | 未完成 `AskUserQuestion` / 审批工具调用 → 🔴<br>活跃 `stream_id` / 运行中任务日志 → 🟡<br>回复完成 → 🟢 | 切到千问办公窗口 |
+| **OpenCode** | `~/.local/share/opencode/opencode.db`（兼容旧版 JSON 目录） | 待审批 / `question` 提问工具 → 🔴<br>流式回复 / 工具执行中 → 🟡<br>已完成回复 → 🟢 | 切到 OpenCode / 终端 |
+| **Cline / Roo Code** | VS Code / Cursor `globalStorage/{saoudrizwan.claude-dev,rooveterinaryinc.roo-cline}/tasks/*/ui_messages.json` | `ask`（`tool` / `command` / `followup` / `plan_mode_respond`）→ 🔴<br>`partial` 流式 / 进行中 `say` → 🟡<br>`completion_result` → 🟢 | 切到宿主 VS Code / Cursor |
 
 ---
 

@@ -1015,4 +1015,64 @@ struct MonitorAndStateTests {
         let afterPrune = store.reconcile(observed: [obsOld])
         #expect(afterPrune.isEmpty)
     }
+
+    @Test
+    func newAgentPlatformClassifiersCoverCursorQwenWorkOpenCodeAndCline() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let recent = now.addingTimeInterval(-10)
+
+        // 1. Cursor
+        let curRed = CursorMonitor.classifyComposer(header: ["hasBlockingPendingActions": true], diskData: [:], updatedAt: recent, now: now)
+        if case .needsInput = curRed?.status {} else { Issue.record("Expected Cursor needsInput") }
+        let curRun = CursorMonitor.classifyComposer(header: [:], diskData: ["generatingBubbleIds": ["b1"]], updatedAt: recent, now: now)
+        #expect(curRun?.status == .running)
+        let curDone = CursorMonitor.classifyComposer(header: ["hasUnreadMessages": true], diskData: [:], updatedAt: recent, now: now)
+        if case .completed = curDone?.status {} else { Issue.record("Expected Cursor completed") }
+
+        // 2. QwenWork (千问办公)
+        let qwRed = QwenWorkMonitor.classifySession(
+            streamId: "",
+            isRunLogActive: false,
+            inlineMessagesJSON: nil,
+            latestNormalizedMessage: (role: "assistant", partsJSON: #"[{"type":"tool-AskUserQuestion","toolName":"AskUserQuestion","state":"call"}]"#, metadataJSON: "{}"),
+            updatedAt: recent,
+            now: now
+        )
+        if case .needsInput = qwRed?.status {} else { Issue.record("Expected QwenWork needsInput") }
+        let qwRun = QwenWorkMonitor.classifySession(streamId: "stream-1", isRunLogActive: false, inlineMessagesJSON: nil, latestNormalizedMessage: nil, updatedAt: recent, now: now)
+        #expect(qwRun?.status == .running)
+        let qwDone = QwenWorkMonitor.classifySession(
+            streamId: "",
+            isRunLogActive: false,
+            inlineMessagesJSON: nil,
+            latestNormalizedMessage: (role: "assistant", partsJSON: #"[{"type":"text"}]"#, metadataJSON: #"{"resultSubtype":"success"}"#),
+            updatedAt: recent,
+            now: now
+        )
+        if case .completed = qwDone?.status {} else { Issue.record("Expected QwenWork completed") }
+
+        // 3. OpenCode
+        let ocRed = OpenCodeMonitor.classifyMessage(
+            messageData: ["role": "assistant"],
+            parts: [["type": "tool", "tool": "question", "state": ["status": "running"]]],
+            updatedAt: recent,
+            now: now
+        )
+        if case .needsInput = ocRed?.status {} else { Issue.record("Expected OpenCode needsInput") }
+        let ocDone = OpenCodeMonitor.classifyMessage(
+            messageData: ["role": "assistant", "finish": "stop", "time": ["completed": recent.timeIntervalSince1970]],
+            parts: [],
+            updatedAt: recent,
+            now: now
+        )
+        if case .completed = ocDone?.status {} else { Issue.record("Expected OpenCode completed") }
+
+        // 4. Cline / Roo Code
+        let clineRed = ClineMonitor.classifyUIMessages([["type": "ask", "ask": "command", "ts": recent.timeIntervalSince1970]], fileMtime: recent.timeIntervalSince1970, now: now)
+        if case .needsInput = clineRed?.status {} else { Issue.record("Expected Cline needsInput") }
+        let clineRun = ClineMonitor.classifyUIMessages([["type": "say", "say": "text", "partial": true, "ts": recent.timeIntervalSince1970]], fileMtime: recent.timeIntervalSince1970, now: now)
+        #expect(clineRun?.status == .running)
+        let clineDone = ClineMonitor.classifyUIMessages([["type": "ask", "ask": "completion_result", "ts": recent.timeIntervalSince1970]], fileMtime: recent.timeIntervalSince1970, now: now)
+        if case .completed = clineDone?.status {} else { Issue.record("Expected Cline completed") }
+    }
 }

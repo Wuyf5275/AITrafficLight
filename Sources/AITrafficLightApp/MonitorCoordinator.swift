@@ -66,6 +66,10 @@ public final class MonitorCoordinator: ObservableObject {
     private let codexAXMonitor: CodexAccessibilityMonitor
     private let claudeMonitor: ClaudeMonitor
     private let workBuddyMonitor: WorkBuddyMonitor
+    private let cursorMonitor: CursorMonitor
+    private let qwenWorkMonitor: QwenWorkMonitor
+    private let openCodeMonitor: OpenCodeMonitor
+    private let clineMonitor: ClineMonitor
     private let hookManager: ClaudeHookManager
 
     private enum FrontmostTarget: Equatable {
@@ -73,12 +77,20 @@ public final class MonitorCoordinator: ObservableObject {
         case codex
         case claudeDesktop
         case claudeTerminal
+        case workBuddy
+        case cursor
+        case qwenWork
+        case vscode
 
         var app: AIApp {
             switch self {
             case .antigravity: return .antigravity
             case .codex: return .codex
             case .claudeDesktop, .claudeTerminal: return .claude
+            case .workBuddy: return .workBuddy
+            case .cursor: return .cursor
+            case .qwenWork: return .qwenWork
+            case .vscode: return .cline
             }
         }
     }
@@ -110,6 +122,10 @@ public final class MonitorCoordinator: ObservableObject {
         codexAXMonitor: CodexAccessibilityMonitor = CodexAccessibilityMonitor(),
         claudeMonitor: ClaudeMonitor = ClaudeMonitor(),
         workBuddyMonitor: WorkBuddyMonitor = WorkBuddyMonitor(),
+        cursorMonitor: CursorMonitor = CursorMonitor(),
+        qwenWorkMonitor: QwenWorkMonitor = QwenWorkMonitor(),
+        openCodeMonitor: OpenCodeMonitor = OpenCodeMonitor(),
+        clineMonitor: ClineMonitor = ClineMonitor(),
         hookManager: ClaudeHookManager = ClaudeHookManager()
     ) {
         self.stateStore = stateStore
@@ -118,6 +134,10 @@ public final class MonitorCoordinator: ObservableObject {
         self.codexAXMonitor = codexAXMonitor
         self.claudeMonitor = claudeMonitor
         self.workBuddyMonitor = workBuddyMonitor
+        self.cursorMonitor = cursorMonitor
+        self.qwenWorkMonitor = qwenWorkMonitor
+        self.openCodeMonitor = openCodeMonitor
+        self.clineMonitor = clineMonitor
         self.hookManager = hookManager
         self.isClaudeHookInstalled = hookManager.isInstalled()
 
@@ -322,6 +342,10 @@ public final class MonitorCoordinator: ObservableObject {
         let codexAX = codexAXMonitor
         let claude = claudeMonitor
         let workBuddy = workBuddyMonitor
+        let cursor = cursorMonitor
+        let qwenWork = qwenWorkMonitor
+        let openCode = openCodeMonitor
+        let cline = clineMonitor
         let store = stateStore
 
         pollQueue.async { [weak self] in
@@ -340,6 +364,18 @@ public final class MonitorCoordinator: ObservableObject {
             }
             if allowedApps.contains(.workBuddy) {
                 observed.append(contentsOf: workBuddy.poll(now: now))
+            }
+            if allowedApps.contains(.cursor) {
+                observed.append(contentsOf: cursor.poll(now: now))
+            }
+            if allowedApps.contains(.qwenWork) {
+                observed.append(contentsOf: qwenWork.poll(now: now))
+            }
+            if allowedApps.contains(.openCode) {
+                observed.append(contentsOf: openCode.poll(now: now))
+            }
+            if allowedApps.contains(.cline) {
+                observed.append(contentsOf: cline.poll(now: now))
             }
             let reconciled = store.reconcile(observed: observed)
             let trusted = CodexAccessibilityMonitor.isTrusted()
@@ -499,7 +535,7 @@ public final class MonitorCoordinator: ObservableObject {
             case .claudeDesktop:
                 // Claude Desktop frontmost only considers Desktop sessions (never wipes terminal CLI sessions)
                 return Self.isClaudeDesktopSessionId(task.conversationId)
-            case .antigravity, .codex:
+            case .antigravity, .codex, .workBuddy, .cursor, .qwenWork, .vscode:
                 return true
             }
         }
@@ -636,6 +672,18 @@ public final class MonitorCoordinator: ObservableObject {
         }
         if bundleId == "com.anthropic.claudefordesktop" {
             return .claudeDesktop
+        }
+        if bundleId == "com.tencent.workbuddy.mac" {
+            return .workBuddy
+        }
+        if bundleId == "com.todesktop.230313mzl4w4u92" {
+            return .cursor
+        }
+        if bundleId == "cn.qwenwork.desktop.mac" {
+            return .qwenWork
+        }
+        if bundleId == "com.microsoft.VSCode" || bundleId == "com.microsoft.VSCodeInsiders" {
+            return .vscode
         }
         if Self.isTerminalBundle(bundleId) {
             return .claudeTerminal

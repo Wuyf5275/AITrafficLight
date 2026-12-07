@@ -28,6 +28,18 @@ function classifyFrontmost(processName, windowTitle) {
   if (proc === 'claude' || proc.includes('claude')) {
     return { target: 'claudeDesktop', app: AIApp.claude, windowTitle };
   }
+  if (proc === 'cursor' || proc.includes('cursor')) {
+    return { target: 'cursor', app: AIApp.cursor, windowTitle };
+  }
+  if (proc.includes('qwenwork')) {
+    return { target: 'qwenWork', app: AIApp.qwenWork, windowTitle };
+  }
+  if (proc === 'opencode' || proc.includes('opencode')) {
+    return { target: 'openCode', app: AIApp.openCode, windowTitle };
+  }
+  if (proc === 'code' || proc === 'code - insiders') {
+    return { target: 'vscode', app: AIApp.cline, windowTitle };
+  }
   if (WINDOWS_TERMINALS.has(proc)) {
     return { target: 'claudeTerminal', app: AIApp.claude, windowTitle };
   }

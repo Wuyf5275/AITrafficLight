@@ -41,7 +41,7 @@ public enum AppJumper {
             guard let encoded = id.addingPercentEncoding(withAllowedCharacters: segmentCharacters) else { return nil }
             return URL(string: "workbuddy://chat/\(encoded)")
 
-        case .antigravity:
+        case .antigravity, .cursor, .qwenWork, .openCode, .cline:
             return nil
         }
     }
@@ -92,6 +92,67 @@ public enum AppJumper {
             let bundleID = "com.tencent.workbuddy.mac"
             let running = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == bundleID })
             let path = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)?.path ?? "/Applications/WorkBuddy.app"
+            activateApp(runningApp: running, bundlePaths: [path])
+
+        case .cursor:
+            let bundleID = "com.todesktop.230313mzl4w4u92"
+            let running = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == bundleID })
+            let path = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)?.path ?? "/Applications/Cursor.app"
+            activateApp(runningApp: running, bundlePaths: [path])
+
+        case .qwenWork:
+            let bundleID = "cn.qwenwork.desktop.mac"
+            let running = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == bundleID })
+            let path = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)?.path ?? "/Applications/QwenWorkCN.app"
+            activateApp(runningApp: running, bundlePaths: [path])
+
+        case .openCode:
+            let desktopBundleIds = ["ai.opencode.desktop", "dev.opencode.desktop", "sh.opencode.desktop"]
+            if let running = NSWorkspace.shared.runningApplications.first(where: { app in
+                guard let bid = app.bundleIdentifier else { return false }
+                return desktopBundleIds.contains(bid) || bid.lowercased().contains("opencode")
+            }) {
+                activateApp(runningApp: running, bundlePaths: [])
+                return
+            }
+            if FileManager.default.fileExists(atPath: "/Applications/OpenCode.app") {
+                activateApp(runningApp: nil, bundlePaths: ["/Applications/OpenCode.app"])
+                return
+            }
+            // Fallback to active terminal emulator for OpenCode CLI sessions
+            let terminalIds = [
+                "com.mitchellh.ghostty",
+                "dev.warp.Warp-Stable",
+                "com.googlecode.iterm2",
+                "net.kovidgoyal.kitty",
+                "org.alacritty",
+                "com.apple.Terminal"
+            ]
+            if let term = NSWorkspace.shared.runningApplications.first(where: { app in
+                guard let bid = app.bundleIdentifier else { return false }
+                return terminalIds.contains(bid)
+            }) {
+                activateApp(runningApp: term, bundlePaths: [])
+            }
+
+        case .cline:
+            // conversationId carries host prefix: "code:...", "cursor:...", "code-insiders:..."
+            let hostPrefix = task.conversationId.split(separator: ":").first.map(String.init) ?? "code"
+            let targetBundleID: String
+            let fallbackPath: String
+            switch hostPrefix {
+            case "cursor":
+                targetBundleID = "com.todesktop.230313mzl4w4u92"
+                fallbackPath = "/Applications/Cursor.app"
+            case "code-insiders":
+                targetBundleID = "com.microsoft.VSCodeInsiders"
+                fallbackPath = "/Applications/Visual Studio Code - Insiders.app"
+            default:
+                targetBundleID = "com.microsoft.VSCode"
+                fallbackPath = "/Applications/Visual Studio Code.app"
+            }
+            let running = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == targetBundleID })
+            let path = NSWorkspace.shared.urlForApplication(withBundleIdentifier: targetBundleID)?.path ?? fallbackPath
             activateApp(runningApp: running, bundlePaths: [path])
 
         case .antigravity:

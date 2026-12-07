@@ -9,17 +9,21 @@ if CommandLine.arguments.contains("--dump-once") {
     let codex = CodexAccessibilityMonitor().poll(existingCodexConversations: codexLocal, now: now)
     let claude = ClaudeMonitor().poll(now: now)
     let workBuddy = WorkBuddyMonitor().poll(now: now)
+    let cursor = CursorMonitor().poll(now: now)
+    let qwenWork = QwenWorkMonitor().poll(now: now)
+    let openCode = OpenCodeMonitor().poll(now: now)
+    let cline = ClineMonitor().poll(now: now)
 
     let tempStoreURL = FileManager.default.temporaryDirectory
         .appendingPathComponent("ainotchisland-dump-\(UUID().uuidString).json")
     let storeURL = StateStore.defaultStorageURL()
     let store = StateStore(storageURL: FileManager.default.fileExists(atPath: storeURL.path) ? storeURL : tempStoreURL,
                            initialNow: now.addingTimeInterval(-3600))
-    let tasks = store.reconcile(observed: agy + codex + claude + workBuddy)
+    let tasks = store.reconcile(observed: agy + codex + claude + workBuddy + cursor + qwenWork + openCode + cline)
     try? FileManager.default.removeItem(at: tempStoreURL)
 
     print("=== Observed Raw Counts ===")
-    print("Antigravity: \(agy.count), Codex: \(codex.count), Claude: \(claude.count), WorkBuddy: \(workBuddy.count)")
+    print("Antigravity: \(agy.count), Codex: \(codex.count), Claude: \(claude.count), WorkBuddy: \(workBuddy.count), Cursor: \(cursor.count), QwenWork: \(qwenWork.count), OpenCode: \(openCode.count), Cline: \(cline.count)")
     print("=== Reconciled Island Tasks (\(tasks.count)) ===")
     for t in tasks.prefix(30) {
         print("[\(t.state.rawValue.uppercased())] [\(t.app.displayName)] \(t.title) | \(t.subtitle) | id=\(t.conversationId)")

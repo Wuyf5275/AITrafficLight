@@ -96,11 +96,33 @@ async function jumpToTask(task, openExternal) {
       } else {
         focusWindowsProcess(['windowsterminal', 'pwsh', 'powershell', 'cmd', 'claude'], task.projectName || task.title);
       }
+    } else if (task.app === AIApp.cursor) {
+      focusWindowsProcess(['cursor'], task.projectName || task.title);
+    } else if (task.app === AIApp.qwenWork) {
+      focusWindowsProcess(['qwenworkcn', 'qwenwork'], task.title);
+    } else if (task.app === AIApp.openCode) {
+      focusWindowsProcess(['opencode', 'windowsterminal', 'pwsh', 'powershell', 'wezterm-gui'], task.projectName || task.title);
+    } else if (task.app === AIApp.cline) {
+      const host = String(task.conversationId || '').split(':')[0];
+      if (host === 'cursor') {
+        focusWindowsProcess(['cursor'], task.title);
+      } else if (host === 'code-insiders') {
+        focusWindowsProcess(['code - insiders', 'code'], task.title);
+      } else {
+        focusWindowsProcess(['code'], task.title);
+      }
     }
   } else if (process.platform === 'darwin') {
     if (task.app === AIApp.antigravity) focusMacApp(['Antigravity']);
     else if (task.app === AIApp.codex) focusMacApp(['Codex']);
     else if (task.app === AIApp.claude) focusMacApp(['Claude']);
+    else if (task.app === AIApp.cursor) focusMacApp(['Cursor']);
+    else if (task.app === AIApp.qwenWork) focusMacApp(['QwenWorkCN']);
+    else if (task.app === AIApp.openCode) focusMacApp(['OpenCode', 'Ghostty', 'Warp', 'iTerm', 'Terminal']);
+    else if (task.app === AIApp.cline) {
+      const host = String(task.conversationId || '').split(':')[0];
+      focusMacApp([host === 'cursor' ? 'Cursor' : 'Visual Studio Code']);
+    }
   }
 }
 

@@ -13,6 +13,10 @@ const { StateStore } = require('../src/core/stateStore');
 const { AntigravityMonitor } = require('../src/core/antigravityMonitor');
 const { CodexMonitor } = require('../src/core/codexMonitor');
 const { ClaudeMonitor } = require('../src/core/claudeMonitor');
+const { CursorMonitor } = require('../src/core/cursorMonitor');
+const { QwenWorkMonitor } = require('../src/core/qwenWorkMonitor');
+const { OpenCodeMonitor } = require('../src/core/openCodeMonitor');
+const { ClineMonitor } = require('../src/core/clineMonitor');
 const { ClaudeHookManager } = require('../src/core/claudeHookManager');
 const { deepLinkURL } = require('../src/core/appJumper');
 const { classifyFrontmost, isClaudeDesktopSessionId, tasksMatchingWindowTitle } = require('../src/core/autoReadWatcher');
@@ -219,10 +223,166 @@ test('AppJumper and AutoReadWatcher routing on Windows', () => {
   assert.equal(classifyFrontmost('WindowsTerminal', 'claude — AINotchIsland').target, 'claudeTerminal');
   assert.equal(classifyFrontmost('Claude', 'Claude').target, 'claudeDesktop');
   assert.equal(classifyFrontmost('Antigravity', 'Antigravity').target, 'antigravity');
+  assert.equal(classifyFrontmost('Cursor', 'Cursor').target, 'cursor');
+  assert.equal(classifyFrontmost('QwenWorkCN', '千问办公').target, 'qwenWork');
+  assert.equal(classifyFrontmost('Code', 'Visual Studio Code').target, 'vscode');
   assert.equal(isClaudeDesktopSessionId('local_123'), true);
   assert.equal(isClaudeDesktopSessionId('5db9a090-a7fb-46b9-9afe-500f2ac5e42b'), false);
   assert.equal(
     tasksMatchingWindowTitle([{ title: 'Fix Auth Flow', projectName: 'AINotchIsland' }], 'PowerShell - AINotchIsland').length,
     1
   );
+});
+
+test('CursorMonitor detects blocking approval, running generation, completed unread, and skips subagents', () => {
+  const dir = makeTempDir();
+  try {
+    const dbPath = path.join(dir, 'state.vscdb');
+    const db = new DatabaseSync(dbPath);
+    const nowMs = Date.UTC(2026, 11, 7, 12, 0, 0);
+    db.exec(`
+      CREATE TABLE composerHeaders (
+        composerId TEXT PRIMARY KEY,
+        workspaceId TEXT,
+        createdAt INTEGER,
+        lastUpdatedAt INTEGER,
+        isArchived INTEGER,
+        isSubagent INTEGER,
+        value TEXT
+      );
+      CREATE TABLE cursorDiskKV (key TEXT PRIMARY KEY, value TEXT);
+    `);
+    const insH = db.prepare('INSERT INTO composerHeaders VALUES (?, ?, ?, ?, ?, ?, ?)');
+    const insKV = db.prepare('INSERT INTO cursorDiskKV VALUES (?, ?)');
+
+    insH.run('c-red', 'ws1', nowMs - 60000, nowMs - 10000, 0, 0, JSON.stringify({ name: 'Refactor DB', hasBlockingPendingActions: true }));
+    insH.run('c-run', 'ws1', nowMs - 60000, nowMs - 5000, 0, 0, JSON.stringify({ name: 'Build UI' }));
+    insKV.run('composerData:c-run', JSON.stringify({ status: 'running', generatingBubbleIds: ['b1'] }));
+    insH.run('c-done', 'ws1', nowMs - 60000, nowMs - 20000, 0, 0, JSON.stringify({ name: 'Fix tests', hasUnreadMessages: true }));
+    insH.run('c-sub', 'ws1', nowMs - 60000, nowMs - 5000, 0, 1, JSON.stringify({ name: 'Subagent', hasBlockingPendingActions: true }));
+    db.close();
+
+    const monitor = new CursorMonitor({ stateDatabasePath: dbPath });
+    const observed = monitor.poll(new Date(nowMs));
+    assert.equal(observed.length, 3);
+    assert.equal(observed.find((o) => o.conversationId === 'c-red').rawStatus.type, 'needsInput');
+    assert.equal(observed.find((o) => o.conversationId === 'c-run').rawStatus.type, 'running');
+    assert.equal(observed.find((o) => o.conversationId === 'c-done').rawStatus.type, 'completed');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('QwenWorkMonitor reads chats/sub_chats/messages for approval, streaming run, and completion', () => {
+  const dir = makeTempDir();
+  try {
+    const dbPath = path.join(dir, 'agents.db');
+    const db = new DatabaseSync(dbPath);
+    const nowSec = Math.floor(Date.UTC(2026, 11, 7, 12, 0, 0) / 1000);
+    db.exec(`
+      CREATE TABLE chats (id TEXT PRIMARY KEY, name TEXT, created_at INTEGER, updated_at INTEGER, archived_at INTEGER, deleted_at INTEGER, worktree_path TEXT);
+      CREATE TABLE sub_chats (id TEXT PRIMARY KEY, chat_id TEXT, name TEXT, stream_id TEXT, messages TEXT, created_at INTEGER, updated_at INTEGER);
+      CREATE TABLE messages (id TEXT PRIMARY KEY, sub_chat_id TEXT, sequence INTEGER, role TEXT, parts TEXT, metadata TEXT, updated_at INTEGER);
+      CREATE TABLE task_run_logs (id TEXT PRIMARY KEY, chat_id TEXT, sub_chat_id TEXT, run_at INTEGER, status TEXT);
+    `);
+    db.prepare('INSERT INTO chats VALUES (?, ?, ?, ?, NULL, NULL, ?)').run('chat-1', '季度总结PPT', nowSec - 60, nowSec - 10, '/tmp/office');
+    db.prepare('INSERT INTO sub_chats VALUES (?, ?, ?, ?, ?, ?, ?)').run('sc-1', 'chat-1', 'sub', '', '[]', nowSec - 60, nowSec - 10);
+    db.prepare('INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+      'm-1', 'sc-1', 1, 'assistant',
+      JSON.stringify([{ type: 'tool-AskUserQuestion', toolName: 'AskUserQuestion', state: 'call' }]),
+      '{}', nowSec - 10
+    );
+
+    db.prepare('INSERT INTO chats VALUES (?, ?, ?, ?, NULL, NULL, ?)').run('chat-2', '周报整理', nowSec - 60, nowSec - 8, null);
+    db.prepare('INSERT INTO sub_chats VALUES (?, ?, ?, ?, ?, ?, ?)').run('sc-2', 'chat-2', 'sub', 'stream-xyz', '[]', nowSec - 60, nowSec - 8);
+
+    db.prepare('INSERT INTO chats VALUES (?, ?, ?, ?, NULL, NULL, ?)').run('chat-3', '合同审阅', nowSec - 120, nowSec - 30, null);
+    db.prepare('INSERT INTO sub_chats VALUES (?, ?, ?, ?, ?, ?, ?)').run('sc-3', 'chat-3', 'sub', '', '[]', nowSec - 120, nowSec - 30);
+    db.prepare('INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+      'm-3', 'sc-3', 1, 'assistant',
+      JSON.stringify([{ type: 'text', text: '已审阅完成' }]),
+      JSON.stringify({ resultSubtype: 'success' }), nowSec - 30
+    );
+    db.close();
+
+    const monitor = new QwenWorkMonitor({ databasePath: dbPath });
+    const observed = monitor.poll(new Date(nowSec * 1000));
+    assert.equal(observed.length, 3);
+    assert.equal(observed.find((o) => o.conversationId === 'chat-1').rawStatus.type, 'needsInput');
+    assert.equal(observed.find((o) => o.conversationId === 'chat-2').rawStatus.type, 'running');
+    assert.equal(observed.find((o) => o.conversationId === 'chat-3').rawStatus.type, 'completed');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('OpenCodeMonitor reads opencode.db sessions, filters subagents, and classifies running/waiting/completed', () => {
+  const dir = makeTempDir();
+  try {
+    const dbPath = path.join(dir, 'opencode.db');
+    const db = new DatabaseSync(dbPath);
+    const nowMs = Date.UTC(2026, 11, 7, 12, 0, 0);
+    db.exec(`
+      CREATE TABLE session (id TEXT PRIMARY KEY, title TEXT, directory TEXT, time_created INTEGER, time_updated INTEGER, parent_id TEXT);
+      CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, data TEXT, time_created INTEGER, time_updated INTEGER);
+      CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, data TEXT, time_created INTEGER);
+    `);
+    db.prepare('INSERT INTO session VALUES (?, ?, ?, ?, ?, ?)').run('ses_wait', 'Ask user', '/tmp/proj', nowMs - 20000, nowMs - 5000, null);
+    db.prepare('INSERT INTO message VALUES (?, ?, ?, ?, ?)').run('msg_1', 'ses_wait', JSON.stringify({ role: 'assistant' }), nowMs - 5000, nowMs - 5000);
+    db.prepare('INSERT INTO part VALUES (?, ?, ?, ?)').run('part_1', 'msg_1', JSON.stringify({ type: 'tool', tool: 'question', state: { status: 'running' } }), nowMs - 5000);
+
+    db.prepare('INSERT INTO session VALUES (?, ?, ?, ?, ?, ?)').run('ses_done', 'Refactor API', '/tmp/proj', nowMs - 40000, nowMs - 15000, '');
+    db.prepare('INSERT INTO message VALUES (?, ?, ?, ?, ?)').run('msg_2', 'ses_done', JSON.stringify({ role: 'assistant', finish: 'stop', time: { completed: nowMs - 15000 } }), nowMs - 15000, nowMs - 15000);
+
+    db.prepare('INSERT INTO session VALUES (?, ?, ?, ?, ?, ?)').run('ses_child', 'Subagent', '/tmp/proj', nowMs - 10000, nowMs - 2000, 'ses_wait');
+    db.close();
+
+    const monitor = new OpenCodeMonitor({ baseDirs: [dir] });
+    const observed = monitor.poll(new Date(nowMs));
+    assert.equal(observed.length, 2);
+    assert.equal(observed.find((o) => o.conversationId === 'ses_wait').rawStatus.type, 'needsInput');
+    assert.equal(observed.find((o) => o.conversationId === 'ses_done').rawStatus.type, 'completed');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ClineMonitor classifies ask/tool red, partial yellow, and completion_result green across Cline & Roo Code', () => {
+  const dir = makeTempDir();
+  try {
+    const clineRoot = path.join(dir, 'saoudrizwan.claude-dev');
+    const t1 = path.join(clineRoot, 'tasks', '1001');
+    const t2 = path.join(clineRoot, 'tasks', '1002');
+    const t3 = path.join(clineRoot, 'tasks', '1003');
+    fs.mkdirSync(t1, { recursive: true });
+    fs.mkdirSync(t2, { recursive: true });
+    fs.mkdirSync(t3, { recursive: true });
+
+    const nowMs = Date.now();
+    fs.writeFileSync(path.join(t1, 'ui_messages.json'), JSON.stringify([
+      { ts: nowMs - 15000, type: 'say', say: 'task', text: 'Write unit tests' },
+      { ts: nowMs - 5000, type: 'ask', ask: 'command', text: 'npm test' },
+    ]));
+    fs.writeFileSync(path.join(t2, 'ui_messages.json'), JSON.stringify([
+      { ts: nowMs - 12000, type: 'say', say: 'task', text: 'Refactor router' },
+      { ts: nowMs - 2000, type: 'say', say: 'text', text: 'Working...', partial: true },
+    ]));
+    fs.writeFileSync(path.join(t3, 'ui_messages.json'), JSON.stringify([
+      { ts: nowMs - 30000, type: 'say', say: 'task', text: 'Fix CSS' },
+      { ts: nowMs - 10000, type: 'ask', ask: 'completion_result', text: 'All done!' },
+    ]));
+    const past = new Date(nowMs - 10000);
+    fs.utimesSync(path.join(t3, 'ui_messages.json'), past, past);
+
+    const monitor = new ClineMonitor({
+      roots: [{ hostId: 'code', flavorName: 'Cline', rootDir: clineRoot }],
+    });
+    const observed = monitor.poll(new Date(nowMs));
+    assert.equal(observed.length, 3);
+    assert.equal(observed.find((o) => o.conversationId.endsWith(':1001')).rawStatus.type, 'needsInput');
+    assert.equal(observed.find((o) => o.conversationId.endsWith(':1002')).rawStatus.type, 'running');
+    assert.equal(observed.find((o) => o.conversationId.endsWith(':1003')).rawStatus.type, 'completed');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

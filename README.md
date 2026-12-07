@@ -2,7 +2,7 @@
 
 # 🏝️ AINotchIsland (Dynamic Island Edition for AITrafficLight)
 
-> A cross-app AI conversation status monitor for **macOS (native SwiftUI)** and **Windows 10/11 (`windows/` Electron app)** — turn your background **Gemini (Antigravity)**, **Codex (local & Cloud)**, **Claude Code**, and **Tencent WorkBuddy** sessions into an Apple-style **Dynamic Island** with 5 switchable full-body animated companions.
+> A cross-app AI conversation status monitor for **macOS (native SwiftUI)** and **Windows 10/11 (`windows/` Electron app)** — turn your background **Gemini (Antigravity)**, **Codex (local & Cloud)**, **Claude Code**, **Cursor**, **QwenWork (千问办公)**, **OpenCode**, **Cline / Roo Code**, and **Tencent WorkBuddy** sessions into an Apple-style **Dynamic Island** with 5 switchable full-body animated companions and per-platform monitoring toggles (default all-in).
 
 Built on top of [Wuyf5275/AITrafficLight](https://github.com/Wuyf5275/AITrafficLight) (MIT License), keeping 100% of its rock-solid local read-only monitoring & security hardening core while reimagining the UI as a unified frosted-glass Dynamic Island with custom multi-frame desktop companions.
 
@@ -44,6 +44,10 @@ Switch instantly from the expanded island strip or menu bar. Every companion ani
 | **Codex Desktop** | `~/.codex/state_*.sqlite`<br>`~/.codex/sessions/**/rollout-*.jsonl`<br>Optional macOS Accessibility (`AXUIElement`) | `task_started` / tool calls / `commentary` → 🟡<br>`request_user_input*` / approval / Cloud sidebar `需要用户输入` → 🔴<br>Settled `task_complete` / Cloud completion → 🟢 | `codex://threads/<id>`<br>Direct sidebar AX click for Cloud (`☁️`) / fallback |
 | **Claude Code Desktop** | `~/.claude/projects/*/*.jsonl`<br>Optional real-time hook stream | `UserPromptSubmit` / `PostToolUse` / `tool_use` → 🟡<br>`PermissionRequest` / `AskUserQuestion` / `ExitPlanMode` → 🔴<br>`Stop` / `end_turn` → 🟢 | `claude://resume?session=<uuid>`<br>`claude://code/continue?session=<local_id>`<br>`claude://code/needs-input?session=<local_id>` |
 | **Tencent WorkBuddy** | `~/.workbuddy/workbuddy.db` | Waiting for input after session activity → 🔴<br>Planning / working → 🟡<br>Completed → 🟢 | `workbuddy://chat/<id>` |
+| **Cursor** | `Cursor/User/globalStorage/state.vscdb` (`composerHeaders` + `cursorDiskKV`) | `hasBlockingPendingActions` / `hasPendingPlan` → 🔴<br>`generatingBubbleIds` / active generation → 🟡<br>`hasUnreadMessages` / completed → 🟢 | Focus Cursor window |
+| **QwenWork (千问办公)** | `QwenWorkCN/data/agents.db` (`chats` / `sub_chats` / `messages` / `task_run_logs`) | Pending `AskUserQuestion` / approval tool parts → 🔴<br>Active `stream_id` / running task log → 🟡<br>Finished assistant turn → 🟢 | Focus QwenWorkCN window |
+| **OpenCode** | `~/.local/share/opencode/opencode.db` (with legacy JSON storage fallback) | Pending `question` / permission tool parts → 🔴<br>Streaming / pending tool calls → 🟡<br>Completed assistant message → 🟢 | Focus OpenCode / Terminal |
+| **Cline / Roo Code** | VS Code / Cursor `globalStorage/{saoudrizwan.claude-dev,rooveterinaryinc.roo-cline}/tasks/*/ui_messages.json` | `ask` (`tool` / `command` / `followup` / `plan_mode_respond`) → 🔴<br>`partial` / active `say` → 🟡<br>`completion_result` → 🟢 | Focus host VS Code / Cursor |
 
 ---
 

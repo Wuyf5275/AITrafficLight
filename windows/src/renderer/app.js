@@ -46,9 +46,13 @@
     autoReadGreen: true,
     disabledApps: [],
     supportedApps: [
-      { id: 'antigravity', label: 'Gemini (Antigravity)', shortTag: 'Gemini', color: '#8cb8ff' },
+      { id: 'antigravity', label: 'Gemini (AGY)', shortTag: 'Gemini', color: '#8cb8ff' },
       { id: 'codex', label: 'Codex (GPT)', shortTag: 'Codex', color: '#56f0e0' },
       { id: 'claude', label: 'Claude Code', shortTag: 'Claude', color: '#ffb984' },
+      { id: 'cursor', label: 'Cursor', shortTag: 'Cursor', color: '#b38fff' },
+      { id: 'qwenwork', label: '千问办公', shortTag: '千问办公', color: '#61adff' },
+      { id: 'opencode', label: 'OpenCode', shortTag: 'OpenCode', color: '#52e0a8' },
+      { id: 'cline', label: 'Cline / Roo', shortTag: 'Cline/Roo', color: '#ff80b8' },
     ],
   };
 
@@ -236,9 +240,13 @@
     return Array.isArray(state.supportedApps) && state.supportedApps.length > 0
       ? state.supportedApps
       : [
-          { id: 'antigravity', label: 'Gemini (Antigravity)', shortTag: 'Gemini', color: '#8cb8ff' },
+          { id: 'antigravity', label: 'Gemini (AGY)', shortTag: 'Gemini', color: '#8cb8ff' },
           { id: 'codex', label: 'Codex (GPT)', shortTag: 'Codex', color: '#56f0e0' },
           { id: 'claude', label: 'Claude Code', shortTag: 'Claude', color: '#ffb984' },
+          { id: 'cursor', label: 'Cursor', shortTag: 'Cursor', color: '#b38fff' },
+          { id: 'qwenwork', label: '千问办公', shortTag: '千问办公', color: '#61adff' },
+          { id: 'opencode', label: 'OpenCode', shortTag: 'OpenCode', color: '#52e0a8' },
+          { id: 'cline', label: 'Cline / Roo', shortTag: 'Cline/Roo', color: '#ff80b8' },
         ];
   }
 
@@ -286,6 +294,8 @@
     sep.className = 'platform-pop-divider';
     platformPopoverEl.appendChild(sep);
 
+    const grid = document.createElement('div');
+    grid.className = 'platform-pop-grid';
     for (const appInfo of apps) {
       const enabled = !disabled.has(appInfo.id);
       const row = document.createElement('button');
@@ -296,8 +306,9 @@
         isPinnedOpen = true;
         api.toggleAppEnabled(appInfo.id);
       });
-      platformPopoverEl.appendChild(row);
+      grid.appendChild(row);
     }
+    platformPopoverEl.appendChild(grid);
   }
 
   function renderFilters(counts) {
@@ -356,7 +367,15 @@
       return;
     }
 
-    const appLabels = { antigravity: 'Gemini', codex: 'Codex', claude: 'Claude' };
+    const appLabels = {
+      antigravity: 'Gemini',
+      codex: 'Codex',
+      claude: 'Claude',
+      cursor: 'Cursor',
+      qwenwork: '千问办公',
+      opencode: 'OpenCode',
+      cline: 'Cline/Roo',
+    };
 
     for (const task of filtered) {
       const card = document.createElement('div');

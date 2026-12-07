@@ -5,6 +5,10 @@ const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, nativeImage } = 
 const { AntigravityMonitor } = require('../core/antigravityMonitor');
 const { CodexMonitor } = require('../core/codexMonitor');
 const { ClaudeMonitor } = require('../core/claudeMonitor');
+const { CursorMonitor } = require('../core/cursorMonitor');
+const { QwenWorkMonitor } = require('../core/qwenWorkMonitor');
+const { OpenCodeMonitor } = require('../core/openCodeMonitor');
+const { ClineMonitor } = require('../core/clineMonitor');
 const { ClaudeHookManager } = require('../core/claudeHookManager');
 const { StateStore } = require('../core/stateStore');
 const { jumpToTask } = require('../core/appJumper');
@@ -28,9 +32,13 @@ const THEMES = [
 ];
 
 const SUPPORTED_APPS = [
-  { id: 'antigravity', label: 'Gemini (Antigravity)', shortTag: 'Gemini', color: '#8cb8ff' },
+  { id: 'antigravity', label: 'Gemini (AGY)', shortTag: 'Gemini', color: '#8cb8ff' },
   { id: 'codex', label: 'Codex (GPT)', shortTag: 'Codex', color: '#56f0e0' },
   { id: 'claude', label: 'Claude Code', shortTag: 'Claude', color: '#ffb984' },
+  { id: 'cursor', label: 'Cursor', shortTag: 'Cursor', color: '#b38fff' },
+  { id: 'qwenwork', label: '千问办公', shortTag: '千问办公', color: '#61adff' },
+  { id: 'opencode', label: 'OpenCode', shortTag: 'OpenCode', color: '#52e0a8' },
+  { id: 'cline', label: 'Cline / Roo', shortTag: 'Cline/Roo', color: '#ff80b8' },
 ];
 
 const PREVIEW_MOODS = [
@@ -58,6 +66,10 @@ let hookManager;
 let antigravityMonitor;
 let codexMonitor;
 let claudeMonitor;
+let cursorMonitor;
+let qwenWorkMonitor;
+let openCodeMonitor;
+let clineMonitor;
 
 const runtime = {
   tasks: [],
@@ -457,6 +469,10 @@ async function refreshNow() {
     if (enabledApps.has('antigravity')) observed.push(...antigravityMonitor.poll(now));
     if (enabledApps.has('codex')) observed.push(...codexMonitor.poll(now));
     if (enabledApps.has('claude')) observed.push(...claudeMonitor.poll(now));
+    if (enabledApps.has('cursor')) observed.push(...cursorMonitor.poll(now));
+    if (enabledApps.has('qwenwork')) observed.push(...qwenWorkMonitor.poll(now));
+    if (enabledApps.has('opencode')) observed.push(...openCodeMonitor.poll(now));
+    if (enabledApps.has('cline')) observed.push(...clineMonitor.poll(now));
     const reconciled = stateStore.reconcile(observed);
 
     if (runtime.stateEpoch !== pollEpoch) {
@@ -942,6 +958,10 @@ app.whenReady().then(() => {
   antigravityMonitor = new AntigravityMonitor();
   codexMonitor = new CodexMonitor();
   claudeMonitor = new ClaudeMonitor({ hookEventsPath: hookManager.hookEventsPath });
+  cursorMonitor = new CursorMonitor();
+  qwenWorkMonitor = new QwenWorkMonitor();
+  openCodeMonitor = new OpenCodeMonitor();
+  clineMonitor = new ClineMonitor();
 
   runtime.isClaudeHookInstalled = hookManager.isInstalled();
   runtime.floatingAnchorTopCenter = prefsStore.getAll().floatingTopCenter || getDefaultFloatingTopCenter();

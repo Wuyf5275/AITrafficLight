@@ -153,11 +153,11 @@ public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
             return parts.joined(separator: " · ")
         }
         switch self {
-        case .minimalCat: return "点我摸摸头 · 监控 Gemini / Codex / Claude / WorkBuddy"
-        case .pixelPet: return "点我干杯互动 · 监控 Gemini / Codex / Claude / WorkBuddy"
-        case .mochiGhost: return "点我亮星芒 · 监控 Gemini / Codex / Claude / WorkBuddy"
-        case .appleAura: return "点我干杯互动 · 监控 Gemini / Codex / Claude / WorkBuddy"
-        case .deepseekWhale: return "点我投喂互动 · 监控 Gemini / Codex / Claude / WorkBuddy"
+        case .minimalCat: return "点我摸摸头 · 支持 8 大 AI Agent 平台监控"
+        case .pixelPet: return "点我干杯互动 · 支持 8 大 AI Agent 平台监控"
+        case .mochiGhost: return "点我亮星芒 · 支持 8 大 AI Agent 平台监控"
+        case .appleAura: return "点我干杯互动 · 支持 8 大 AI Agent 平台监控"
+        case .deepseekWhale: return "点我投喂互动 · 支持 8 大 AI Agent 平台监控"
         }
     }
 
