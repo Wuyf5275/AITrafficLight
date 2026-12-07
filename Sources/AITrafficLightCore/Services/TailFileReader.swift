@@ -9,11 +9,29 @@ public final class TailFileReader: @unchecked Sendable {
         let isHead: Bool
     }
 
-    private let lock = NSLock()
-    private var cache: [CacheKey: [String]] = [:]
-    private let maxCachedFiles = 200
+    private struct CacheEntry {
+        let lines: [String]
+        let estimatedBytes: Int
+        var lastAccessTick: UInt64
+    }
 
-    public init() {}
+    private let lock = NSLock()
+    private var cache: [CacheKey: CacheEntry] = [:]
+    private var totalCachedBytes: Int = 0
+    private var accessCounter: UInt64 = 0
+    private let maxCachedFiles: Int
+    private let maxCachedBytes: Int
+
+    public init(maxCachedFiles: Int = 128, maxCachedBytes: Int = 24 * 1024 * 1024) {
+        self.maxCachedFiles = max(1, maxCachedFiles)
+        self.maxCachedBytes = max(1024, maxCachedBytes)
+    }
+
+    public var currentCachedBytes: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return totalCachedBytes
+    }
 
     public func readTailLines(atPath path: String, maxBytes: UInt64 = 65_536) -> (lines: [String], mtime: TimeInterval?) {
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: path) else {
@@ -60,9 +78,12 @@ public final class TailFileReader: @unchecked Sendable {
         let key = CacheKey(path: path, mtime: mtime, size: size, maxBytes: effectiveMaxBytes, isHead: false)
 
         lock.lock()
-        if let cached = cache[key] {
+        if var cached = cache[key] {
+            accessCounter &+= 1
+            cached.lastAccessTick = accessCounter
+            cache[key] = cached
             lock.unlock()
-            return (cached, mtime)
+            return (cached.lines, mtime)
         }
         lock.unlock()
 
@@ -87,29 +108,39 @@ public final class TailFileReader: @unchecked Sendable {
             return ([], mtime)
         }
 
-        // Drop potentially truncated partial first line BEFORE UTF-8 decoding so a mid-multibyte-character
-        // seek offset never corrupts valid UTF-8 characters in the rest of the chunk.
-        let slice: Data
+        // Slice past the first newline at byte level BEFORE UTF-8 decoding so seeking into
+        // the middle of a multi-byte UTF-8 sequence does not corrupt the remaining lines.
+        var slice = data
+        var droppedPartialFirstLine = false
         if offset > 0 {
             if let firstNL = data.firstIndex(of: 0x0A) {
-                let nextIdx = data.index(after: firstNL)
-                slice = nextIdx < data.endIndex ? data[nextIdx...] : Data()
-            } else {
-                slice = Data()
+                slice = data[data.index(after: firstNL)...]
+                droppedPartialFirstLine = true
             }
-        } else {
-            slice = data
         }
 
-        let rawText = String(decoding: slice, as: UTF8.self)
-        let lines = rawText.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
-
-        lock.lock()
-        if cache.count >= maxCachedFiles {
-            cache.removeAll(keepingCapacity: true)
+        let rawText = String(data: slice, encoding: .utf8) ?? String(decoding: slice, as: UTF8.self)
+        var lines = rawText.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+        if offset > 0, !droppedPartialFirstLine, !lines.isEmpty {
+            lines.removeFirst()
         }
-        cache[key] = lines
-        lock.unlock()
+
+        let entryBytes = slice.count
+        if entryBytes <= maxCachedBytes / 2 {
+            lock.lock()
+            accessCounter &+= 1
+            if let existing = cache[key] {
+                totalCachedBytes = max(0, totalCachedBytes - existing.estimatedBytes)
+            }
+            while (totalCachedBytes + entryBytes > maxCachedBytes || cache.count >= maxCachedFiles),
+                  let victim = cache.min(by: { $0.value.lastAccessTick < $1.value.lastAccessTick }) {
+                totalCachedBytes = max(0, totalCachedBytes - victim.value.estimatedBytes)
+                cache.removeValue(forKey: victim.key)
+            }
+            cache[key] = CacheEntry(lines: lines, estimatedBytes: entryBytes, lastAccessTick: accessCounter)
+            totalCachedBytes += entryBytes
+            lock.unlock()
+        }
 
         return (lines, mtime)
     }
@@ -125,9 +156,12 @@ public final class TailFileReader: @unchecked Sendable {
         let key = CacheKey(path: path, mtime: mtime, size: size, maxBytes: min(cap, max(size, 1)), isHead: true)
 
         lock.lock()
-        if let cached = cache[key] {
+        if var cached = cache[key] {
+            accessCounter &+= 1
+            cached.lastAccessTick = accessCounter
+            cache[key] = cached
             lock.unlock()
-            return cached
+            return cached.lines
         }
         lock.unlock()
 
@@ -137,28 +171,36 @@ public final class TailFileReader: @unchecked Sendable {
         defer { try? handle.close() }
         let data = (try? handle.read(upToCount: maxBytes)) ?? Data()
 
-        // Drop potentially truncated trailing line BEFORE UTF-8 decoding so a mid-character boundary
-        // at byte `maxBytes` never turns earlier Chinese titles into mojibake.
-        let slice: Data
-        if data.count == maxBytes, size > cap {
-            if let lastNL = data.lastIndex(of: 0x0A) {
-                slice = data[..<lastNL]
-            } else {
-                slice = data
+        // Trim incomplete trailing line at byte level BEFORE UTF-8 decoding.
+        var slice = data
+        var trimmedPartialLast = false
+        if data.count == maxBytes, let lastNL = data.lastIndex(of: 0x0A) {
+            slice = data[..<lastNL]
+            trimmedPartialLast = true
+        }
+
+        let rawText = String(data: slice, encoding: .utf8) ?? String(decoding: slice, as: UTF8.self)
+        var lines = rawText.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+        if data.count == maxBytes, !trimmedPartialLast, !lines.isEmpty {
+            lines.removeLast()
+        }
+
+        let entryBytes = slice.count
+        if entryBytes <= maxCachedBytes / 2 {
+            lock.lock()
+            accessCounter &+= 1
+            if let existing = cache[key] {
+                totalCachedBytes = max(0, totalCachedBytes - existing.estimatedBytes)
             }
-        } else {
-            slice = data
+            while (totalCachedBytes + entryBytes > maxCachedBytes || cache.count >= maxCachedFiles),
+                  let victim = cache.min(by: { $0.value.lastAccessTick < $1.value.lastAccessTick }) {
+                totalCachedBytes = max(0, totalCachedBytes - victim.value.estimatedBytes)
+                cache.removeValue(forKey: victim.key)
+            }
+            cache[key] = CacheEntry(lines: lines, estimatedBytes: entryBytes, lastAccessTick: accessCounter)
+            totalCachedBytes += entryBytes
+            lock.unlock()
         }
-
-        let rawText = String(decoding: slice, as: UTF8.self)
-        let lines = rawText.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
-
-        lock.lock()
-        if cache.count >= maxCachedFiles {
-            cache.removeAll(keepingCapacity: true)
-        }
-        cache[key] = lines
-        lock.unlock()
 
         return lines
     }

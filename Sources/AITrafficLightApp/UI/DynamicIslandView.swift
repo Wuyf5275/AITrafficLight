@@ -52,7 +52,8 @@ enum IslandMetrics {
         // hero (54 + top 4/8 + bottom 8) + themeStrip (30 + bottom 8) + filterBar (24 + bottom 7)
         // + 2 dividers (1.5) + footerBar (24 + vertical 14) = 174.5 (notch) / 178.5 (non-notch)
         let baseChrome: CGFloat = coordinator.isNotchActive ? 175 : 179
-        let height = notchClearance + baseChrome + listHeight
+        let errorBannerHeight: CGFloat = (coordinator.claudeHookErrorMessage?.isEmpty == false) ? 34 : 0
+        let height = notchClearance + baseChrome + listHeight + errorBannerHeight
         return CGSize(width: width, height: height)
     }
 }
@@ -382,6 +383,22 @@ struct DynamicIslandView: View {
                 .padding(.horizontal, sideInset)
 
             taskListArea(sideInset: sideInset)
+
+            if let hookError = coordinator.claudeHookErrorMessage, !hookError.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.orange)
+                    Text(hookError)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, sideInset)
+                .padding(.vertical, 5)
+                .background(Color.orange.opacity(0.16))
+            }
 
             Rectangle()
                 .fill(
@@ -1196,6 +1213,7 @@ private struct IslandTaskRow: View {
         case .antigravity: return Color(red: 0.56, green: 0.76, blue: 1.0)
         case .codex: return Color(red: 0.34, green: 0.94, blue: 0.88)
         case .claude: return Color(red: 1.0, green: 0.72, blue: 0.48)
+        case .workBuddy: return Color(red: 0.45, green: 0.73, blue: 1.0)
         }
     }
 

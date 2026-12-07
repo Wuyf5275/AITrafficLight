@@ -57,12 +57,14 @@ public final class MonitorCoordinator: ObservableObject {
     @Published public private(set) var pokeToastText: String? = nil
     @Published public private(set) var lastUpdated: Date?
     @Published public private(set) var jumpedTaskKey: String?
+    @Published public private(set) var claudeHookErrorMessage: String?
 
     private let stateStore: StateStore
     private let antigravityMonitor: AntigravityMonitor
     private let codexMonitor: CodexMonitor
     private let codexAXMonitor: CodexAccessibilityMonitor
     private let claudeMonitor: ClaudeMonitor
+    private let workBuddyMonitor: WorkBuddyMonitor
     private let hookManager: ClaudeHookManager
 
     private enum FrontmostTarget: Equatable {
@@ -105,6 +107,7 @@ public final class MonitorCoordinator: ObservableObject {
         codexMonitor: CodexMonitor = CodexMonitor(),
         codexAXMonitor: CodexAccessibilityMonitor = CodexAccessibilityMonitor(),
         claudeMonitor: ClaudeMonitor = ClaudeMonitor(),
+        workBuddyMonitor: WorkBuddyMonitor = WorkBuddyMonitor(),
         hookManager: ClaudeHookManager = ClaudeHookManager()
     ) {
         self.stateStore = stateStore
@@ -112,6 +115,7 @@ public final class MonitorCoordinator: ObservableObject {
         self.codexMonitor = codexMonitor
         self.codexAXMonitor = codexAXMonitor
         self.claudeMonitor = claudeMonitor
+        self.workBuddyMonitor = workBuddyMonitor
         self.hookManager = hookManager
         self.isClaudeHookInstalled = hookManager.isInstalled()
 
@@ -258,6 +262,7 @@ public final class MonitorCoordinator: ObservableObject {
         let codex = codexMonitor
         let codexAX = codexAXMonitor
         let claude = claudeMonitor
+        let workBuddy = workBuddyMonitor
         let store = stateStore
 
         pollQueue.async { [weak self] in
@@ -268,6 +273,7 @@ public final class MonitorCoordinator: ObservableObject {
             let codexMerged = codexAX.poll(existingCodexConversations: codexLocal, now: now)
             observed.append(contentsOf: codexMerged)
             observed.append(contentsOf: claude.poll(now: now))
+            observed.append(contentsOf: workBuddy.poll(now: now))
             let reconciled = store.reconcile(observed: observed)
             let trusted = CodexAccessibilityMonitor.isTrusted()
 
@@ -350,6 +356,7 @@ public final class MonitorCoordinator: ObservableObject {
     }
 
     public func toggleClaudeHook() {
+        claudeHookErrorMessage = nil
         do {
             if hookManager.isInstalled() {
                 try hookManager.uninstall()
@@ -359,6 +366,13 @@ public final class MonitorCoordinator: ObservableObject {
             isClaudeHookInstalled = hookManager.isInstalled()
         } catch {
             isClaudeHookInstalled = hookManager.isInstalled()
+            let message = error.localizedDescription
+            claudeHookErrorMessage = message
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8.0) { [weak self] in
+                if self?.claudeHookErrorMessage == message {
+                    self?.claudeHookErrorMessage = nil
+                }
+            }
         }
     }
 

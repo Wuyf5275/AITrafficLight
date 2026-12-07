@@ -488,6 +488,12 @@ struct MonitorAndStateTests {
 
         let antigravityTask = makeTask(app: .antigravity, id: "5db9a090-a7fb-46b9-9afe-500f2ac5e42b", title: "微信拆Tab修后复测", state: .green)
         #expect(AppJumper.deepLinkURL(for: antigravityTask) == nil)
+
+        let workBuddy = makeTask(app: .workBuddy, id: "session-123", title: "WorkBuddy", state: .green)
+        #expect(AppJumper.deepLinkURL(for: workBuddy)?.absoluteString == "workbuddy://chat/session-123")
+
+        let workBuddyEscaped = makeTask(app: .workBuddy, id: "会话/1?#", title: "WorkBuddy", state: .red)
+        #expect(AppJumper.deepLinkURL(for: workBuddyEscaped)?.absoluteString == "workbuddy://chat/%E4%BC%9A%E8%AF%9D%2F1%3F%23")
     }
 
     @Test
@@ -697,5 +703,316 @@ struct MonitorAndStateTests {
         #expect(observed.count == 1)
         #expect(observed.first?.conversationId == "main-1")
         #expect(observed.first?.rawStatus == .running)
+    }
+
+    @Test
+    func antigravityRawSummaryWaitingStepsAndSubagentBubbling() throws {
+        func makeProto(field8Text: String?) -> Data {
+            var data = Data([0x0A, 0x04]) // field 1, string len 4
+            data.append(contentsOf: "Test".utf8)
+            data.append(contentsOf: [0x10, 0x03]) // field 2 = 3
+            if let field8Text {
+                let payload = Data(field8Text.utf8)
+                data.append(0x42) // (8 << 3) | 2
+                data.append(UInt8(payload.count))
+                data.append(payload)
+            }
+            return data
+        }
+
+        let noWait = makeProto(field8Text: nil)
+        let browserWait = makeProto(field8Text: "call_1 webview_browser zhihu.com")
+        let cmdWait = makeProto(field8Text: "run_command ls -la")
+
+        #expect(AntigravityMonitor.waitingReasonFromRawSummary(noWait) == nil)
+        #expect(AntigravityMonitor.waitingReasonFromRawSummary(browserWait) == "等待你审批浏览器操作")
+        #expect(AntigravityMonitor.waitingReasonFromRawSummary(cmdWait) == "等待你审批命令执行")
+
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let dbPath = tempDir.appendingPathComponent("conversation_summaries.db").path
+        var db: OpaquePointer?
+        #expect(sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK)
+        guard let db else {
+            Issue.record("Failed to open test conversation_summaries.db")
+            return
+        }
+        defer { sqlite3_close(db) }
+
+        let createSQL = """
+        CREATE TABLE conversation_summaries (
+            conversation_id TEXT PRIMARY KEY,
+            title TEXT,
+            preview TEXT,
+            status TEXT,
+            not_fully_idle INTEGER,
+            killed INTEGER,
+            last_modified_time TEXT,
+            last_user_input_time TEXT,
+            parent_conversation_id TEXT,
+            step_count INTEGER,
+            raw_summary BLOB
+        );
+        """
+        #expect(sqlite3_exec(db, createSQL, nil, nil, nil) == SQLITE_OK)
+
+        let insertSQL = """
+        INSERT INTO conversation_summaries
+        (conversation_id, title, preview, status, not_fully_idle, killed, last_modified_time, last_user_input_time, parent_conversation_id, step_count, raw_summary)
+        VALUES (?, ?, ?, ?, ?, 0, '2026-12-04T09:47:07Z', '2026-12-04T09:46:00Z', ?, 10, ?);
+        """
+
+        func insertRow(id: String, title: String, status: String, notFullyIdle: Int32, parent: String, blob: Data) {
+            var stmt: OpaquePointer?
+            #expect(sqlite3_prepare_v2(db, insertSQL, -1, &stmt, nil) == SQLITE_OK)
+            guard let stmt else { return }
+            defer { sqlite3_finalize(stmt) }
+            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            sqlite3_bind_text(stmt, 1, id, -1, transient)
+            sqlite3_bind_text(stmt, 2, title, -1, transient)
+            sqlite3_bind_text(stmt, 3, title, -1, transient)
+            sqlite3_bind_text(stmt, 4, status, -1, transient)
+            sqlite3_bind_int(stmt, 5, notFullyIdle)
+            sqlite3_bind_text(stmt, 6, parent, -1, transient)
+            _ = blob.withUnsafeBytes { rawBuf in
+                sqlite3_bind_blob(stmt, 7, rawBuf.baseAddress, Int32(blob.count), transient)
+            }
+            #expect(sqlite3_step(stmt) == SQLITE_DONE)
+        }
+
+        // Top-level conversation looks IDLE+nfi=1 (no field 8), while active child subagent waits on webview_browser approval
+        insertRow(id: "parent-conv", title: "老乡鸡小程序首页Tabbar优化复核", status: "CASCADE_RUN_STATUS_IDLE", notFullyIdle: 1, parent: "", blob: noWait)
+        insertRow(id: "child-subagent", title: "", status: "CASCADE_RUN_STATUS_RUNNING", notFullyIdle: 1, parent: "parent-conv", blob: browserWait)
+
+        let observed = AntigravityMonitor(baseDirectory: tempDir).poll(now: Date(timeIntervalSince1970: 1_800_000_000))
+        #expect(observed.count == 1)
+        if case .needsInput(let reason, _) = observed.first?.rawStatus {
+            #expect(reason == "等待你审批浏览器操作")
+        } else {
+            Issue.record("Expected parent conversation to bubble subagent approval as needsInput, got \(String(describing: observed.first?.rawStatus))")
+        }
+    }
+
+    @Test
+    func claudeHookManagerFailClosedOnMalformedJSONAndPreservesPermissions() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let settingsURL = tempDir.appendingPathComponent("settings.json")
+        let supportDir = tempDir.appendingPathComponent("support", isDirectory: true)
+        let manager = ClaudeHookManager(settingsURL: settingsURL, supportDirectory: supportDir)
+
+        // 1. Malformed JSON (comment + trailing comma): MUST throw invalidJSONFormat and leave file untouched
+        let malformed = "{ // comment\n  \"permissions\": {\"deny\": [\"Read(.env)\"]},\n}\n"
+        try malformed.write(to: settingsURL, atomically: true, encoding: .utf8)
+        let malformedDataBefore = try Data(contentsOf: settingsURL)
+
+        var threwInvalidJSON = false
+        do {
+            try manager.install()
+        } catch let err as ClaudeHookError {
+            threwInvalidJSON = (err == .invalidJSONFormat)
+        }
+        #expect(threwInvalidJSON)
+        #expect(try Data(contentsOf: settingsURL) == malformedDataBefore)
+
+        // 2. Non-object JSON or non-dictionary `hooks`: MUST throw and leave file untouched
+        try "[\"not-an-object\"]".write(to: settingsURL, atomically: true, encoding: .utf8)
+        let nonObjBefore = try Data(contentsOf: settingsURL)
+        #expect(throws: ClaudeHookError.self) {
+            try manager.install()
+        }
+        #expect(try Data(contentsOf: settingsURL) == nonObjBefore)
+
+        try #"{"hooks": "invalid", "permissions": {"deny": ["Read(.env)"]}}"#.write(to: settingsURL, atomically: true, encoding: .utf8)
+        let badHooksBefore = try Data(contentsOf: settingsURL)
+        #expect(throws: ClaudeHookError.self) {
+            try manager.install()
+        }
+        #expect(try Data(contentsOf: settingsURL) == badHooksBefore)
+
+        // 3. Valid JSON with UTF-8 BOM + 0600 permissions: MUST succeed, preserve permissions & deny rules, and create 0600 backup
+        let validJSON = """
+        {
+          "env": { "SECRET_KEY": "abc" },
+          "permissions": { "deny": ["Read(.env)"] }
+        }
+        """
+        var bomData = Data([0xEF, 0xBB, 0xBF])
+        bomData.append(Data(validJSON.utf8))
+        try bomData.write(to: settingsURL, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: settingsURL.path)
+
+        try manager.install()
+        #expect(manager.isInstalled())
+
+        let permsAfterInstall = (try FileManager.default.attributesOfItem(atPath: settingsURL.path)[.posixPermissions] as? NSNumber)?.intValue
+        #expect(permsAfterInstall == 0o600)
+
+        let installedObj = try JSONSerialization.jsonObject(with: Data(contentsOf: settingsURL)) as? [String: Any]
+        let permsObj = installedObj?["permissions"] as? [String: Any]
+        #expect((permsObj?["deny"] as? [String]) == ["Read(.env)"])
+        #expect((installedObj?["env"] as? [String: String])?["SECRET_KEY"] == "abc")
+
+        // Backup created with 0600
+        #expect(FileManager.default.fileExists(atPath: manager.backupSettingsURL.path))
+        let backupPerms = (try FileManager.default.attributesOfItem(atPath: manager.backupSettingsURL.path)[.posixPermissions] as? NSNumber)?.intValue
+        #expect(backupPerms == 0o600)
+
+        // Uninstall also keeps 0600 and existing keys
+        try manager.uninstall()
+        #expect(!manager.isInstalled())
+        let permsAfterUninstall = (try FileManager.default.attributesOfItem(atPath: settingsURL.path)[.posixPermissions] as? NSNumber)?.intValue
+        #expect(permsAfterUninstall == 0o600)
+        let uninstalledObj = try JSONSerialization.jsonObject(with: Data(contentsOf: settingsURL)) as? [String: Any]
+        #expect(((uninstalledObj?["permissions"] as? [String: Any])?["deny"] as? [String]) == ["Read(.env)"])
+
+        // 4. Non-existent settings.json defaults to 0600 on creation
+        try FileManager.default.removeItem(at: settingsURL)
+        try manager.install()
+        let createdPerms = (try FileManager.default.attributesOfItem(atPath: settingsURL.path)[.posixPermissions] as? NSNumber)?.intValue
+        #expect(createdPerms == 0o600)
+    }
+
+    @Test
+    func tailFileReaderHandlesSplitMultibyteUTF8AndByteBoundedCache() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // Put Chinese UTF-8 lines before and after the seek boundary so seeking splits mid-rune
+        let fileURL = tempDir.appendingPathComponent("utf8_split.jsonl")
+        let header = String(repeating: "中", count: 80) + "\n"
+        let tailLine = "中文测试标题不乱码\n"
+        // Construct ~500 bytes where tail window of 64 bytes lands inside a 3-byte Chinese rune
+        var body = String(repeating: "汉", count: 150) + "\n"
+        body += tailLine
+        try (header + body).write(to: fileURL, atomically: true, encoding: .utf8)
+
+        // Tail read across mid-UTF8 cut must NOT corrupt tailLine into Latin-1 mojibake
+        let smallReader = TailFileReader(maxCachedFiles: 4, maxCachedBytes: 2048)
+        let (tailLines, _) = smallReader.readTailLines(atPath: fileURL.path, maxBytes: 40)
+        #expect(tailLines.contains("中文测试标题不乱码"))
+
+        // Head read where maxBytes splits a Chinese rune must keep prior intact Chinese lines
+        let (headLines) = smallReader.readHeadLines(atPath: fileURL.path, maxBytes: 40)
+        #expect(headLines.isEmpty || headLines.allSatisfy { !$0.contains("ä¸") })
+
+        // Byte-bounded LRU cache must never exceed maxCachedBytes (2048)
+        for idx in 0..<6 {
+            let f = tempDir.appendingPathComponent("cache_\(idx).txt")
+            try (String(repeating: "A", count: 800) + "\n").write(to: f, atomically: true, encoding: .utf8)
+            _ = smallReader.readTailLines(atPath: f.path, maxBytes: 2048)
+        }
+        #expect(smallReader.currentCachedBytes <= 2048)
+    }
+
+    @Test
+    func claudeHookManagerUsesIsolatedPythonChecksAllEventsAndCleansUpScript() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let settingsURL = tempDir.appendingPathComponent("settings.json")
+        let supportDir = tempDir.appendingPathComponent("support", isDirectory: true)
+        let manager = ClaudeHookManager(settingsURL: settingsURL, supportDirectory: supportDir)
+
+        try manager.install()
+        #expect(manager.isInstalled())
+        #expect(FileManager.default.fileExists(atPath: manager.reporterScriptURL.path))
+
+        // Verify python3 -I -c isolated mode in generated script
+        let scriptText = try String(contentsOf: manager.reporterScriptURL, encoding: .utf8)
+        #expect(scriptText.contains("/usr/bin/python3 -I -c"))
+
+        // Partial hook entry (missing PostToolUse / PermissionRequest) must report NOT installed
+        let data = try Data(contentsOf: settingsURL)
+        var obj = (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        var hooks = (obj["hooks"] as? [String: Any]) ?? [:]
+        hooks.removeValue(forKey: "PostToolUse")
+        obj["hooks"] = hooks
+        try JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted]).write(to: settingsURL)
+        #expect(!manager.isInstalled())
+
+        // Uninstall must clean up reporter script as well
+        try manager.uninstall()
+        #expect(!manager.isInstalled())
+        #expect(!FileManager.default.fileExists(atPath: manager.reporterScriptURL.path))
+    }
+
+    @Test
+    func claudeMonitorIgnoresIdlePromptAndGenericNotifications() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // idle_prompt should NOT trigger Red
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        let idleEv = ClaudeHookEvent(ts: now.timeIntervalSince1970, event: "Notification", sessionId: "s-idle", cwd: "/tmp/p", notificationType: "idle_prompt", toolName: nil)
+        let idleStatus = ClaudeMonitor.statusFromHookEvent(idleEv)
+        if case .idle = idleStatus.status {} else {
+            Issue.record("Expected idle_prompt to resolve to idle, got \(idleStatus.status)")
+        }
+
+        // Generic Notification after Stop must NOT overwrite Stop (Green)
+        let eventsURL = tempDir.appendingPathComponent("claude-hook-events.jsonl")
+        let projectDir = tempDir.appendingPathComponent("projects/-tmp-p", isDirectory: true)
+        try FileManager.default.createDirectory(at: projectDir, withIntermediateDirectories: true)
+        let sessionURL = projectDir.appendingPathComponent("11111111-1111-1111-1111-111111111111.jsonl")
+        try #"{"type":"assistant","timestamp":"2026-12-04T05:00:00Z","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"Done"}]}}"#.appending("\n").write(to: sessionURL, atomically: true, encoding: .utf8)
+
+        let stopTs = now.timeIntervalSince1970 - 5
+        let notifTs = now.timeIntervalSince1970 - 2
+        let hookLines = """
+        {"ts":\(stopTs),"event":"Stop","session_id":"11111111-1111-1111-1111-111111111111","cwd":"/tmp/p","notification_type":"","tool_name":""}
+        {"ts":\(notifTs),"event":"Notification","session_id":"11111111-1111-1111-1111-111111111111","cwd":"/tmp/p","notification_type":"idle_prompt","tool_name":""}
+        """
+        try (hookLines + "\n").write(to: eventsURL, atomically: true, encoding: .utf8)
+
+        let observed = ClaudeMonitor(claudeDirectory: tempDir, hookEventsURL: eventsURL).poll(now: now)
+        #expect(observed.count == 1)
+        if case .completed = observed.first?.rawStatus {} else {
+            Issue.record("Expected completed (Stop) to survive generic idle_prompt Notification, got \(String(describing: observed.first?.rawStatus))")
+        }
+    }
+
+    @Test
+    func stateStorePruningAdvancesBaselineToPreventResurrection() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let storeURL = tempDir.appendingPathComponent("state.json")
+        let store = StateStore(storageURL: storeURL, initialNow: t0)
+
+        let oldStamp = t0.timeIntervalSince1970 + 100
+        let obsOld = ObservedConversation(
+            app: .codex,
+            conversationId: "old-read",
+            title: "Old Read",
+            subtitle: "",
+            rawStatus: .completed(stamp: oldStamp),
+            updatedAt: Date(timeIntervalSince1970: oldStamp)
+        )
+        let initialTasks = store.reconcile(observed: [obsOld])
+        #expect(initialTasks.count == 1)
+        store.markRead(task: initialTasks[0], now: Date(timeIntervalSince1970: oldStamp + 10))
+
+        // Trigger pruning 40 days later via another markRead -> old-read stamp is pruned,
+        // and baselineTimestamp advances to (40 days - 30 days) = t0 + 10 days > oldStamp
+        let fortyDaysLater = t0.addingTimeInterval(40 * 24 * 3600)
+        let obsNew = ObservedConversation(
+            app: .codex,
+            conversationId: "new-read",
+            title: "New Read",
+            subtitle: "",
+            rawStatus: .completed(stamp: fortyDaysLater.timeIntervalSince1970),
+            updatedAt: fortyDaysLater
+        )
+        let newTasks = store.reconcile(observed: [obsOld, obsNew])
+        #expect(newTasks.count == 1)
+        store.markRead(task: newTasks[0], now: fortyDaysLater)
+
+        // old-read MUST NOT resurrect as Green after its stamp was pruned!
+        let afterPrune = store.reconcile(observed: [obsOld])
+        #expect(afterPrune.isEmpty)
     }
 }

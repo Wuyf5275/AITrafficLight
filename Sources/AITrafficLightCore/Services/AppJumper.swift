@@ -36,6 +36,11 @@ public enum AppJumper {
             }
             return URL(string: "claude://code/continue?session=last&source=desktop_action")
 
+        case .workBuddy:
+            let segmentCharacters = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()")
+            guard let encoded = id.addingPercentEncoding(withAllowedCharacters: segmentCharacters) else { return nil }
+            return URL(string: "workbuddy://chat/\(encoded)")
+
         case .antigravity:
             return nil
         }
@@ -79,6 +84,15 @@ public enum AppJumper {
             }
             let running = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.anthropic.claudefordesktop" })
             activateApp(runningApp: running, bundlePaths: ["/Applications/Claude.app"])
+
+        case .workBuddy:
+            if let url = deepLinkURL(for: task), NSWorkspace.shared.open(url) {
+                return
+            }
+            let bundleID = "com.tencent.workbuddy.mac"
+            let running = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == bundleID })
+            let path = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)?.path ?? "/Applications/WorkBuddy.app"
+            activateApp(runningApp: running, bundlePaths: [path])
 
         case .antigravity:
             let running = AntigravityAccessibilityJumper.runningAntigravityApp()

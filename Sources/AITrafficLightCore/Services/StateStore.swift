@@ -162,6 +162,7 @@ public final class StateStore: @unchecked Sendable {
 
     private func pruneOldStampsLocked(now: Date) {
         let cutoff = now.timeIntervalSince1970 - 30 * 24 * 3600
+        state.baselineTimestamp = max(state.baselineTimestamp, cutoff)
         state.acknowledgedCompletedStamps = state.acknowledgedCompletedStamps.filter { $0.value > cutoff }
         state.dismissedRedStamps = state.dismissedRedStamps.filter { $0.value > cutoff }
     }

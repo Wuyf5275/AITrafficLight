@@ -1,33 +1,49 @@
 **English** | [简体中文](./README.zh-CN.md) | [Changelog](./CHANGELOG.md)
 
-# 🏝️ AINotchIsland
+# 🏝️ AINotchIsland (Dynamic Island Edition for AITrafficLight)
 
-> A cross-app AI conversation status monitor for **macOS (native SwiftUI)** and **Windows 10/11 (`windows/` Electron app)** — turn your background **Gemini (Antigravity)**, **Codex**, and **Claude Code** sessions into an Apple-style **Dynamic Island** with 5 switchable animated companions.
+> A cross-app AI conversation status monitor for **macOS (native SwiftUI)** and **Windows 10/11 (`windows/` Electron app)** — turn your background **Gemini (Antigravity)**, **Codex (local & Cloud)**, **Claude Code**, and **Tencent WorkBuddy** sessions into an Apple-style **Dynamic Island** with 5 switchable full-body animated companions.
 
-Forked and redesigned from [Wuyf5275/AITrafficLight](https://github.com/Wuyf5275/AITrafficLight) (MIT License), keeping 100% of its rock-solid local read-only monitoring core while completely reimagining the UI as a unified Dynamic Island with custom SwiftUI vector & pixel companions.
+Built on top of [Wuyf5275/AITrafficLight](https://github.com/Wuyf5275/AITrafficLight) (MIT License), keeping 100% of its rock-solid local read-only monitoring & security hardening core while reimagining the UI as a unified frosted-glass Dynamic Island with custom multi-frame desktop companions.
 
 ---
 
-## ✨ 5 Switchable Animated Skins
+## ✨ 5 Switchable Full-Body Animated Skins
 
-Switch instantly from the expanded island strip or menu bar. Every companion animates across **Idle**, **Working**, **Needs Attention**, and **Completed** states — and reacts playfully when clicked:
+Switch instantly from the expanded island strip or menu bar. Every companion animates across **Idle**, **Working**, **Needs Attention**, and **Completed** states — and reacts with a joyful jump when clicked:
 
-1. **Duoduo (`多多`)** — Full-island playful seal-bicolor Ragdoll desktop pet: leaves a cozy pink yarn-ball nest in the left wing while roaming along the entire Dynamic Island rim, seamlessly switching across **2-frame galloping run (with pink paw prints & fluttering butterfly), high pounce jump, seated paw-licking grooming, and head-tilted UwU begging with floating hearts** (100% click-through).
-2. **Retro Pixel Shiba (`复古像素柴犬`)** — Razor-sharp pixel-art Shiba Inu with cream eyebrow dots, red bandana, trotting animation, and wagging tail.
-3. **Laoxiang Heart Chick (`老乡爱心小鸡`)** — Chibi figurine golden-haired chick girl with plush red heart headband, feathered yellow-red dress, 3 orange tail feathers, and plush red heart across 4 animated poses with red-gold heart sparkle trails, dual radar alerts, and rotating aurora halo.
-4. **Claude Cyber Girl (`Claude 暖光少女`)** — Silver-cream wavy hair, glowing terracotta headphones & floating starburst halo with 4 animated poses and warm amber cyber-neon FX.
-5. **DeepSeek Cyber Girl (`DeepSeek 大肥鱼`)** — Luminous-headphone cyber chibi girl across three outfit states (pleated skirt / black stockings / white stockings); during active work she hops out of the left wing to sprint across the Dynamic Island and perform a **cyber-idol dance break with pulsing neon stage rings and floating ♪ ♫ music notes**, then hops back into the box with an elastic ripple splash (instantly returning on attention alerts).
+1. **Duoduo (`多多`)** — Full-island playful seal-bicolor Ragdoll desktop pet: leaves a cozy pink yarn-ball nest in the left wing while roaming along the entire Dynamic Island rim (**galloping run with pink paw prints & fluttering butterfly, high pounce jump, seated paw-licking grooming, and UwU begging with floating hearts**, 100% click-through).
+2. **GPT Silver-White Dragon Girl (`GPT 银白小龙娘`)** — Low-pixel chibi dragon girl with **8-frame full-body running & hand-waving / star-jumping animations**; leaves a spinning OpenAI knot logo in the left wing while sprinting and dancing across the island.
+3. **Gemini Heterochromatic Star-Fox Girl (`Gemini 异瞳星狐娘`)** — Blue-purple-gold star-fox pixel girl with **8-frame full-body running & star-jumping dance**, leaving a glowing Gemini four-point star logo in the left wing while roaming.
+4. **Claude Caramel Starburst Lady (`Claude 焦糖星芒大小姐`)** — Warm amber-caramel pixel lady with **8-frame full-body running & dancing choreography**, leaving a rotating Claude starburst logo in the left wing.
+5. **DeepSeek Blue Whale Maid (`DeepSeek 蓝色鲸鱼娘`)** — Cyan-blue whale-maid pixel girl with **8-frame full-body running & joyful idol dance** (`♪ ♫ ✦` notes & glowing stage ring), leaving a DeepSeek whale logo in the left wing.
 
 ---
 
 ## 🚀 Key Features
 
-- **Unified Dynamic Island (3 Adaptive Dock Modes)**:
+- **Unified Apple Dynamic Island (3 Adaptive Dock Modes)**:
   - **Notch Fusion**: Wraps symmetrically around both sides of the MacBook physical notch with concave Apple corner fillets and expands smoothly downward while clearing the camera housing.
   - **Top Island**: Centers cleanly at the top bezel of non-notch / external displays.
-  - **Free Floating Pill**: Draggable obsidian Dynamic Island capsule anywhere on screen.
+  - **Free Floating Pill**: Draggable frosted-glass Dynamic Island capsule anywhere on screen.
 - **Hover-to-Expand & Click-to-Pin**: Smooth spring morphing with smart hover dwell delay (`0.26s`), toggleable anytime.
-- **100% Local & Read-Only**: Zero outbound network requests, zero telemetry, read-only SQLite access, native SwiftUI + AppKit with zero third-party dependencies.
+- **Zero Premature Green Flashes & Approval Detection**:
+  - Decodes Antigravity `raw_summary` protobuf field 8 (`waiting_steps`) + active subagent bubbling, while filtering `run_workflow` worker subagents (`agent_name != ''`).
+  - Adaptive backward tail scanning (`64 KB → 16 MB`) with byte-level UTF-8 boundary slicing & 24 MB LRU cache in `TailFileReader`.
+  - Fail-closed `ClaudeHookManager` (`python3 -I`, `PostToolUse`, UTF-8 BOM support, `0600` backup & POSIX permission preservation, advisory file locking).
+- **One-Click Conversation Jump**: Native deep links (`codex://threads/...`, `claude://resume?session=...` / `claude://code/...`, `workbuddy://chat/...`) plus Accessibility sidebar jumping for **Antigravity (Gemini)** and **Codex Cloud (`☁️`)**.
+- **100% Local & Read-Only**: Zero outbound network requests, zero telemetry, read-only SQLite access (`SQLITE_OPEN_READONLY`, `PRAGMA query_only = ON`), single-instance launch protection.
+
+---
+
+## 🧩 Supported Desktop Apps & Detection
+
+| AI App | Local Read-Only Sources | State Signals | Jump Target |
+| :--- | :--- | :--- | :--- |
+| **Gemini (Antigravity)** | `~/.gemini/antigravity/conversation_summaries.db`<br>`~/.gemini/antigravity/brain/*/transcript.jsonl` | Running / pending tool calls → 🟡<br>`ask_question` / `waiting_steps` / `WAITING` / `APPROVAL` → 🔴<br>Settled idle after turn → 🟢 | Direct Accessibility sidebar click (`AXURL` `/c/<id>`) |
+| **Codex Desktop** | `~/.codex/state_*.sqlite`<br>`~/.codex/sessions/**/rollout-*.jsonl`<br>Optional macOS Accessibility (`AXUIElement`) | `task_started` / tool calls / `commentary` → 🟡<br>`request_user_input*` / approval / Cloud sidebar `需要用户输入` → 🔴<br>Settled `task_complete` / Cloud completion → 🟢 | `codex://threads/<id>`<br>Direct sidebar AX click for Cloud (`☁️`) / fallback |
+| **Claude Code Desktop** | `~/.claude/projects/*/*.jsonl`<br>Optional real-time hook stream | `UserPromptSubmit` / `PostToolUse` / `tool_use` → 🟡<br>`PermissionRequest` / `AskUserQuestion` / `ExitPlanMode` → 🔴<br>`Stop` / `end_turn` → 🟢 | `claude://resume?session=<uuid>`<br>`claude://code/continue?session=<local_id>`<br>`claude://code/needs-input?session=<local_id>` |
+| **Tencent WorkBuddy** | `~/.workbuddy/workbuddy.db` | Waiting for input after session activity → 🔴<br>Planning / working → 🟡<br>Completed → 🟢 | `workbuddy://chat/<id>` |
 
 ---
 
@@ -36,8 +52,8 @@ Switch instantly from the expanded island strip or menu bar. Every companion ani
 ### macOS (Native SwiftUI)
 
 ```bash
-git clone https://github.com/jianweiyang666-star/AINotchIsland.git
-cd AINotchIsland
+git clone https://github.com/Wuyf5275/AITrafficLight.git
+cd AITrafficLight
 ./scripts/build_app.sh
 
 cp -R build/AINotchIsland.app /Applications/AINotchIsland.app
@@ -45,7 +61,7 @@ open /Applications/AINotchIsland.app
 ```
 
 ### Windows 10/11 ([Windows Guide](./windows/README.md))
-- **Prebuilt `.exe` (No Node.js required)**: Download `AINotchIsland-Windows-*-Portable.exe` or `Setup.exe` from [GitHub Releases](https://github.com/jianweiyang666-star/AINotchIsland/releases).
+- **Prebuilt Portable ZIP (No Node.js required)**: Download `AINotchIsland-Windows-*-x64-Portable.zip` from [GitHub Releases](https://github.com/jianweiyang666-star/AINotchIsland/releases) and run `AINotchIsland.exe`.
 - **Run from source** (Node.js 22+):
 
 ```powershell
@@ -53,6 +69,13 @@ cd windows
 npm install
 npm start
 ```
+
+---
+
+## 🤝 Contributing & Experimental Branch (`community`)
+
+- **`main`**: Clean, stable release branch maintained by the repository owner.
+- **`community`**: Open experimental branch for community features, themes/skins, and additional AI app integrations. Please target **`community`** when opening a Pull Request — see [CONTRIBUTING.md](./CONTRIBUTING.md#english) for details.
 
 ---
 
