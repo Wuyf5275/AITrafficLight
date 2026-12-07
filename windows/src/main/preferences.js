@@ -8,6 +8,7 @@ const DEFAULT_PREFS = Object.freeze({
   dockMode: 'topIsland', // 'topIsland' | 'floating'
   hoverToExpand: true,
   autoReadGreen: true,
+  disabledApps: [], // empty = all supported platforms enabled (全量)
   floatingTopCenter: null, // { x, y }
 });
 

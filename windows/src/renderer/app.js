@@ -15,9 +15,12 @@
   const brandDotEl = document.getElementById('brand-dot');
   const brandThemeTagEl = document.getElementById('brand-theme-tag');
   const collapseBtn = document.getElementById('collapse-btn');
+  const heroMarkAllBtn = document.getElementById('hero-mark-all-btn');
   const themeStripEl = document.getElementById('theme-strip');
   const filterRowEl = document.getElementById('filter-row');
   const taskViewportEl = document.getElementById('task-viewport');
+  const platformBackdropEl = document.getElementById('platform-backdrop');
+  const platformPopoverEl = document.getElementById('platform-popover');
   const hookBtn = document.getElementById('hook-btn');
   const hookDot = document.getElementById('hook-dot');
   const hookLabel = document.getElementById('hook-label');
@@ -41,9 +44,16 @@
     dockMode: 'topIsland',
     hoverToExpand: true,
     autoReadGreen: true,
+    disabledApps: [],
+    supportedApps: [
+      { id: 'antigravity', label: 'Gemini (Antigravity)', shortTag: 'Gemini', color: '#8cb8ff' },
+      { id: 'codex', label: 'Codex (GPT)', shortTag: 'Codex', color: '#56f0e0' },
+      { id: 'claude', label: 'Claude Code', shortTag: 'Claude', color: '#ffb984' },
+    ],
   };
 
   let isPinnedOpen = false;
+  let isPlatformPickerOpen = false;
   let hoverOpenTimer = null;
   let hoverCloseTimer = null;
   let lastPokeTime = -100;
@@ -141,9 +151,16 @@
   });
 
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && state.isDrawerOpen) {
-      isPinnedOpen = false;
-      api.setDrawerOpen(false);
+    if (e.key === 'Escape') {
+      if (isPlatformPickerOpen) {
+        isPlatformPickerOpen = false;
+        renderPlatformPopover();
+        return;
+      }
+      if (state.isDrawerOpen) {
+        isPinnedOpen = false;
+        api.setDrawerOpen(false);
+      }
     }
   });
 
@@ -215,6 +232,74 @@
     }
   }
 
+  function getSupportedApps() {
+    return Array.isArray(state.supportedApps) && state.supportedApps.length > 0
+      ? state.supportedApps
+      : [
+          { id: 'antigravity', label: 'Gemini (Antigravity)', shortTag: 'Gemini', color: '#8cb8ff' },
+          { id: 'codex', label: 'Codex (GPT)', shortTag: 'Codex', color: '#56f0e0' },
+          { id: 'claude', label: 'Claude Code', shortTag: 'Claude', color: '#ffb984' },
+        ];
+  }
+
+  function getDisabledSet() {
+    return new Set(Array.isArray(state.disabledApps) ? state.disabledApps : []);
+  }
+
+  function getPlatformSummary() {
+    const apps = getSupportedApps();
+    const disabled = getDisabledSet();
+    const enabledCount = apps.filter((a) => !disabled.has(a.id)).length;
+    if (enabledCount >= apps.length) return { isAll: true, enabledCount, total: apps.length, label: '全量' };
+    if (enabledCount === 0) return { isAll: false, enabledCount: 0, total: apps.length, label: '未选' };
+    return { isAll: false, enabledCount, total: apps.length, label: `${enabledCount}/${apps.length}` };
+  }
+
+  function renderPlatformPopover() {
+    if (!isPlatformPickerOpen || !state.isDrawerOpen) {
+      platformBackdropEl.classList.add('hidden');
+      return;
+    }
+    platformBackdropEl.classList.remove('hidden');
+    platformPopoverEl.innerHTML = '';
+
+    const apps = getSupportedApps();
+    const disabled = getDisabledSet();
+    const summary = getPlatformSummary();
+
+    const header = document.createElement('div');
+    header.className = 'platform-pop-header';
+    header.innerHTML = `<span>监控的 Agent 平台</span><span class="platform-pop-status">${summary.isAll ? '全量开启' : `已选 ${summary.enabledCount}/${summary.total}`}</span>`;
+    platformPopoverEl.appendChild(header);
+
+    const allRow = document.createElement('button');
+    allRow.className = `platform-pop-row all-row${summary.isAll ? ' checked' : ''}`;
+    allRow.innerHTML = `<span class="pop-check">${summary.isAll ? '✓' : ''}</span><span class="pop-label">全量平台（全部监控）</span><span class="pop-default-tag">默认</span>`;
+    allRow.addEventListener('click', (e) => {
+      e.stopPropagation();
+      isPinnedOpen = true;
+      api.enableAllApps();
+    });
+    platformPopoverEl.appendChild(allRow);
+
+    const sep = document.createElement('div');
+    sep.className = 'platform-pop-divider';
+    platformPopoverEl.appendChild(sep);
+
+    for (const appInfo of apps) {
+      const enabled = !disabled.has(appInfo.id);
+      const row = document.createElement('button');
+      row.className = `platform-pop-row${enabled ? ' checked' : ''}`;
+      row.innerHTML = `<span class="pop-box" style="${enabled ? `background:${appInfo.color};border-color:${appInfo.color};color:#10141c` : ''}">${enabled ? '✓' : ''}</span><span class="pop-label">${appInfo.label}</span><span class="pop-dot" style="background:${appInfo.color};opacity:${enabled ? 0.92 : 0.25}"></span>`;
+      row.addEventListener('click', (e) => {
+        e.stopPropagation();
+        isPinnedOpen = true;
+        api.toggleAppEnabled(appInfo.id);
+      });
+      platformPopoverEl.appendChild(row);
+    }
+  }
+
   function renderFilters(counts) {
     filterRowEl.innerHTML = '';
     const defs = [
@@ -235,13 +320,20 @@
       });
       filterRowEl.appendChild(btn);
     }
-    if (counts.green > 0) {
-      const markAll = document.createElement('button');
-      markAll.className = 'mark-all-btn';
-      markAll.textContent = '全部已读';
-      markAll.addEventListener('click', () => api.markAllGreenRead());
-      filterRowEl.appendChild(markAll);
-    }
+
+    const summary = getPlatformSummary();
+    const platBtn = document.createElement('button');
+    platBtn.className = `platform-trigger-btn${isPlatformPickerOpen || !summary.isAll ? ' active' : ''}`;
+    platBtn.title = '勾选要监控的 AI Agent 平台（默认全量，取消勾选后停止该平台监控与亮灯）';
+    platBtn.innerHTML = `<span class="platform-trigger-icon">⊞</span><span>平台：${summary.label}</span><span class="platform-trigger-caret">${isPlatformPickerOpen ? '▴' : '▾'}</span>`;
+    platBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      isPinnedOpen = true;
+      isPlatformPickerOpen = !isPlatformPickerOpen;
+      renderFilters(counts);
+      renderPlatformPopover();
+    });
+    filterRowEl.appendChild(platBtn);
   }
 
   function renderTaskList() {
@@ -252,9 +344,14 @@
     if (filtered.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'empty-state';
-      empty.textContent = state.selectedFilter === 'all'
-        ? '当前暂无进行中或未读的 AI 对话，桌面安静守护中 ✨'
-        : '当前筛选下没有任务';
+      const summary = getPlatformSummary();
+      if (summary.enabledCount === 0) {
+        empty.textContent = '当前未勾选任何 Agent 平台，请点击「平台」重新勾选';
+      } else {
+        empty.textContent = state.selectedFilter === 'all'
+          ? '当前暂无进行中或未读的 AI 对话，桌面安静守护中 ✨'
+          : '当前筛选下没有任务';
+      }
       taskViewportEl.appendChild(empty);
       return;
     }
@@ -370,10 +467,16 @@
       heroSubtitleEl.classList.remove('toast');
     }
 
+    heroMarkAllBtn.classList.toggle('hidden', counts.green <= 0);
+
     if (state.isDrawerOpen) {
       renderThemeStrip();
       renderFilters(counts);
       renderTaskList();
+      renderPlatformPopover();
+    } else {
+      isPlatformPickerOpen = false;
+      platformBackdropEl.classList.add('hidden');
     }
 
     // Footer controls
@@ -407,8 +510,23 @@
   }
 
   collapseBtn.addEventListener('click', () => {
+    isPlatformPickerOpen = false;
     isPinnedOpen = false;
     api.setDrawerOpen(false);
+  });
+
+  heroMarkAllBtn.addEventListener('click', () => {
+    isPinnedOpen = true;
+    api.markAllGreenRead();
+  });
+
+  platformBackdropEl.addEventListener('click', () => {
+    isPlatformPickerOpen = false;
+    renderUI();
+  });
+
+  platformPopoverEl.addEventListener('click', (e) => {
+    e.stopPropagation();
   });
 
   heroAvatarBtn.addEventListener('click', () => {

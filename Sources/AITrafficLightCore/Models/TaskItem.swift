@@ -23,6 +23,15 @@ public enum AIApp: String, Codable, CaseIterable, Sendable {
         case .workBuddy: return "WorkBuddy"
         }
     }
+
+    public var selectorTitle: String {
+        switch self {
+        case .antigravity: return "Gemini (Antigravity)"
+        case .codex: return "Codex (GPT)"
+        case .claude: return "Claude Code"
+        case .workBuddy: return "WorkBuddy"
+        }
+    }
 }
 
 public enum TaskLightState: String, Codable, CaseIterable, Sendable {

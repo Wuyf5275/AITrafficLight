@@ -8,6 +8,8 @@ contextBridge.exposeInMainWorld('islandAPI', {
   setDrawerOpen: (open, filter, pinned = false) => ipcRenderer.send('island:set-drawer-open', { open: Boolean(open), filter, pinned: Boolean(pinned) }),
   selectTheme: (theme) => ipcRenderer.send('island:select-theme', theme),
   selectFilter: (filter) => ipcRenderer.send('island:select-filter', filter),
+  toggleAppEnabled: (appId) => ipcRenderer.send('island:toggle-app-enabled', appId),
+  enableAllApps: () => ipcRenderer.send('island:enable-all-apps'),
   jumpToTask: (uniqueKey) => ipcRenderer.send('island:jump-task', uniqueKey),
   markRead: (uniqueKey) => ipcRenderer.send('island:mark-read', uniqueKey),
   markAllGreenRead: () => ipcRenderer.send('island:mark-all-green-read'),

@@ -68,6 +68,7 @@ struct DynamicIslandView: View {
     var staticTime: Double? = nil
 
     @State private var isHoveringIsland = false
+    @State private var isPlatformPickerOpen = false
 
     private var islandSize: CGSize {
         coordinator.isDrawerOpen
@@ -117,6 +118,25 @@ struct DynamicIslandView: View {
             if expanded {
                 expandedContent
                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+                    .overlay(alignment: .bottomTrailing) {
+                        if isPlatformPickerOpen {
+                            ZStack(alignment: .bottomTrailing) {
+                                Color.black.opacity(0.28)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                                            isPlatformPickerOpen = false
+                                        }
+                                    }
+
+                                platformPickerPopover
+                                    .padding(.trailing, coordinator.isFusedToTop ? (IslandMetrics.topEarExpanded + 12) : 14)
+                                    .padding(.bottom, 42)
+                                    .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .topTrailing)))
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                    }
             } else {
                 compactContent
                     .transition(.opacity)
@@ -142,6 +162,11 @@ struct DynamicIslandView: View {
         .onHover { hovering in
             isHoveringIsland = hovering
             onHoverChanged(hovering)
+        }
+        .onChange(of: coordinator.isDrawerOpen) { _, open in
+            if !open {
+                isPlatformPickerOpen = false
+            }
         }
     }
 
@@ -656,7 +681,7 @@ struct DynamicIslandView: View {
     }
 
     private var filterBar: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 5.5) {
             ForEach(DrawerFilter.allCases) { filter in
                 IslandFilterPill(
                     title: filter.label,
@@ -667,21 +692,148 @@ struct DynamicIslandView: View {
                     coordinator.selectedFilter = filter
                 }
             }
+
             Spacer(minLength: 4)
-            if coordinator.filteredTasks.count >= 3 {
-                HStack(spacing: 3) {
-                    Image(systemName: "arrow.up.arrow.down")
-                        .font(.system(size: 8.5, weight: .semibold))
-                    Text("滑动")
-                        .font(.system(size: 9.8, weight: .medium, design: .rounded))
+
+            Button {
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                    isPlatformPickerOpen.toggle()
                 }
-                .foregroundStyle(.white.opacity(0.50))
-                .padding(.horizontal, 6.5)
-                .padding(.vertical, 3)
-                .background(Color.white.opacity(0.07), in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
-                .help("支持双指/滚轮上下滑动查看全部 \(coordinator.filteredTasks.count) 条消息")
+            } label: {
+                HStack(spacing: 3.5) {
+                    Image(systemName: "square.grid.2x2")
+                        .font(.system(size: 9.2, weight: .semibold))
+                        .foregroundStyle(coordinator.isAllAppsEnabled ? .white.opacity(0.74) : coordinator.theme.chipAccent)
+                    Text("平台：\(coordinator.platformSummaryLabel)")
+                        .font(.system(size: 10.2, weight: .semibold, design: .rounded))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: true)
+                    Image(systemName: isPlatformPickerOpen ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 8.2, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.62))
+                }
+                .foregroundStyle(.white.opacity(coordinator.isAllAppsEnabled ? 0.86 : 0.98))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                    Capsule()
+                        .fill(
+                            isPlatformPickerOpen || !coordinator.isAllAppsEnabled
+                                ? coordinator.theme.chipAccent.opacity(0.24)
+                                : Color.white.opacity(0.10)
+                        )
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            isPlatformPickerOpen || !coordinator.isAllAppsEnabled
+                                ? coordinator.theme.chipAccent.opacity(0.54)
+                                : Color.white.opacity(0.16),
+                            lineWidth: 0.7
+                        )
+                )
             }
+            .buttonStyle(.plain)
+            .help("勾选要监控的 AI Agent 平台（默认全量，取消勾选后停止该平台监控与亮灯）")
+        }
+    }
+
+    private var platformPickerPopover: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("监控的 Agent 平台")
+                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.68))
+                Spacer()
+                Text(coordinator.isAllAppsEnabled ? "全量开启" : "已选 \(coordinator.enabledApps.count)/\(AIApp.allCases.count)")
+                    .font(.system(size: 10, weight: .medium, design: .rounded))
+                    .foregroundStyle(coordinator.theme.chipAccent.opacity(0.95))
+            }
+            .padding(.horizontal, 6)
+            .padding(.top, 2)
+
+            Button {
+                coordinator.enableAllApps()
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: coordinator.isAllAppsEnabled ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(coordinator.isAllAppsEnabled ? IslandMood.done.accentColor : .white.opacity(0.45))
+                    Text("全量平台（全部监控）")
+                        .font(.system(size: 11.2, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.96))
+                    Spacer(minLength: 4)
+                    Text("默认")
+                        .font(.system(size: 9.2, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.55))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Color.white.opacity(0.10), in: Capsule())
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(coordinator.isAllAppsEnabled ? Color.white.opacity(0.12) : Color.clear)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Rectangle()
+                .fill(Color.white.opacity(0.14))
+                .frame(height: 0.75)
+                .padding(.horizontal, 4)
+
+            ForEach(AIApp.allCases, id: \.self) { app in
+                let enabled = coordinator.isAppEnabled(app)
+                let tint = tintColor(for: app)
+                Button {
+                    coordinator.toggleAppEnabled(app)
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: enabled ? "checkmark.square.fill" : "square")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(enabled ? tint : .white.opacity(0.38))
+                        Text(app.selectorTitle)
+                            .font(.system(size: 11.2, weight: enabled ? .medium : .regular))
+                            .foregroundStyle(.white.opacity(enabled ? 0.94 : 0.50))
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Circle()
+                            .fill(tint.opacity(enabled ? 0.90 : 0.25))
+                            .frame(width: 6, height: 6)
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(enabled ? Color.white.opacity(0.06) : Color.clear)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(8)
+        .frame(width: 224)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color(red: 0.08, green: 0.10, blue: 0.15).opacity(0.96))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.85)
+        )
+        .shadow(color: Color.black.opacity(0.55), radius: 16, x: 0, y: 8)
+    }
+
+    private func tintColor(for app: AIApp) -> Color {
+        switch app {
+        case .antigravity: return Color(red: 0.56, green: 0.76, blue: 1.0)
+        case .codex: return Color(red: 0.34, green: 0.94, blue: 0.88)
+        case .claude: return Color(red: 1.0, green: 0.72, blue: 0.48)
+        case .workBuddy: return Color(red: 0.45, green: 0.73, blue: 1.0)
         }
     }
 
@@ -910,6 +1062,9 @@ struct DynamicIslandView: View {
     }
 
     private var emptyStateText: String {
+        if coordinator.enabledApps.isEmpty {
+            return "当前未勾选任何 Agent 平台，请点击「平台」重新勾选"
+        }
         switch coordinator.selectedFilter {
         case .all: return "当前没有进行中或未读的对话"
         case .red: return "没有等待审批或输入的对话"
@@ -1079,7 +1234,7 @@ private struct IslandFilterPill: View {
                     .fixedSize(horizontal: true, vertical: true)
                     .foregroundStyle(.white.opacity(isSelected ? 0.98 : 0.76))
             }
-            .padding(.horizontal, 9.5)
+            .padding(.horizontal, 8.5)
             .padding(.vertical, 4.5)
             .background(
                 Capsule()

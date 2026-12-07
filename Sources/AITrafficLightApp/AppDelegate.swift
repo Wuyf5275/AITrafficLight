@@ -223,6 +223,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         themeMenuItem.submenu = themeSubmenu
         menu.addItem(themeMenuItem)
 
+        // Agent platform selection submenu (default: 全量)
+        let platformTitle = "监控平台：\(coordinator.platformSummaryLabel)"
+        let platformMenuItem = NSMenuItem(title: platformTitle, action: nil, keyEquivalent: "")
+        let platformSubmenu = NSMenu()
+
+        let allPlatformsItem = NSMenuItem(
+            title: coordinator.isAllAppsEnabled ? "✓ 全量平台（全部监控）" : "全量平台（全部监控）",
+            action: #selector(enableAllPlatformsMenuAction),
+            keyEquivalent: ""
+        )
+        allPlatformsItem.target = self
+        platformSubmenu.addItem(allPlatformsItem)
+        platformSubmenu.addItem(.separator())
+
+        for app in AIApp.allCases {
+            let enabled = coordinator.isAppEnabled(app)
+            let entry = NSMenuItem(
+                title: enabled ? "✓ \(app.selectorTitle)" : app.selectorTitle,
+                action: #selector(togglePlatformMenuAction(_:)),
+                keyEquivalent: ""
+            )
+            entry.target = self
+            entry.representedObject = app.rawValue
+            platformSubmenu.addItem(entry)
+        }
+        platformMenuItem.submenu = platformSubmenu
+        menu.addItem(platformMenuItem)
+
         // Showcase animation preview submenu
         let previewLabel: String
         if let override = coordinator.previewMoodOverride {
@@ -748,6 +776,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let raw = sender.representedObject as? String,
               let theme = IslandTheme(rawValue: raw) else { return }
         coordinator.selectTheme(theme)
+    }
+
+    @objc private func enableAllPlatformsMenuAction() {
+        coordinator.enableAllApps()
+    }
+
+    @objc private func togglePlatformMenuAction(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let app = AIApp(rawValue: raw) else { return }
+        coordinator.toggleAppEnabled(app)
     }
 
     @objc private func selectPreviewMoodAction(_ sender: NSMenuItem) {

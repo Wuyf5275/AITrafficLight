@@ -27,6 +27,12 @@ const THEMES = [
   { id: 'deepseekWhale', menuTitle: '鲸鱼娘（DeepSeek 灵感皮肤）' },
 ];
 
+const SUPPORTED_APPS = [
+  { id: 'antigravity', label: 'Gemini (Antigravity)', shortTag: 'Gemini', color: '#8cb8ff' },
+  { id: 'codex', label: 'Codex (GPT)', shortTag: 'Codex', color: '#56f0e0' },
+  { id: 'claude', label: 'Claude Code', shortTag: 'Claude', color: '#ffb984' },
+];
+
 const PREVIEW_MOODS = [
   { id: 'idle', label: '空闲打盹' },
   { id: 'working', label: '进行中干活' },
@@ -208,15 +214,56 @@ function previewTasksForMood(mood) {
   return [];
 }
 
-function getEffectiveTasks() {
-  if (runtime.previewMoodOverride) {
-    return previewTasksForMood(runtime.previewMoodOverride);
+function getDisabledAppSet() {
+  const raw = prefsStore ? prefsStore.getAll().disabledApps : [];
+  const valid = new Set(SUPPORTED_APPS.map((a) => a.id));
+  if (!Array.isArray(raw)) return new Set();
+  return new Set(raw.filter((id) => valid.has(id)));
+}
+
+function getEnabledAppSet() {
+  const disabled = getDisabledAppSet();
+  return new Set(SUPPORTED_APPS.map((a) => a.id).filter((id) => !disabled.has(id)));
+}
+
+function setDisabledApps(disabledSet) {
+  const arr = Array.from(disabledSet).sort();
+  prefsStore.update({ disabledApps: arr });
+  runtime.stateEpoch += 1;
+  const enabled = getEnabledAppSet();
+  runtime.tasks = runtime.tasks.filter((t) => enabled.has(t.app));
+  const kept = new Set(runtime.tasks.map((t) => t.uniqueKey));
+  for (const key of Array.from(runtime.greenFirstSeenAt.keys())) {
+    if (!kept.has(key)) runtime.greenFirstSeenAt.delete(key);
   }
-  return runtime.tasks;
+  pushStateToRenderer();
+  refreshNow();
+}
+
+function toggleAppEnabled(appId) {
+  if (!SUPPORTED_APPS.some((a) => a.id === appId)) return;
+  const disabled = getDisabledAppSet();
+  if (disabled.has(appId)) disabled.delete(appId);
+  else disabled.add(appId);
+  setDisabledApps(disabled);
+}
+
+function enableAllApps() {
+  if (getDisabledAppSet().size === 0) return;
+  setDisabledApps(new Set());
+}
+
+function getEffectiveTasks() {
+  const enabled = getEnabledAppSet();
+  if (runtime.previewMoodOverride) {
+    return previewTasksForMood(runtime.previewMoodOverride).filter((t) => enabled.has(t.app));
+  }
+  return runtime.tasks.filter((t) => enabled.has(t.app));
 }
 
 function buildStatePayload() {
   const prefs = prefsStore.getAll();
+  const disabledApps = Array.from(getDisabledAppSet()).sort();
   return {
     tasks: getEffectiveTasks(),
     selectedFilter: runtime.selectedFilter,
@@ -231,6 +278,8 @@ function buildStatePayload() {
     dockMode: prefs.dockMode,
     hoverToExpand: prefs.hoverToExpand,
     autoReadGreen: prefs.autoReadGreen,
+    disabledApps,
+    supportedApps: SUPPORTED_APPS,
     platform: process.platform,
   };
 }
@@ -403,11 +452,11 @@ async function refreshNow() {
 
   try {
     const now = new Date();
-    const observed = [
-      ...antigravityMonitor.poll(now),
-      ...codexMonitor.poll(now),
-      ...claudeMonitor.poll(now),
-    ];
+    const enabledApps = getEnabledAppSet();
+    const observed = [];
+    if (enabledApps.has('antigravity')) observed.push(...antigravityMonitor.poll(now));
+    if (enabledApps.has('codex')) observed.push(...codexMonitor.poll(now));
+    if (enabledApps.has('claude')) observed.push(...claudeMonitor.poll(now));
     const reconciled = stateStore.reconcile(observed);
 
     if (runtime.stateEpoch !== pollEpoch) {
@@ -546,6 +595,29 @@ function rebuildTrayMenu() {
           pushStateToRenderer();
         },
       })),
+    },
+    {
+      label: (() => {
+        const disabled = getDisabledAppSet();
+        if (disabled.size === 0) return '监控平台：全量';
+        const enabledCount = SUPPORTED_APPS.length - disabled.size;
+        return `监控平台：${enabledCount === 0 ? '未选' : `${enabledCount}/${SUPPORTED_APPS.length}`}`;
+      })(),
+      submenu: [
+        {
+          label: '全量平台（全部监控）',
+          type: 'checkbox',
+          checked: getDisabledAppSet().size === 0,
+          click: () => enableAllApps(),
+        },
+        { type: 'separator' },
+        ...SUPPORTED_APPS.map((a) => ({
+          label: a.label,
+          type: 'checkbox',
+          checked: !getDisabledAppSet().has(a.id),
+          click: () => toggleAppEnabled(a.id),
+        })),
+      ],
     },
     {
       label: runtime.previewMoodOverride ? `试看动画效果（预览中）` : '试看动画效果',
@@ -744,6 +816,14 @@ function registerIPC() {
   ipcMain.on('island:select-filter', (_ev, filter) => {
     runtime.selectedFilter = filter;
     pushStateToRenderer();
+  });
+
+  ipcMain.on('island:toggle-app-enabled', (_ev, appId) => {
+    toggleAppEnabled(appId);
+  });
+
+  ipcMain.on('island:enable-all-apps', () => {
+    enableAllApps();
   });
 
   ipcMain.on('island:jump-task', async (_ev, uniqueKey) => {

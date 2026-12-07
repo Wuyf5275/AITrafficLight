@@ -51,6 +51,7 @@ public final class MonitorCoordinator: ObservableObject {
     @Published public var theme: IslandTheme = .minimalCat
     @Published public var hoverToExpand: Bool = true
     @Published public var autoReadGreen: Bool = true
+    @Published public private(set) var disabledApps: Set<AIApp> = []
     @Published public var previewMoodOverride: IslandMood? = nil
     @Published public var isIslandVisible: Bool = true
     @Published public private(set) var pokeNonce: Int = 0
@@ -97,6 +98,7 @@ public final class MonitorCoordinator: ObservableObject {
     private static let themeDefaultsKey = "AINotchIsland.Theme"
     private static let hoverExpandDefaultsKey = "AINotchIsland.HoverExpand"
     private static let autoReadGreenDefaultsKey = "AINotchIsland.AutoReadGreen"
+    private static let disabledAppsDefaultsKey = "AINotchIsland.DisabledApps"
     private static let autoReadDwellSingle: TimeInterval = 2.0
     private static let autoReadDwellMultiple: TimeInterval = 3.5
     private static let maxUserIdleForAutoRead: TimeInterval = 25.0
@@ -129,13 +131,69 @@ public final class MonitorCoordinator: ObservableObject {
         if UserDefaults.standard.object(forKey: Self.autoReadGreenDefaultsKey) != nil {
             self.autoReadGreen = UserDefaults.standard.bool(forKey: Self.autoReadGreenDefaultsKey)
         }
+        if let rawDisabled = UserDefaults.standard.stringArray(forKey: Self.disabledAppsDefaultsKey) {
+            self.disabledApps = Set(rawDisabled.compactMap(AIApp.init(rawValue:)))
+        }
+    }
+
+    public var enabledApps: Set<AIApp> {
+        Set(AIApp.allCases).subtracting(disabledApps)
+    }
+
+    public var isAllAppsEnabled: Bool {
+        disabledApps.isEmpty
+    }
+
+    public var platformSummaryLabel: String {
+        if disabledApps.isEmpty {
+            return "全量"
+        }
+        let count = enabledApps.count
+        if count == 0 {
+            return "未选"
+        }
+        return "\(count)/\(AIApp.allCases.count)"
+    }
+
+    public func isAppEnabled(_ app: AIApp) -> Bool {
+        !disabledApps.contains(app)
+    }
+
+    public func setAppEnabled(_ app: AIApp, enabled: Bool) {
+        if enabled {
+            disabledApps.remove(app)
+        } else {
+            disabledApps.insert(app)
+        }
+        persistDisabledApps()
+    }
+
+    public func toggleAppEnabled(_ app: AIApp) {
+        setAppEnabled(app, enabled: disabledApps.contains(app))
+    }
+
+    public func enableAllApps() {
+        guard !disabledApps.isEmpty else { return }
+        disabledApps.removeAll()
+        persistDisabledApps()
+    }
+
+    private func persistDisabledApps() {
+        UserDefaults.standard.set(disabledApps.map(\.rawValue).sorted(), forKey: Self.disabledAppsDefaultsKey)
+        stateEpoch &+= 1
+        let allowed = enabledApps
+        tasks.removeAll { !allowed.contains($0.app) }
+        let keptKeys = Set(tasks.map(\.uniqueKey))
+        greenFirstSeenAt = greenFirstSeenAt.filter { keptKeys.contains($0.key) }
+        refreshNow()
     }
 
     public var effectiveTasks: [TaskItem] {
         guard let previewMood = previewMoodOverride else {
             return tasks
         }
-        return Self.previewTasks(for: previewMood)
+        let allowed = enabledApps
+        return Self.previewTasks(for: previewMood).filter { allowed.contains($0.app) }
     }
 
     public var redCount: Int { effectiveTasks.filter { $0.state == .red }.count }
@@ -258,6 +316,7 @@ public final class MonitorCoordinator: ObservableObject {
         isPolling = true
         pendingRefresh = false
         let pollEpoch = stateEpoch
+        let allowedApps = enabledApps
         let agy = antigravityMonitor
         let codex = codexMonitor
         let codexAX = codexAXMonitor
@@ -268,12 +327,20 @@ public final class MonitorCoordinator: ObservableObject {
         pollQueue.async { [weak self] in
             let now = Date()
             var observed: [ObservedConversation] = []
-            observed.append(contentsOf: agy.poll(now: now))
-            let codexLocal = codex.poll(now: now)
-            let codexMerged = codexAX.poll(existingCodexConversations: codexLocal, now: now)
-            observed.append(contentsOf: codexMerged)
-            observed.append(contentsOf: claude.poll(now: now))
-            observed.append(contentsOf: workBuddy.poll(now: now))
+            if allowedApps.contains(.antigravity) {
+                observed.append(contentsOf: agy.poll(now: now))
+            }
+            if allowedApps.contains(.codex) {
+                let codexLocal = codex.poll(now: now)
+                let codexMerged = codexAX.poll(existingCodexConversations: codexLocal, now: now)
+                observed.append(contentsOf: codexMerged)
+            }
+            if allowedApps.contains(.claude) {
+                observed.append(contentsOf: claude.poll(now: now))
+            }
+            if allowedApps.contains(.workBuddy) {
+                observed.append(contentsOf: workBuddy.poll(now: now))
+            }
             let reconciled = store.reconcile(observed: observed)
             let trusted = CodexAccessibilityMonitor.isTrusted()
 
