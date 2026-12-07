@@ -136,7 +136,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         islandPanel.onEscapePressed = { [weak self] in
             guard let self else { return }
-            if self.coordinator.isUsagePopoverOpen {
+            if self.coordinator.isPushSettingsOpen {
+                self.coordinator.isPushSettingsOpen = false
+            } else if self.coordinator.isUsagePopoverOpen {
                 self.coordinator.isUsagePopoverOpen = false
             } else if self.coordinator.isPlatformPickerOpen {
                 self.coordinator.isPlatformPickerOpen = false
@@ -296,6 +298,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         usageMenuItem.submenu = usageSubmenu
         menu.addItem(usageMenuItem)
+
+        let pushTitle = coordinator.pushConfig.enabled && coordinator.pushConfig.isConfigured
+            ? "手机/手表推送：已开启（\(coordinator.pushConfig.channel.shortName)）"
+            : "手机/手表推送联动（Bark / 钉钉 / 飞书 / 企微）..."
+        let pushMenuItem = NSMenuItem(title: pushTitle, action: #selector(openPushSettingsMenuAction), keyEquivalent: "")
+        pushMenuItem.target = self
+        menu.addItem(pushMenuItem)
 
         // Showcase animation preview submenu
         let previewLabel: String
@@ -480,6 +489,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             .store(in: &cancellables)
 
+        coordinator.$isPushSettingsOpen
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] open in
+                guard let self, self.coordinator.isDrawerOpen else { return }
+                self.applyPanelLayout(immediate: false)
+                if open {
+                    self.islandPanel.allowKeyWindow = true
+                    NSApp.activate(ignoringOtherApps: true)
+                    self.islandPanel.makeKeyAndOrderFront(nil)
+                }
+            }
+            .store(in: &cancellables)
+
         coordinator.$theme
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
@@ -645,7 +668,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard coordinator.isDrawerOpen,
                   !isPinnedOpen,
                   !coordinator.isPlatformPickerOpen,
-                  !coordinator.isUsagePopoverOpen else { return }
+                  !coordinator.isUsagePopoverOpen,
+                  !coordinator.isPushSettingsOpen else { return }
             hoverCloseWorkItem?.cancel()
             let work = DispatchWorkItem { [weak self] in
                 Task { @MainActor [weak self] in
@@ -653,7 +677,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                           self.coordinator.isDrawerOpen,
                           !self.isPinnedOpen,
                           !self.coordinator.isPlatformPickerOpen,
-                          !self.coordinator.isUsagePopoverOpen else { return }
+                          !self.coordinator.isUsagePopoverOpen,
+                          !self.coordinator.isPushSettingsOpen else { return }
                     self.closeIsland()
                 }
             }
@@ -702,6 +727,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         isTransitioningDrawer = true
         coordinator.isPlatformPickerOpen = false
         coordinator.isUsagePopoverOpen = false
+        coordinator.isPushSettingsOpen = false
         coordinator.isDrawerOpen = false
 
         if let globalClickMonitor {
@@ -820,6 +846,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func selectDailyBudgetMenuAction(_ sender: NSMenuItem) {
         coordinator.setDailyTokenBudget(sender.tag)
+    }
+
+    @objc private func openPushSettingsMenuAction() {
+        if !islandPanel.isVisible {
+            coordinator.isIslandVisible = true
+            islandPanel.orderFrontRegardless()
+            syncPerimeterOverlay(display: true)
+        }
+        openIsland(pinned: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+            guard let self else { return }
+            self.coordinator.isPlatformPickerOpen = false
+            self.coordinator.isUsagePopoverOpen = false
+            self.coordinator.isPushSettingsOpen = true
+        }
     }
 
     @objc private func toggleIslandVisibility() {

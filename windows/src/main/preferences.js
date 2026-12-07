@@ -13,6 +13,16 @@ const DEFAULT_PREFS = Object.freeze({
   autoReadGreen: true,
   disabledApps: [], // empty = all supported platforms enabled (全量)
   dailyTokenBudget: 0, // 0 = display usage only (no budget alert)
+  remotePush: {
+    enabled: false,
+    channel: 'bark',
+    endpointURL: '',
+    secret: '',
+    notifyRed: true,
+    notifyGreen: true,
+    onlyWhenIdle: false,
+    idleThresholdSeconds: 60,
+  },
   floatingTopCenter: null, // { x, y }
 });
 

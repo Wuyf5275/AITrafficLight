@@ -49,8 +49,10 @@ enum IslandMetrics {
         let notchClearance: CGFloat = coordinator.isNotchActive ? max(28, coordinator.notchHeight - 2) : 6
         let baseListHeight = expandedListHeight(for: coordinator.filteredTasks.count)
         // Ensure enough vertical room so popovers never clip even with 0 tasks
-        let anyPopoverOpen = coordinator.isPlatformPickerOpen || coordinator.isUsagePopoverOpen
-        let listHeight = anyPopoverOpen ? max(baseListHeight, 126) : baseListHeight
+        let minPopoverHeight: CGFloat = coordinator.isPushSettingsOpen
+            ? 188
+            : ((coordinator.isPlatformPickerOpen || coordinator.isUsagePopoverOpen) ? 126 : 0)
+        let listHeight = max(baseListHeight, minPopoverHeight)
         // Exact sum of expandedContent chrome:
         // hero (54 + top 4/8 + bottom 8) + themeStrip (30 + bottom 8) + filterBar (24 + bottom 7)
         // + 3 dividers (2.25) + usageStrip (24 + vertical 6) + footerBar (24 + vertical 14) = 205 (notch) / 209 (non-notch)
@@ -72,6 +74,7 @@ struct DynamicIslandView: View {
 
     @State private var isHoveringIsland = false
     @State private var draftDisabledApps: Set<AIApp> = []
+    @State private var draftPushConfig: RemotePushConfig = RemotePushConfig()
 
     private var islandSize: CGSize {
         coordinator.isDrawerOpen
@@ -154,6 +157,22 @@ struct DynamicIslandView: View {
                                     .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)))
                             }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else if coordinator.isPushSettingsOpen {
+                            ZStack(alignment: .bottom) {
+                                Color.black.opacity(0.32)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                                            coordinator.isPushSettingsOpen = false
+                                        }
+                                    }
+
+                                pushSettingsPopover
+                                    .padding(.horizontal, coordinator.isFusedToTop ? (IslandMetrics.topEarExpanded + 12) : 14)
+                                    .padding(.bottom, 42)
+                                    .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)))
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                     }
             } else {
@@ -178,6 +197,7 @@ struct DynamicIslandView: View {
         .animation(.spring(response: 0.32, dampingFraction: 0.84), value: coordinator.filteredTasks.count)
         .animation(.spring(response: 0.26, dampingFraction: 0.86), value: coordinator.isPlatformPickerOpen)
         .animation(.spring(response: 0.26, dampingFraction: 0.86), value: coordinator.isUsagePopoverOpen)
+        .animation(.spring(response: 0.26, dampingFraction: 0.86), value: coordinator.isPushSettingsOpen)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .preferredColorScheme(.dark)
         .onHover { hovering in
@@ -188,6 +208,13 @@ struct DynamicIslandView: View {
             if !open {
                 coordinator.isPlatformPickerOpen = false
                 coordinator.isUsagePopoverOpen = false
+                coordinator.isPushSettingsOpen = false
+            }
+        }
+        .onChange(of: coordinator.isPushSettingsOpen) { _, open in
+            if open {
+                draftPushConfig = coordinator.pushConfig
+                coordinator.clearPushTestStatus()
             }
         }
     }
@@ -736,6 +763,7 @@ struct DynamicIslandView: View {
             Button {
                 withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
                     coordinator.isUsagePopoverOpen = false
+                    coordinator.isPushSettingsOpen = false
                     if !coordinator.isPlatformPickerOpen {
                         draftDisabledApps = coordinator.disabledApps
                     }
@@ -995,8 +1023,10 @@ struct DynamicIslandView: View {
     private func taskListArea(sideInset: CGFloat) -> some View {
         let items = coordinator.filteredTasks
         let baseHeight = IslandMetrics.expandedListHeight(for: items.count)
-        let anyPopoverOpen = coordinator.isPlatformPickerOpen || coordinator.isUsagePopoverOpen
-        let viewportHeight = anyPopoverOpen ? max(baseHeight, 126) : baseHeight
+        let minPopoverHeight: CGFloat = coordinator.isPushSettingsOpen
+            ? 188
+            : ((coordinator.isPlatformPickerOpen || coordinator.isUsagePopoverOpen) ? 126 : 0)
+        let viewportHeight = max(baseHeight, minPopoverHeight)
         let isScrollable = items.count >= 3
 
         if items.isEmpty {
@@ -1134,6 +1164,28 @@ struct DynamicIslandView: View {
 
             Spacer(minLength: 2)
 
+            Button {
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                    coordinator.isPlatformPickerOpen = false
+                    coordinator.isUsagePopoverOpen = false
+                    if !coordinator.isPushSettingsOpen {
+                        draftPushConfig = coordinator.pushConfig
+                        coordinator.clearPushTestStatus()
+                    }
+                    coordinator.isPushSettingsOpen.toggle()
+                }
+            } label: {
+                let active = coordinator.pushConfig.enabled && coordinator.pushConfig.isConfigured
+                Image(systemName: active ? "bell.badge.fill" : "bell")
+                    .font(.system(size: 11))
+                    .foregroundStyle(active ? IslandMood.done.accentColor : .white.opacity(0.70))
+                    .padding(4.5)
+                    .background((active ? IslandMood.done.accentColor.opacity(0.20) : Color.white.opacity(0.11)), in: Circle())
+                    .overlay(Circle().strokeBorder((active ? IslandMood.done.accentColor.opacity(0.55) : Color.white.opacity(0.18)), lineWidth: 0.65))
+            }
+            .buttonStyle(.plain)
+            .help("手机 / 手表推送联动（Bark / 钉钉 / 飞书 / 企微 / ntfy / Webhook）")
+
             Button(action: onCycleDockMode) {
                 HStack(spacing: 3) {
                     Image(systemName: dockIconName)
@@ -1205,6 +1257,7 @@ struct DynamicIslandView: View {
         return Button {
             withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
                 coordinator.isPlatformPickerOpen = false
+                coordinator.isPushSettingsOpen = false
                 coordinator.isUsagePopoverOpen.toggle()
             }
         } label: {
@@ -1458,6 +1511,244 @@ struct DynamicIslandView: View {
                 }
                 .buttonStyle(.plain)
             }
+        }
+    }
+
+    // MARK: - Mobile & Watch Remote Push Popover
+
+    private var pushSettingsPopover: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            pushSettingsHeader
+            Rectangle().fill(Color.white.opacity(0.12)).frame(height: 0.65)
+            pushChannelGrid
+            pushEndpointInputs
+            pushTriggerToggles
+            pushHintAndStatus
+            Rectangle().fill(Color.white.opacity(0.12)).frame(height: 0.65)
+            pushSettingsFooter
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color(red: 0.07, green: 0.09, blue: 0.14).opacity(0.99))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.9)
+        )
+        .shadow(color: Color.black.opacity(0.65), radius: 18, x: 0, y: 10)
+    }
+
+    private var pushSettingsHeader: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "applewatch.radiowaves.left.and.right")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Color(red: 0.45, green: 0.86, blue: 1.0))
+            Text("手机 / 手表推送联动")
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white.opacity(0.92))
+
+            Spacer()
+
+            Button {
+                draftPushConfig.enabled.toggle()
+            } label: {
+                Text(draftPushConfig.enabled ? "已开启" : "未开启")
+                    .font(.system(size: 9.8, weight: .semibold, design: .rounded))
+                    .foregroundStyle(draftPushConfig.enabled ? Color(red: 0.05, green: 0.14, blue: 0.10) : .white.opacity(0.72))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(draftPushConfig.enabled ? IslandMood.done.accentColor : Color.white.opacity(0.12)))
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                withAnimation(.spring(response: 0.20, dampingFraction: 0.88)) {
+                    coordinator.isPushSettingsOpen = false
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.72))
+                    .frame(width: 18, height: 18)
+                    .background(Color.white.opacity(0.10), in: Circle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var pushChannelGrid: some View {
+        let cols = [GridItem(.flexible(), spacing: 5), GridItem(.flexible(), spacing: 5), GridItem(.flexible(), spacing: 5)]
+        return LazyVGrid(columns: cols, spacing: 5) {
+            ForEach(PushChannel.allCases) { ch in
+                let selected = draftPushConfig.channel == ch
+                Button {
+                    draftPushConfig.channel = ch
+                    coordinator.clearPushTestStatus()
+                } label: {
+                    Text(ch.displayName)
+                        .font(.system(size: 9.6, weight: selected ? .semibold : .medium, design: .rounded))
+                        .foregroundStyle(selected ? .white : .white.opacity(0.72))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
+                        .padding(.horizontal, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(selected ? Color(red: 0.28, green: 0.56, blue: 1.0).opacity(0.32) : Color.white.opacity(0.06))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(selected ? Color(red: 0.45, green: 0.76, blue: 1.0).opacity(0.70) : Color.white.opacity(0.10), lineWidth: 0.7)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var pushEndpointInputs: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                TextField(draftPushConfig.channel.urlPlaceholder, text: $draftPushConfig.endpointURL)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 10.4, design: .monospaced))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5.5)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.white.opacity(0.16), lineWidth: 0.65))
+
+                Button {
+                    if let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !clip.isEmpty {
+                        draftPushConfig.endpointURL = clip
+                    }
+                } label: {
+                    Text("粘贴")
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.86))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5.5)
+                        .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help("从剪贴板一键粘贴推送地址")
+            }
+
+            if draftPushConfig.channel.supportsSecret {
+                TextField("选填：加签密钥（如钉钉 SEC... 或飞书签名密钥）", text: $draftPushConfig.secret)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4.5)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.6))
+            }
+        }
+    }
+
+    private var pushTriggerToggles: some View {
+        HStack(spacing: 6) {
+            pushCheckChip(label: "🔴 审批提醒", checked: draftPushConfig.notifyRed) {
+                draftPushConfig.notifyRed.toggle()
+            }
+            pushCheckChip(label: "🟢 完成提醒", checked: draftPushConfig.notifyGreen) {
+                draftPushConfig.notifyGreen.toggle()
+            }
+            pushCheckChip(label: "离开 1 分钟才推", checked: draftPushConfig.onlyWhenIdle) {
+                draftPushConfig.onlyWhenIdle.toggle()
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func pushCheckChip(label: String, checked: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 3.5) {
+                Image(systemName: checked ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 10))
+                    .foregroundStyle(checked ? IslandMood.done.accentColor : .white.opacity(0.45))
+                Text(label)
+                    .font(.system(size: 9.6, weight: .medium))
+                    .foregroundStyle(.white.opacity(checked ? 0.90 : 0.56))
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 6.5)
+            .padding(.vertical, 3.5)
+            .background(Color.white.opacity(checked ? 0.09 : 0.04), in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var pushHintAndStatus: some View {
+        Group {
+            if let status = coordinator.pushTestStatusText, !status.isEmpty {
+                Text(status)
+                    .font(.system(size: 9.8, weight: .medium))
+                    .foregroundStyle(coordinator.pushTestIsError ? IslandMood.attention.accentColor : IslandMood.done.accentColor)
+                    .lineLimit(2)
+            } else {
+                Text(draftPushConfig.channel.channelHint)
+                    .font(.system(size: 9.4))
+                    .foregroundStyle(.white.opacity(0.52))
+                    .lineLimit(2)
+            }
+        }
+    }
+
+    private var pushSettingsFooter: some View {
+        HStack(spacing: 6) {
+            Button {
+                coordinator.sendTestPush(using: draftPushConfig)
+            } label: {
+                Text(coordinator.isSendingTestPush ? "发送中..." : "发送测试")
+                    .font(.system(size: 10.2, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color(red: 0.56, green: 0.84, blue: 1.0))
+                    .padding(.horizontal, 9.5)
+                    .padding(.vertical, 4)
+                    .background(Color(red: 0.25, green: 0.55, blue: 1.0).opacity(0.20), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color(red: 0.45, green: 0.76, blue: 1.0).opacity(0.50), lineWidth: 0.65))
+            }
+            .buttonStyle(.plain)
+            .disabled(coordinator.isSendingTestPush)
+
+            Spacer(minLength: 4)
+
+            Button {
+                withAnimation(.spring(response: 0.20, dampingFraction: 0.88)) {
+                    coordinator.isPushSettingsOpen = false
+                }
+            } label: {
+                Text("取消")
+                    .font(.system(size: 10.2, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.76))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(Color.white.opacity(0.10), in: Capsule())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                var toSave = draftPushConfig
+                if !toSave.endpointURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !coordinator.pushConfig.isConfigured {
+                    toSave.enabled = true
+                }
+                coordinator.updatePushConfig(toSave)
+                withAnimation(.spring(response: 0.20, dampingFraction: 0.88)) {
+                    coordinator.isPushSettingsOpen = false
+                }
+            } label: {
+                Text("✓ 保存生效")
+                    .font(.system(size: 10.2, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color(red: 0.05, green: 0.14, blue: 0.10))
+                    .padding(.horizontal, 10.5)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(IslandMood.done.accentColor))
+            }
+            .buttonStyle(.plain)
         }
     }
 

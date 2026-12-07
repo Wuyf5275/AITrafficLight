@@ -44,6 +44,11 @@ public final class MonitorCoordinator: ObservableObject {
     @Published public var isDrawerOpen: Bool = false
     @Published public var isPlatformPickerOpen: Bool = false
     @Published public var isUsagePopoverOpen: Bool = false
+    @Published public var isPushSettingsOpen: Bool = false
+    @Published public private(set) var pushConfig: RemotePushConfig = RemotePushConfig()
+    @Published public private(set) var pushTestStatusText: String? = nil
+    @Published public private(set) var pushTestIsError: Bool = false
+    @Published public private(set) var isSendingTestPush: Bool = false
     @Published public private(set) var usageSnapshot: UsageSnapshot = .empty
     @Published public private(set) var dailyTokenBudget: Int = 0
     @Published public var isClaudeHookInstalled: Bool = false
@@ -75,6 +80,7 @@ public final class MonitorCoordinator: ObservableObject {
     private let openCodeMonitor: OpenCodeMonitor
     private let clineMonitor: ClineMonitor
     private let localUsageMonitor: LocalUsageMonitor
+    private let remotePushNotifier: RemotePushNotifier
     private let hookManager: ClaudeHookManager
 
     private enum FrontmostTarget: Equatable {
@@ -119,6 +125,7 @@ public final class MonitorCoordinator: ObservableObject {
     private static let autoReadGreenDefaultsKey = "AINotchIsland.AutoReadGreen"
     private static let disabledAppsDefaultsKey = "AINotchIsland.DisabledApps"
     private static let dailyTokenBudgetDefaultsKey = "AINotchIsland.DailyTokenBudget"
+    private static let remotePushConfigDefaultsKey = "AINotchIsland.RemotePushConfig"
     private static let usagePollInterval: TimeInterval = 15.0
     private static let autoReadDwellSingle: TimeInterval = 2.0
     private static let autoReadDwellMultiple: TimeInterval = 3.5
@@ -136,6 +143,7 @@ public final class MonitorCoordinator: ObservableObject {
         openCodeMonitor: OpenCodeMonitor = OpenCodeMonitor(),
         clineMonitor: ClineMonitor = ClineMonitor(),
         localUsageMonitor: LocalUsageMonitor = LocalUsageMonitor(),
+        remotePushNotifier: RemotePushNotifier = RemotePushNotifier(),
         hookManager: ClaudeHookManager = ClaudeHookManager()
     ) {
         self.stateStore = stateStore
@@ -149,6 +157,7 @@ public final class MonitorCoordinator: ObservableObject {
         self.openCodeMonitor = openCodeMonitor
         self.clineMonitor = clineMonitor
         self.localUsageMonitor = localUsageMonitor
+        self.remotePushNotifier = remotePushNotifier
         self.hookManager = hookManager
         self.isClaudeHookInstalled = hookManager.isInstalled()
 
@@ -167,6 +176,56 @@ public final class MonitorCoordinator: ObservableObject {
         }
         if UserDefaults.standard.object(forKey: Self.dailyTokenBudgetDefaultsKey) != nil {
             self.dailyTokenBudget = max(0, UserDefaults.standard.integer(forKey: Self.dailyTokenBudgetDefaultsKey))
+        }
+        if let data = UserDefaults.standard.data(forKey: Self.remotePushConfigDefaultsKey),
+           let decoded = try? JSONDecoder().decode(RemotePushConfig.self, from: data) {
+            self.pushConfig = decoded
+        }
+    }
+
+    public func updatePushConfig(_ next: RemotePushConfig) {
+        let wasEnabled = pushConfig.enabled
+        pushConfig = next
+        if let data = try? JSONEncoder().encode(next) {
+            UserDefaults.standard.set(data, forKey: Self.remotePushConfigDefaultsKey)
+        }
+        if !wasEnabled && next.enabled {
+            remotePushNotifier.resetTracking()
+        }
+    }
+
+    public func clearPushTestStatus() {
+        pushTestStatusText = nil
+        pushTestIsError = false
+    }
+
+    public func sendTestPush(using draftConfig: RemotePushConfig? = nil) {
+        let cfg = draftConfig ?? pushConfig
+        isSendingTestPush = true
+        pushTestStatusText = "正在发送测试..."
+        pushTestIsError = false
+
+        let msg = PushMessage(
+            event: "test",
+            app: "system",
+            appLabel: "AI 灵动岛",
+            title: "手机/手表联动推送已连通！",
+            subtitle: "当 AI 任务完成或等待审批时，将第一时间震动提醒你",
+            isUrgent: true
+        )
+        remotePushNotifier.send(config: cfg, message: msg) { [weak self] result in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.isSendingTestPush = false
+                switch result {
+                case .success(let text):
+                    self.pushTestIsError = false
+                    self.pushTestStatusText = "✓ \(text)"
+                case .failure(let err):
+                    self.pushTestIsError = true
+                    self.pushTestStatusText = err
+                }
+            }
         }
     }
 
@@ -445,6 +504,17 @@ public final class MonitorCoordinator: ObservableObject {
                 }
                 if self.tasks != reconciled {
                     self.tasks = reconciled
+                }
+                if self.previewMoodOverride == nil {
+                    let idleSec = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .null)
+                    let pendingMessages = self.remotePushNotifier.extractMessagesToPush(
+                        tasks: reconciled,
+                        config: self.pushConfig,
+                        systemIdleSeconds: idleSec
+                    )
+                    for msg in pendingMessages {
+                        self.remotePushNotifier.send(config: self.pushConfig, message: msg)
+                    }
                 }
                 if self.isAccessibilityTrusted != trusted {
                     self.isAccessibilityTrusted = trusted

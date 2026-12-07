@@ -1204,4 +1204,36 @@ struct MonitorAndStateTests {
         #expect(snap.highContextTaskCount == 2)
         #expect(UsageSnapshot.formatTokens(1_323_200) == "1.32M")
     }
+
+    @Test
+    func remotePushNotifierPreparesAllChannelsAndDeduplicates() {
+        #expect(RemotePushNotifier.normalizeBarkURL("https://api.day.app/MyKey123/这里改成你自己的推送内容")?.absoluteString == "https://api.day.app/MyKey123")
+        #expect(RemotePushNotifier.normalizeBarkURL("ftp://invalid.host/k") == nil)
+
+        let msg = PushMessage(
+            event: "needs_input",
+            app: "claude",
+            appLabel: "Claude Code",
+            title: "部署脚本审批",
+            subtitle: "等待权限审批",
+            isUrgent: true,
+            timestamp: 1_796_660_000
+        )
+        let now = Date(timeIntervalSince1970: 1_796_660_000)
+
+        let dtCfg = RemotePushConfig(enabled: true, channel: .dingtalk, endpointURL: "https://oapi.dingtalk.com/robot/send?access_token=abc", secret: "SECtest")
+        if case .success(let req) = RemotePushNotifier.prepareRequest(config: dtCfg, message: msg, now: now) {
+            #expect(req.url.absoluteString.contains("sign="))
+        } else {
+            Issue.record("Expected valid DingTalk signed request")
+        }
+
+        let notifier = RemotePushNotifier()
+        let barkCfg = RemotePushConfig(enabled: true, channel: .bark, endpointURL: "https://api.day.app/Key1")
+        let t1 = TaskItem(uniqueKey: "claude:1", app: .claude, conversationId: "1", title: "T1", subtitle: "等待审批", state: .red, stateTimestamp: 100, updatedAt: now)
+        #expect(notifier.extractMessagesToPush(tasks: [t1], config: barkCfg, systemIdleSeconds: 0).isEmpty)
+        let t2 = TaskItem(uniqueKey: "codex:2", app: .codex, conversationId: "2", title: "T2", subtitle: "已完成", state: .green, stateTimestamp: 200, updatedAt: now)
+        #expect(notifier.extractMessagesToPush(tasks: [t1, t2], config: barkCfg, systemIdleSeconds: 0).count == 1)
+        #expect(notifier.extractMessagesToPush(tasks: [t1, t2], config: barkCfg, systemIdleSeconds: 0).isEmpty)
+    }
 }

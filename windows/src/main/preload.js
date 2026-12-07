@@ -12,6 +12,14 @@ contextBridge.exposeInMainWorld('islandAPI', {
   enableAllApps: () => ipcRenderer.send('island:enable-all-apps'),
   setDisabledApps: (disabledApps) => ipcRenderer.send('island:set-disabled-apps', Array.isArray(disabledApps) ? disabledApps : []),
   setDailyTokenBudget: (tokens) => ipcRenderer.send('island:set-daily-token-budget', Number(tokens) || 0),
+  saveRemotePushConfig: (config) => ipcRenderer.send('island:save-remote-push', config),
+  sendTestPush: (config) => ipcRenderer.invoke('island:send-test-push', config),
+  readClipboardText: () => ipcRenderer.invoke('island:read-clipboard'),
+  onOpenPushSettings: (callback) => {
+    const handler = () => callback();
+    ipcRenderer.on('island:open-push-settings', handler);
+    return () => ipcRenderer.removeListener('island:open-push-settings', handler);
+  },
   jumpToTask: (uniqueKey) => ipcRenderer.send('island:jump-task', uniqueKey),
   markRead: (uniqueKey) => ipcRenderer.send('island:mark-read', uniqueKey),
   markAllGreenRead: () => ipcRenderer.send('island:mark-all-green-read'),

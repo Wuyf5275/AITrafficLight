@@ -1,7 +1,7 @@
 'use strict';
 
 const path = require('node:path');
-const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, nativeImage } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, nativeImage, clipboard, powerMonitor } = require('electron');
 const { AntigravityMonitor } = require('../core/antigravityMonitor');
 const { CodexMonitor } = require('../core/codexMonitor');
 const { ClaudeMonitor } = require('../core/claudeMonitor');
@@ -11,6 +11,7 @@ const { QwenWorkMonitor } = require('../core/qwenWorkMonitor');
 const { OpenCodeMonitor } = require('../core/openCodeMonitor');
 const { ClineMonitor } = require('../core/clineMonitor');
 const { LocalUsageMonitor, formatTokens } = require('../core/localUsageMonitor');
+const { RemotePushNotifier, PUSH_CHANNELS, sanitizePushConfig } = require('../core/remotePushNotifier');
 const { ClaudeHookManager } = require('../core/claudeHookManager');
 const { StateStore } = require('../core/stateStore');
 const { jumpToTask } = require('../core/appJumper');
@@ -82,6 +83,7 @@ let qwenWorkMonitor;
 let openCodeMonitor;
 let clineMonitor;
 let localUsageMonitor;
+let remotePushNotifier;
 
 const EMPTY_USAGE = {
   updatedAtMs: 0,
@@ -327,6 +329,8 @@ function buildStatePayload() {
     supportedApps: SUPPORTED_APPS,
     usageSnapshot: runtime.usageSnapshot,
     dailyTokenBudget: Math.max(0, Number(prefs.dailyTokenBudget) || 0),
+    remotePush: sanitizePushConfig(prefs.remotePush),
+    pushChannels: PUSH_CHANNELS,
     platform: process.platform,
   };
 }
@@ -539,6 +543,18 @@ async function refreshNow(forceUsage = false) {
       pushStateToRenderer();
     }
 
+    if (remotePushNotifier && !runtime.previewMoodOverride) {
+      const pushCfg = sanitizePushConfig(prefsStore.getAll().remotePush);
+      let idleSec = 0;
+      try {
+        idleSec = powerMonitor.getSystemIdleTime();
+      } catch {}
+      const pending = remotePushNotifier.extractMessagesToPush(reconciled, pushCfg, idleSec);
+      for (const msg of pending) {
+        remotePushNotifier.send(pushCfg, msg).catch(() => {});
+      }
+    }
+
     await evaluateAutoRead(now);
   } catch (err) {
     console.error('[AINotchIsland] Poll error:', err);
@@ -738,6 +754,23 @@ function rebuildTrayMenu() {
           refreshNow(true);
         },
       })),
+    },
+    {
+      label: (() => {
+        const pushCfg = sanitizePushConfig(prefs.remotePush);
+        const ch = PUSH_CHANNELS.find((c) => c.id === pushCfg.channel);
+        return pushCfg.enabled && pushCfg.endpointURL
+          ? `手机/手表推送：已开启（${ch ? ch.shortName : pushCfg.channel}）`
+          : '手机/手表推送联动（Bark / 钉钉 / 飞书 / 企微）...';
+      })(),
+      click: () => {
+        setDrawerOpen(true, undefined, true);
+        setTimeout(() => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('island:open-push-settings');
+          }
+        }, 100);
+      },
     },
     {
       label: runtime.previewMoodOverride ? `试看动画效果（预览中）` : '试看动画效果',
@@ -991,6 +1024,38 @@ function registerIPC() {
     refreshNow(true);
   });
 
+  ipcMain.on('island:save-remote-push', (_ev, rawCfg) => {
+    const prev = sanitizePushConfig(prefsStore.getAll().remotePush);
+    const next = sanitizePushConfig(rawCfg);
+    prefsStore.update({ remotePush: next });
+    if (remotePushNotifier && !prev.enabled && next.enabled) {
+      remotePushNotifier.resetTracking();
+    }
+    pushStateToRenderer();
+  });
+
+  ipcMain.handle('island:send-test-push', async (_ev, rawCfg) => {
+    const cfg = sanitizePushConfig(rawCfg || prefsStore.getAll().remotePush);
+    const msg = {
+      event: 'test',
+      app: 'system',
+      appLabel: 'AI 灵动岛',
+      title: '手机/手表联动推送已连通！',
+      subtitle: '当 AI 任务完成或等待审批时，将第一时间震动提醒你',
+      isUrgent: true,
+      timestamp: Date.now() / 1000,
+    };
+    return remotePushNotifier.send(cfg, msg);
+  });
+
+  ipcMain.handle('island:read-clipboard', () => {
+    try {
+      return clipboard.readText().trim();
+    } catch {
+      return '';
+    }
+  });
+
   ipcMain.on('island:refresh-now', () => {
     refreshNow(true);
   });
@@ -1109,6 +1174,7 @@ app.whenReady().then(() => {
   openCodeMonitor = new OpenCodeMonitor();
   clineMonitor = new ClineMonitor();
   localUsageMonitor = new LocalUsageMonitor();
+  remotePushNotifier = new RemotePushNotifier();
 
   runtime.isClaudeHookInstalled = hookManager.isInstalled();
   runtime.floatingAnchorTopCenter = prefsStore.getAll().floatingTopCenter || getDefaultFloatingTopCenter();

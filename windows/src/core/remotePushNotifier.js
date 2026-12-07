@@ -1,0 +1,363 @@
+'use strict';
+
+const crypto = require('node:crypto');
+const { APP_META } = require('./models');
+
+const PUSH_CHANNELS = Object.freeze([
+  {
+    id: 'bark',
+    displayName: 'Bark (iOS/手表)',
+    shortName: 'Bark',
+    urlPlaceholder: 'https://api.day.app/你的Key/',
+    supportsSecret: false,
+    hint: 'iPhone / Apple Watch 推荐：安装免费开源 Bark App，复制推送链接粘贴即可',
+  },
+  {
+    id: 'dingtalk',
+    displayName: '钉钉机器人',
+    shortName: '钉钉',
+    urlPlaceholder: 'https://oapi.dingtalk.com/robot/send?access_token=...',
+    supportsSecret: true,
+    hint: '全品牌手机/手表通用：建单人钉钉群 → 添加自定义机器人（关键词含「AI」或选填加签密钥）',
+  },
+  {
+    id: 'feishu',
+    displayName: '飞书机器人',
+    shortName: '飞书',
+    urlPlaceholder: 'https://open.feishu.cn/open-apis/bot/v2/hook/...',
+    supportsSecret: true,
+    hint: '全品牌手机/手表通用：建飞书群 → 添加自定义机器人 → 复制 Webhook 地址',
+  },
+  {
+    id: 'wecom',
+    displayName: '企业微信',
+    shortName: '企微',
+    urlPlaceholder: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...',
+    supportsSecret: false,
+    hint: '微信/全品牌手表通用：企业微信群 → 添加群机器人 → 复制 Webhook 地址',
+  },
+  {
+    id: 'ntfy',
+    displayName: 'ntfy (全平台)',
+    shortName: 'ntfy',
+    urlPlaceholder: 'https://ntfy.sh/你的专属主题名',
+    supportsSecret: false,
+    hint: '安卓/iOS 免注册通用：手机装 ntfy App 订阅同一个主题名即可接收震动通知',
+  },
+  {
+    id: 'webhook',
+    displayName: '自定义 Webhook',
+    shortName: 'Webhook',
+    urlPlaceholder: 'https://your-server.com/webhook',
+    supportsSecret: false,
+    hint: '通用 JSON POST：将任务状态、应用名、标题与时间戳推送到你的自定义接口',
+  },
+]);
+
+const DEFAULT_PUSH_CONFIG = Object.freeze({
+  enabled: false,
+  channel: 'bark',
+  endpointURL: '',
+  secret: '',
+  notifyRed: true,
+  notifyGreen: true,
+  onlyWhenIdle: false,
+  idleThresholdSeconds: 60,
+});
+
+function sanitizePushConfig(raw) {
+  const src = (raw && typeof raw === 'object') ? raw : {};
+  const validChannels = new Set(PUSH_CHANNELS.map((c) => c.id));
+  return {
+    enabled: Boolean(src.enabled),
+    channel: validChannels.has(src.channel) ? src.channel : 'bark',
+    endpointURL: typeof src.endpointURL === 'string' ? src.endpointURL.trim() : '',
+    secret: typeof src.secret === 'string' ? src.secret.trim() : '',
+    notifyRed: src.notifyRed !== undefined ? Boolean(src.notifyRed) : true,
+    notifyGreen: src.notifyGreen !== undefined ? Boolean(src.notifyGreen) : true,
+    onlyWhenIdle: Boolean(src.onlyWhenIdle),
+    idleThresholdSeconds: Number.isFinite(Number(src.idleThresholdSeconds)) && Number(src.idleThresholdSeconds) >= 5
+      ? Math.round(Number(src.idleThresholdSeconds))
+      : 60,
+  };
+}
+
+function normalizeBarkURL(rawURL) {
+  const trimmed = String(rawURL || '').trim();
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+  const parts = parsed.pathname.split('/').filter(Boolean);
+  if (parsed.hostname.toLowerCase() === 'api.day.app' && parts.length >= 1) {
+    parsed.pathname = `/${parts[0]}`;
+    parsed.search = '';
+    parsed.hash = '';
+    return parsed.toString();
+  }
+  if (parts.length >= 2 && (parts[1].includes('推送') || parts[1].includes('内容') || (parts[1].toLowerCase() === 'push' && parts.length > 2))) {
+    parsed.pathname = `/${parts[0]}`;
+  } else if (parts.length > 0) {
+    parsed.pathname = `/${parts.join('/')}`;
+  }
+  return parsed.toString();
+}
+
+function dingTalkSign(timestampMs, secret) {
+  const str = `${timestampMs}\n${secret}`;
+  return crypto.createHmac('sha256', secret).update(str, 'utf8').digest('base64');
+}
+
+function feishuSign(timestampSec, secret) {
+  const str = `${timestampSec}\n${secret}`;
+  return crypto.createHmac('sha256', str).update('', 'utf8').digest('base64');
+}
+
+function formatMessageText(msg) {
+  const headline = msg.event === 'needs_input'
+    ? `🔴 待审批 · ${msg.appLabel}`
+    : (msg.event === 'completed' ? `🟢 已完成 · ${msg.appLabel}` : '🧪 测试推送 · AI 灵动岛');
+  const lines = [];
+  if (msg.title) lines.push(msg.title);
+  if (msg.subtitle && msg.subtitle !== msg.title) lines.push(msg.subtitle);
+  if (msg.projectName) lines.push(`项目：${msg.projectName}`);
+  const plainBody = lines.join('\n');
+  const fullText = `${headline}\n${plainBody}\n（来自 AI 灵动岛）`;
+  return { headline, plainBody, fullText };
+}
+
+function prepareRequest(rawConfig, message, now = new Date()) {
+  const config = sanitizePushConfig(rawConfig);
+  if (!config.endpointURL) {
+    return { error: '请先填写推送链接' };
+  }
+
+  let baseURLStr;
+  if (config.channel === 'bark') {
+    baseURLStr = normalizeBarkURL(config.endpointURL);
+  } else {
+    try {
+      const u = new URL(config.endpointURL);
+      if (u.protocol === 'http:' || u.protocol === 'https:') baseURLStr = u.toString();
+    } catch {
+      baseURLStr = null;
+    }
+  }
+  if (!baseURLStr) {
+    return { error: '推送链接格式无效，需要以 http:// 或 https:// 开头' };
+  }
+
+  const { headline, plainBody, fullText } = formatMessageText(message);
+
+  if (config.channel === 'bark') {
+    return {
+      url: baseURLStr,
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      body: JSON.stringify({
+        title: headline,
+        body: plainBody,
+        group: 'AINotchIsland',
+        level: message.isUrgent ? 'timeSensitive' : 'active',
+      }),
+    };
+  }
+
+  if (config.channel === 'dingtalk') {
+    let targetURL = baseURLStr;
+    if (config.secret) {
+      const tsMs = String(now.getTime());
+      const sign = dingTalkSign(tsMs, config.secret);
+      const u = new URL(baseURLStr);
+      u.searchParams.set('timestamp', tsMs);
+      u.searchParams.set('sign', sign);
+      targetURL = u.toString();
+    }
+    return {
+      url: targetURL,
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      body: JSON.stringify({
+        msgtype: 'text',
+        text: { content: fullText },
+      }),
+    };
+  }
+
+  if (config.channel === 'feishu') {
+    const payload = {
+      msg_type: 'text',
+      content: { text: fullText },
+    };
+    if (config.secret) {
+      const tsSec = String(Math.floor(now.getTime() / 1000));
+      payload.timestamp = tsSec;
+      payload.sign = feishuSign(tsSec, config.secret);
+    }
+    return {
+      url: baseURLStr,
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      body: JSON.stringify(payload),
+    };
+  }
+
+  if (config.channel === 'wecom') {
+    return {
+      url: baseURLStr,
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      body: JSON.stringify({
+        msgtype: 'text',
+        text: { content: fullText },
+      }),
+    };
+  }
+
+  if (config.channel === 'ntfy') {
+    return {
+      url: baseURLStr,
+      headers: {
+        'Content-Type': 'text/plain; charset=utf-8',
+        Title: message.isUrgent ? 'AINotchIsland - Approval Needed' : 'AINotchIsland - Task Update',
+        Priority: message.isUrgent ? 'high' : 'default',
+        Tags: message.isUrgent ? 'rotating_light' : 'white_check_mark',
+      },
+      body: fullText,
+    };
+  }
+
+  return {
+    url: baseURLStr,
+    headers: { 'Content-Type': 'application/json; charset=utf-8' },
+    body: JSON.stringify({
+      source: 'AINotchIsland',
+      event: message.event,
+      app: message.app,
+      appLabel: message.appLabel,
+      title: message.title,
+      subtitle: message.subtitle,
+      projectName: message.projectName || '',
+      message: fullText,
+      timestamp: Math.floor(message.timestamp || now.getTime() / 1000),
+    }),
+  };
+}
+
+class RemotePushNotifier {
+  constructor({ fetchImpl = globalThis.fetch } = {}) {
+    this.fetchImpl = fetchImpl;
+    this.didSeedInitial = false;
+    this.pushedSignatures = new Map();
+  }
+
+  resetTracking() {
+    this.didSeedInitial = false;
+    this.pushedSignatures.clear();
+  }
+
+  extractMessagesToPush(tasks, rawConfig, systemIdleSeconds = 0) {
+    const config = sanitizePushConfig(rawConfig);
+    if (this.pushedSignatures.size > 200) {
+      const currentKeys = new Set(tasks.map((t) => t.uniqueKey));
+      for (const k of Array.from(this.pushedSignatures.keys())) {
+        if (!currentKeys.has(k)) this.pushedSignatures.delete(k);
+      }
+    }
+
+    if (!this.didSeedInitial) {
+      this.didSeedInitial = true;
+      for (const t of tasks) {
+        if (t.state === 'red' || t.state === 'green') {
+          this.pushedSignatures.set(t.uniqueKey, { state: t.state, stamp: t.stateTimestamp || 0 });
+        }
+      }
+      return [];
+    }
+
+    if (!config.enabled || !config.endpointURL) {
+      for (const t of tasks) {
+        if (t.state === 'red' || t.state === 'green') {
+          this.pushedSignatures.set(t.uniqueKey, { state: t.state, stamp: t.stateTimestamp || 0 });
+        }
+      }
+      return [];
+    }
+
+    const idlePassed = !config.onlyWhenIdle || systemIdleSeconds >= config.idleThresholdSeconds;
+    const out = [];
+
+    for (const task of tasks) {
+      if (task.state !== 'red' && task.state !== 'green') continue;
+      const stamp = Number(task.stateTimestamp || 0);
+      const prev = this.pushedSignatures.get(task.uniqueKey);
+      const isNew = !prev || prev.state !== task.state || stamp > prev.stamp + 2.0;
+      if (!isNew) continue;
+
+      this.pushedSignatures.set(task.uniqueKey, { state: task.state, stamp });
+
+      const wants = (task.state === 'red' && config.notifyRed) || (task.state === 'green' && config.notifyGreen);
+      if (!wants || !idlePassed) continue;
+
+      const meta = APP_META[task.app];
+      out.push({
+        event: task.state === 'red' ? 'needs_input' : 'completed',
+        app: task.app,
+        appLabel: meta ? meta.displayName : task.app,
+        title: task.title || '',
+        subtitle: task.subtitle || '',
+        projectName: task.projectName || '',
+        isUrgent: task.state === 'red',
+        timestamp: stamp || Date.now() / 1000,
+      });
+    }
+
+    return out;
+  }
+
+  async send(rawConfig, message) {
+    const prepared = prepareRequest(rawConfig, message);
+    if (prepared.error) {
+      return { ok: false, message: prepared.error };
+    }
+    if (typeof this.fetchImpl !== 'function') {
+      return { ok: false, message: '当前运行环境不支持 HTTP 推送' };
+    }
+    try {
+      const res = await this.fetchImpl(prepared.url, {
+        method: 'POST',
+        headers: prepared.headers,
+        body: prepared.body,
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(6000) : undefined,
+      });
+      if (!res.ok) {
+        return { ok: false, message: `推送失败 (HTTP ${res.status})` };
+      }
+      try {
+        const text = await res.text();
+        if (text && text.trim().startsWith('{')) {
+          const obj = JSON.parse(text);
+          if (typeof obj.errcode === 'number' && obj.errcode !== 0) {
+            return { ok: false, message: `接口拒绝：${obj.errmsg || `errcode ${obj.errcode}`}` };
+          }
+          if (typeof obj.code === 'number' && obj.code !== 0 && obj.code !== 200) {
+            return { ok: false, message: `接口拒绝：${obj.message || obj.msg || `code ${obj.code}`}` };
+          }
+        }
+      } catch {}
+      return { ok: true, message: '推送成功，请查看手机/手表！' };
+    } catch (err) {
+      return { ok: false, message: `网络错误：${err.message || String(err)}` };
+    }
+  }
+}
+
+module.exports = {
+  PUSH_CHANNELS,
+  DEFAULT_PUSH_CONFIG,
+  sanitizePushConfig,
+  normalizeBarkURL,
+  dingTalkSign,
+  feishuSign,
+  prepareRequest,
+  RemotePushNotifier,
+};

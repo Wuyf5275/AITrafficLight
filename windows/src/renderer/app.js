@@ -32,11 +32,14 @@
   const usageStripCaretEl = document.getElementById('usage-strip-caret');
   const usageBackdropEl = document.getElementById('usage-backdrop');
   const usagePopoverEl = document.getElementById('usage-popover');
+  const pushBackdropEl = document.getElementById('push-backdrop');
+  const pushPopoverEl = document.getElementById('push-popover');
   const hookBtn = document.getElementById('hook-btn');
   const hookDot = document.getElementById('hook-dot');
   const hookLabel = document.getElementById('hook-label');
   const autoreadBtn = document.getElementById('autoread-btn');
   const autoreadDot = document.getElementById('autoread-dot');
+  const pushBtn = document.getElementById('push-btn');
   const dockBtn = document.getElementById('dock-btn');
   const hoverBtn = document.getElementById('hover-btn');
   const refreshBtn = document.getElementById('refresh-btn');
@@ -60,6 +63,24 @@
     autoReadGreen: true,
     disabledApps: [],
     dailyTokenBudget: 0,
+    remotePush: {
+      enabled: false,
+      channel: 'bark',
+      endpointURL: '',
+      secret: '',
+      notifyRed: true,
+      notifyGreen: true,
+      onlyWhenIdle: false,
+      idleThresholdSeconds: 60,
+    },
+    pushChannels: [
+      { id: 'bark', displayName: 'Bark (iOS/手表)', shortName: 'Bark', urlPlaceholder: 'https://api.day.app/你的Key/', supportsSecret: false, hint: 'iPhone / Apple Watch 推荐：安装免费开源 Bark App，复制推送链接粘贴即可' },
+      { id: 'dingtalk', displayName: '钉钉机器人', shortName: '钉钉', urlPlaceholder: 'https://oapi.dingtalk.com/robot/send?access_token=...', supportsSecret: true, hint: '全品牌手机/手表通用：建单人钉钉群 → 添加自定义机器人（关键词含「AI」或选填加签密钥）' },
+      { id: 'feishu', displayName: '飞书机器人', shortName: '飞书', urlPlaceholder: 'https://open.feishu.cn/open-apis/bot/v2/hook/...', supportsSecret: true, hint: '全品牌手机/手表通用：建飞书群 → 添加自定义机器人 → 复制 Webhook 地址' },
+      { id: 'wecom', displayName: '企业微信', shortName: '企微', urlPlaceholder: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...', supportsSecret: false, hint: '微信/全品牌手表通用：企业微信群 → 添加群机器人 → 复制 Webhook 地址' },
+      { id: 'ntfy', displayName: 'ntfy (全平台)', shortName: 'ntfy', urlPlaceholder: 'https://ntfy.sh/你的专属主题名', supportsSecret: false, hint: '安卓/iOS 免注册通用：手机装 ntfy App 订阅同一个主题名即可接收震动通知' },
+      { id: 'webhook', displayName: '自定义 Webhook', shortName: 'Webhook', urlPlaceholder: 'https://your-server.com/webhook', supportsSecret: false, hint: '通用 JSON POST：将任务状态、应用名、标题与时间戳推送到你的自定义接口' },
+    ],
     usageSnapshot: {
       updatedAtMs: 0,
       todayTotalTokens: 0,
@@ -88,6 +109,10 @@
   let isPlatformPickerOpen = false;
   let isDockPickerOpen = false;
   let isUsagePopoverOpen = false;
+  let isPushSettingsOpen = false;
+  let draftPushConfig = null;
+  let pushTestStatus = null; // { ok: boolean, message: string }
+  let isSendingTestPush = false;
   let lastBudgetToastDayKey = null;
   let draftDisabledApps = new Set();
   let hoverOpenTimer = null;
@@ -238,10 +263,10 @@
   shellEl.addEventListener('mouseleave', () => {
     clearTimeout(hoverOpenTimer);
     hoverOpenTimer = null;
-    if (state.isDrawerOpen && !isPinnedOpen && !isPlatformPickerOpen && !isDockPickerOpen && !isUsagePopoverOpen) {
+    if (state.isDrawerOpen && !isPinnedOpen && !isPlatformPickerOpen && !isDockPickerOpen && !isUsagePopoverOpen && !isPushSettingsOpen) {
       clearTimeout(hoverCloseTimer);
       hoverCloseTimer = setTimeout(() => {
-        if (state.isDrawerOpen && !isPinnedOpen && !isPlatformPickerOpen && !isDockPickerOpen && !isUsagePopoverOpen) {
+        if (state.isDrawerOpen && !isPinnedOpen && !isPlatformPickerOpen && !isDockPickerOpen && !isUsagePopoverOpen && !isPushSettingsOpen) {
           api.setDrawerOpen(false);
         }
       }, 340);
@@ -250,6 +275,11 @@
 
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      if (isPushSettingsOpen) {
+        isPushSettingsOpen = false;
+        renderUI();
+        return;
+      }
       if (isUsagePopoverOpen) {
         isUsagePopoverOpen = false;
         renderUI();
@@ -407,6 +437,214 @@
   function syncPickerOpenHeight() {
     const anyPickerOpen = state.isDrawerOpen && (isPlatformPickerOpen || isDockPickerOpen || isUsagePopoverOpen);
     expandedContentEl.classList.toggle('picker-open', anyPickerOpen);
+    expandedContentEl.classList.toggle('push-open', state.isDrawerOpen && isPushSettingsOpen);
+  }
+
+  function getPushChannels() {
+    return Array.isArray(state.pushChannels) && state.pushChannels.length > 0 ? state.pushChannels : [];
+  }
+
+  function renderPushPopover() {
+    syncPickerOpenHeight();
+    const show = isPushSettingsOpen && state.isDrawerOpen;
+    if (!show) {
+      pushBackdropEl.classList.add('hidden');
+      pushPopoverEl.innerHTML = '';
+      return;
+    }
+    pushBackdropEl.classList.remove('hidden');
+    if (!draftPushConfig) {
+      draftPushConfig = { ...(state.remotePush || { enabled: false, channel: 'bark', endpointURL: '', secret: '', notifyRed: true, notifyGreen: true, onlyWhenIdle: false, idleThresholdSeconds: 60 }) };
+    }
+    const channels = getPushChannels();
+    const activeCh = channels.find((c) => c.id === draftPushConfig.channel) || channels[0];
+
+    pushPopoverEl.innerHTML = '';
+
+    // Header
+    const header = document.createElement('div');
+    header.className = 'push-pop-header';
+    const title = document.createElement('span');
+    title.className = 'push-pop-title';
+    title.textContent = '📱 手机 / 手表推送联动';
+    header.appendChild(title);
+
+    const headRight = document.createElement('div');
+    headRight.className = 'push-pop-head-right';
+    const enablePill = document.createElement('button');
+    enablePill.className = `push-enable-pill${draftPushConfig.enabled ? ' on' : ''}`;
+    enablePill.textContent = draftPushConfig.enabled ? '已开启' : '未开启';
+    enablePill.addEventListener('click', (e) => {
+      e.stopPropagation();
+      draftPushConfig.enabled = !draftPushConfig.enabled;
+      renderPushPopover();
+    });
+    headRight.appendChild(enablePill);
+
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'pop-close-btn';
+    closeBtn.textContent = '✕';
+    closeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      isPushSettingsOpen = false;
+      renderUI();
+    });
+    headRight.appendChild(closeBtn);
+    header.appendChild(headRight);
+    pushPopoverEl.appendChild(header);
+
+    const div1 = document.createElement('div');
+    div1.className = 'platform-pop-divider';
+    pushPopoverEl.appendChild(div1);
+
+    // 6-channel grid
+    const grid = document.createElement('div');
+    grid.className = 'push-channel-grid';
+    for (const ch of channels) {
+      const btn = document.createElement('button');
+      btn.className = `push-ch-btn${draftPushConfig.channel === ch.id ? ' active' : ''}`;
+      btn.textContent = ch.displayName;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        draftPushConfig.channel = ch.id;
+        pushTestStatus = null;
+        renderPushPopover();
+      });
+      grid.appendChild(btn);
+    }
+    pushPopoverEl.appendChild(grid);
+
+    // URL input + Paste button
+    const urlRow = document.createElement('div');
+    urlRow.className = 'push-input-row';
+    const urlInput = document.createElement('input');
+    urlInput.type = 'text';
+    urlInput.className = 'push-input';
+    urlInput.placeholder = activeCh ? activeCh.urlPlaceholder : 'https://...';
+    urlInput.value = draftPushConfig.endpointURL || '';
+    urlInput.addEventListener('input', (e) => {
+      draftPushConfig.endpointURL = e.target.value;
+    });
+    urlRow.appendChild(urlInput);
+
+    const pasteBtn = document.createElement('button');
+    pasteBtn.className = 'push-paste-btn';
+    pasteBtn.textContent = '粘贴';
+    pasteBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      let text = '';
+      if (api.readClipboardText) {
+        text = await api.readClipboardText();
+      }
+      if (text) {
+        draftPushConfig.endpointURL = text;
+        urlInput.value = text;
+      }
+    });
+    urlRow.appendChild(pasteBtn);
+    pushPopoverEl.appendChild(urlRow);
+
+    // Optional secret input for DingTalk / Feishu
+    if (activeCh && activeCh.supportsSecret) {
+      const secInput = document.createElement('input');
+      secInput.type = 'text';
+      secInput.className = 'push-input';
+      secInput.placeholder = '选填：加签密钥（如钉钉 SEC... 或飞书签名密钥）';
+      secInput.value = draftPushConfig.secret || '';
+      secInput.addEventListener('input', (e) => {
+        draftPushConfig.secret = e.target.value;
+      });
+      pushPopoverEl.appendChild(secInput);
+    }
+
+    // Trigger toggles
+    const triggers = document.createElement('div');
+    triggers.className = 'push-triggers';
+    const addToggle = (label, key) => {
+      const btn = document.createElement('button');
+      const on = Boolean(draftPushConfig[key]);
+      btn.className = `push-check-chip${on ? ' checked' : ''}`;
+      btn.textContent = `${on ? '☑' : '☐'} ${label}`;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        draftPushConfig[key] = !draftPushConfig[key];
+        renderPushPopover();
+      });
+      triggers.appendChild(btn);
+    };
+    addToggle('🔴 审批提醒', 'notifyRed');
+    addToggle('🟢 完成提醒', 'notifyGreen');
+    addToggle('离开 1 分钟才推', 'onlyWhenIdle');
+    pushPopoverEl.appendChild(triggers);
+
+    // Hint or test status
+    const hint = document.createElement('div');
+    if (pushTestStatus) {
+      hint.className = `push-hint ${pushTestStatus.ok ? 'ok' : 'err'}`;
+      hint.textContent = pushTestStatus.ok ? `✓ ${pushTestStatus.message}` : pushTestStatus.message;
+    } else {
+      hint.className = 'push-hint';
+      hint.textContent = activeCh ? activeCh.hint : '';
+    }
+    pushPopoverEl.appendChild(hint);
+
+    const div2 = document.createElement('div');
+    div2.className = 'platform-pop-divider';
+    pushPopoverEl.appendChild(div2);
+
+    // Footer actions
+    const footer = document.createElement('div');
+    footer.className = 'push-footer';
+
+    const testBtn = document.createElement('button');
+    testBtn.className = 'push-test-btn';
+    testBtn.disabled = isSendingTestPush;
+    testBtn.textContent = isSendingTestPush ? '发送中...' : '发送测试';
+    testBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (!api.sendTestPush) return;
+      isSendingTestPush = true;
+      pushTestStatus = { ok: true, message: '正在发送测试...' };
+      renderPushPopover();
+      const res = await api.sendTestPush(draftPushConfig);
+      isSendingTestPush = false;
+      pushTestStatus = res || { ok: false, message: '发送失败' };
+      renderPushPopover();
+    });
+    footer.appendChild(testBtn);
+
+    const rightActs = document.createElement('div');
+    rightActs.className = 'platform-pop-actions';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.className = 'pop-cancel-btn';
+    cancelBtn.textContent = '取消';
+    cancelBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      isPushSettingsOpen = false;
+      renderUI();
+    });
+    rightActs.appendChild(cancelBtn);
+
+    const saveBtn = document.createElement('button');
+    saveBtn.className = 'pop-confirm-btn';
+    saveBtn.textContent = '✓ 保存生效';
+    saveBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const prevConfigured = Boolean(state.remotePush && state.remotePush.endpointURL);
+      const next = { ...draftPushConfig };
+      if ((next.endpointURL || '').trim() && !prevConfigured) {
+        next.enabled = true;
+      }
+      isPinnedOpen = true;
+      isPushSettingsOpen = false;
+      if (api.saveRemotePushConfig) api.saveRemotePushConfig(next);
+      renderUI();
+    });
+    rightActs.appendChild(saveBtn);
+
+    footer.appendChild(rightActs);
+    pushPopoverEl.appendChild(footer);
   }
 
   function renderUsageStrip() {
@@ -787,6 +1025,7 @@
       isPinnedOpen = true;
       isDockPickerOpen = false;
       isUsagePopoverOpen = false;
+      isPushSettingsOpen = false;
       if (!isPlatformPickerOpen) {
         draftDisabledApps = getDisabledSet();
       }
@@ -795,6 +1034,11 @@
       renderPlatformPopover();
       renderDockPopover();
       renderUsagePopover();
+      if (!isPushSettingsOpen || pushPopoverEl.childElementCount === 0) {
+        renderPushPopover();
+      } else {
+        syncPickerOpenHeight();
+      }
     });
     filterRowEl.appendChild(platBtn);
   }
@@ -964,14 +1208,21 @@
       renderPlatformPopover();
       renderDockPopover();
       renderUsagePopover();
+      if (!isPushSettingsOpen || pushPopoverEl.childElementCount === 0) {
+        renderPushPopover();
+      } else {
+        syncPickerOpenHeight();
+      }
     } else {
       isPlatformPickerOpen = false;
       isDockPickerOpen = false;
       isUsagePopoverOpen = false;
-      expandedContentEl.classList.remove('picker-open');
+      isPushSettingsOpen = false;
+      expandedContentEl.classList.remove('picker-open', 'push-open');
       platformBackdropEl.classList.add('hidden');
       dockBackdropEl.classList.add('hidden');
       usageBackdropEl.classList.add('hidden');
+      pushBackdropEl.classList.add('hidden');
     }
 
     // Footer controls
@@ -981,6 +1232,10 @@
 
     autoreadDot.style.background = state.autoReadGreen ? '#38de8f' : 'rgba(255,255,255,0.35)';
     autoreadBtn.classList.toggle('active', state.autoReadGreen);
+
+    const pushActive = Boolean(state.remotePush && state.remotePush.enabled && state.remotePush.endpointURL);
+    pushBtn.classList.toggle('push-on', pushActive);
+    pushBtn.classList.toggle('active', isPushSettingsOpen);
 
     const activePresetObj = DOCK_PRESET_UI.find((p) => p.id === activeDockPresetId()) || DOCK_PRESET_UI[1];
     dockBtn.textContent = `${activePresetObj.label} ${isDockPickerOpen ? '▴' : '▾'}`;
@@ -1010,6 +1265,7 @@
     isPlatformPickerOpen = false;
     isDockPickerOpen = false;
     isUsagePopoverOpen = false;
+    isPushSettingsOpen = false;
     isPinnedOpen = false;
     api.setDrawerOpen(false);
   });
@@ -1042,6 +1298,7 @@
     isPinnedOpen = true;
     isPlatformPickerOpen = false;
     isDockPickerOpen = false;
+    isPushSettingsOpen = false;
     isUsagePopoverOpen = !isUsagePopoverOpen;
     renderUI();
   });
@@ -1054,6 +1311,42 @@
   usagePopoverEl.addEventListener('click', (e) => {
     e.stopPropagation();
   });
+
+  pushBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    isPinnedOpen = true;
+    isPlatformPickerOpen = false;
+    isDockPickerOpen = false;
+    isUsagePopoverOpen = false;
+    if (!isPushSettingsOpen) {
+      draftPushConfig = { ...(state.remotePush || {}) };
+      pushTestStatus = null;
+    }
+    isPushSettingsOpen = !isPushSettingsOpen;
+    renderUI();
+  });
+
+  pushBackdropEl.addEventListener('click', () => {
+    isPushSettingsOpen = false;
+    renderUI();
+  });
+
+  pushPopoverEl.addEventListener('click', (e) => {
+    e.stopPropagation();
+  });
+
+  if (api.onOpenPushSettings) {
+    api.onOpenPushSettings(() => {
+      isPinnedOpen = true;
+      isPlatformPickerOpen = false;
+      isDockPickerOpen = false;
+      isUsagePopoverOpen = false;
+      draftPushConfig = { ...(state.remotePush || {}) };
+      pushTestStatus = null;
+      isPushSettingsOpen = true;
+      renderUI();
+    });
+  }
 
   heroAvatarBtn.addEventListener('click', () => {
     isPinnedOpen = true;
@@ -1086,6 +1379,7 @@
     isPinnedOpen = true;
     isPlatformPickerOpen = false;
     isUsagePopoverOpen = false;
+    isPushSettingsOpen = false;
     isDockPickerOpen = !isDockPickerOpen;
     renderUI();
   });

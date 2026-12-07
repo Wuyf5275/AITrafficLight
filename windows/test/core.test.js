@@ -19,6 +19,13 @@ const { QwenWorkMonitor } = require('../src/core/qwenWorkMonitor');
 const { OpenCodeMonitor } = require('../src/core/openCodeMonitor');
 const { ClineMonitor } = require('../src/core/clineMonitor');
 const { LocalUsageMonitor, formatTokens } = require('../src/core/localUsageMonitor');
+const {
+  normalizeBarkURL,
+  dingTalkSign,
+  feishuSign,
+  prepareRequest,
+  RemotePushNotifier,
+} = require('../src/core/remotePushNotifier');
 const { ClaudeHookManager } = require('../src/core/claudeHookManager');
 const {
   COMPACT_H_WIN,
@@ -819,4 +826,82 @@ test('LocalUsageMonitor aggregates local tokens, high-context alerts, Codex rate
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('RemotePushNotifier prepares Bark/DingTalk/Feishu/WeCom/ntfy/Webhook payloads, signs HMAC, and deduplicates events', async () => {
+  // 1. Bark URL normalization strips sample copy-paste suffix
+  assert.equal(normalizeBarkURL('https://api.day.app/MyKey123/这里改成你自己的推送内容'), 'https://api.day.app/MyKey123');
+  assert.equal(normalizeBarkURL('https://api.day.app/MyKey123/'), 'https://api.day.app/MyKey123');
+  assert.equal(normalizeBarkURL('ftp://bad.host/key'), null);
+
+  const sampleMsg = {
+    event: 'needs_input',
+    app: 'claude',
+    appLabel: 'Claude Code',
+    title: '部署脚本审批',
+    subtitle: '等待权限审批 (Bash)',
+    projectName: 'AINotchIsland',
+    isUrgent: true,
+    timestamp: 1796660000,
+  };
+  const now = new Date(1796660000 * 1000);
+
+  // 2. Bark request uses timeSensitive for urgent red alert
+  const barkReq = prepareRequest({ enabled: true, channel: 'bark', endpointURL: 'https://api.day.app/KeyABC/测试' }, sampleMsg, now);
+  assert.equal(barkReq.url, 'https://api.day.app/KeyABC');
+  const barkBody = JSON.parse(barkReq.body);
+  assert.equal(barkBody.level, 'timeSensitive');
+  assert.ok(barkBody.title.includes('待审批'));
+
+  // 3. DingTalk request appends timestamp & HMAC-SHA256 sign when secret provided
+  const dtReq = prepareRequest({ enabled: true, channel: 'dingtalk', endpointURL: 'https://oapi.dingtalk.com/robot/send?access_token=tok', secret: 'SECtest123' }, sampleMsg, now);
+  assert.ok(dtReq.url.includes('timestamp=1796660000000'));
+  assert.ok(dtReq.url.includes('sign='));
+  assert.ok(dingTalkSign('1796660000000', 'SECtest123').length > 20);
+
+  // 4. Feishu request embeds timestamp & sign in body
+  const fsReq = prepareRequest({ enabled: true, channel: 'feishu', endpointURL: 'https://open.feishu.cn/open-apis/bot/v2/hook/abc', secret: 'sec-fs' }, sampleMsg, now);
+  const fsBody = JSON.parse(fsReq.body);
+  assert.equal(fsBody.msg_type, 'text');
+  assert.equal(fsBody.timestamp, '1796660000');
+  assert.equal(fsBody.sign, feishuSign('1796660000', 'sec-fs'));
+
+  // 5. WeCom, ntfy (ASCII headers!), and generic Webhook
+  const wcReq = prepareRequest({ enabled: true, channel: 'wecom', endpointURL: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=k1' }, sampleMsg, now);
+  assert.equal(JSON.parse(wcReq.body).msgtype, 'text');
+  const ntfyReq = prepareRequest({ enabled: true, channel: 'ntfy', endpointURL: 'https://ntfy.sh/ai-island-demo' }, sampleMsg, now);
+  assert.equal(ntfyReq.headers.Priority, 'high');
+  assert.ok(/^[\x20-\x7e]+$/.test(ntfyReq.headers.Title));
+  const whReq = prepareRequest({ enabled: true, channel: 'webhook', endpointURL: 'https://example.com/hook' }, sampleMsg, now);
+  assert.equal(JSON.parse(whReq.body).event, 'needs_input');
+
+  // 6. Anti-spam deduplication + idle gating + send() error detection
+  let sentCount = 0;
+  const notifier = new RemotePushNotifier({
+    fetchImpl: async () => {
+      sentCount += 1;
+      return { ok: true, status: 200, text: async () => '{"code":200,"message":"success"}' };
+    },
+  });
+  const cfg = { enabled: true, channel: 'bark', endpointURL: 'https://api.day.app/KeyABC', notifyRed: true, notifyGreen: true, onlyWhenIdle: false };
+  const t1 = { uniqueKey: 'claude:1', app: 'claude', title: 'Task 1', subtitle: '等待审批', state: 'red', stateTimestamp: 100 };
+
+  // First poll seeds existing tasks without flooding
+  assert.equal(notifier.extractMessagesToPush([t1], cfg, 0).length, 0);
+  // Same stamp does not re-push
+  assert.equal(notifier.extractMessagesToPush([t1], cfg, 0).length, 0);
+  // New green completion pushes once
+  const t2 = { uniqueKey: 'antigravity:2', app: 'antigravity', title: 'Task 2', subtitle: '已完成', state: 'green', stateTimestamp: 200 };
+  const msgs = notifier.extractMessagesToPush([t1, t2], cfg, 0);
+  assert.equal(msgs.length, 1);
+  assert.equal(msgs[0].event, 'completed');
+  // Duplicate poll does not re-push
+  assert.equal(notifier.extractMessagesToPush([t1, t2], cfg, 0).length, 0);
+  // onlyWhenIdle suppresses push while user is active (idleSec=5 < 60)
+  const t3 = { uniqueKey: 'codex:3', app: 'codex', title: 'Task 3', subtitle: '已完成', state: 'green', stateTimestamp: 300 };
+  assert.equal(notifier.extractMessagesToPush([t1, t2, t3], { ...cfg, onlyWhenIdle: true, idleThresholdSeconds: 60 }, 5).length, 0);
+
+  const res = await notifier.send(cfg, msgs[0]);
+  assert.equal(res.ok, true);
+  assert.equal(sentCount, 1);
 });
