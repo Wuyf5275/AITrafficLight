@@ -42,6 +42,7 @@ public final class MonitorCoordinator: ObservableObject {
     @Published public private(set) var tasks: [TaskItem] = []
     @Published public var selectedFilter: DrawerFilter = .all
     @Published public var isDrawerOpen: Bool = false
+    @Published public var isPlatformPickerOpen: Bool = false
     @Published public var isClaudeHookInstalled: Bool = false
     @Published public var isAccessibilityTrusted: Bool = CodexAccessibilityMonitor.isTrusted()
     @Published public var dockMode: DockMode = .notch

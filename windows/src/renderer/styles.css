@@ -796,6 +796,10 @@ html, body {
   scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
 }
 
+.expanded-content.picker-open .task-viewport {
+  min-height: 126px;
+}
+
 .task-viewport.scrollable {
   -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 7%, black 90%, transparent 100%);
   mask-image: linear-gradient(to bottom, transparent 0%, black 7%, black 90%, transparent 100%);
@@ -878,6 +882,7 @@ html, body {
 .app-badge.antigravity { background: rgba(94, 152, 255, 0.26); color: #8cb8ff; }
 .app-badge.codex { background: rgba(255, 255, 255, 0.16); color: #eef3ff; }
 .app-badge.claude { background: rgba(242, 140, 74, 0.26); color: #ffb984; }
+.app-badge.workbuddy { background: rgba(115, 186, 255, 0.24); color: #8cc4ff; }
 .app-badge.cursor { background: rgba(179, 143, 255, 0.24); color: #c7abff; }
 .app-badge.qwenwork { background: rgba(97, 173, 255, 0.24); color: #8ac4ff; }
 .app-badge.opencode { background: rgba(82, 224, 168, 0.24); color: #75f0be; }

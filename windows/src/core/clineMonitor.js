@@ -6,6 +6,7 @@ const path = require('node:path');
 const { AIApp, cleanTitle, makeUniqueKey } = require('./models');
 
 const MAX_RUNNING_AGE_SEC = 15 * 60;
+const MAX_CACHED_TASKS = 64;
 
 function defaultClineRoots() {
   const baseAppSupport = process.platform === 'win32'
@@ -39,6 +40,9 @@ function defaultClineRoots() {
 class ClineMonitor {
   constructor({ roots = defaultClineRoots() } = {}) {
     this.roots = roots;
+    this.messageCache = new Map(); // path -> { mtimeMs, size, summary, accessTick }
+    this.titleIndexCache = new Map(); // path -> { mtimeMs, size, map }
+    this.accessCounter = 0;
   }
 
   poll(now = new Date()) {
@@ -50,7 +54,7 @@ class ClineMonitor {
       const tasksDir = path.join(root.rootDir, 'tasks');
       if (!fs.existsSync(tasksDir)) continue;
 
-      const titleIndex = ClineMonitor.loadTaskHistoryTitles(root.rootDir);
+      const titleIndex = this._loadCachedTaskHistoryTitles(root.rootDir);
       let entries;
       try {
         entries = fs.readdirSync(tasksDir, { withFileTypes: true });
@@ -64,8 +68,8 @@ class ClineMonitor {
         try {
           const st = fs.statSync(uiFile);
           const mtimeSec = st.mtimeMs / 1000;
-          if (mtimeSec >= cutoffSec) {
-            candidates.push({ root, taskId: entry.name, uiFile, mtimeSec, titleIndex });
+          if (mtimeSec >= cutoffSec && st.size > 0) {
+            candidates.push({ root, taskId: entry.name, uiFile, mtimeMs: st.mtimeMs, mtimeSec, size: st.size, titleIndex });
           }
         } catch {}
       }
@@ -75,20 +79,13 @@ class ClineMonitor {
 
     const results = [];
     for (const item of candidates.slice(0, 25)) {
-      let messages;
-      try {
-        const parsed = JSON.parse(fs.readFileSync(item.uiFile, 'utf8'));
-        if (!Array.isArray(parsed) || parsed.length === 0) continue;
-        messages = parsed;
-      } catch {
-        continue;
-      }
+      const summary = this._loadCachedSummary(item.uiFile, item.mtimeMs, item.size);
+      if (!summary) continue;
 
-      const resolved = ClineMonitor.classifyUIMessages(messages, item.mtimeSec, nowSec);
+      const resolved = ClineMonitor.classifySummary(summary, item.mtimeSec, nowSec);
       if (!resolved) continue;
 
-      const firstTask = messages.find((m) => m && m.say === 'task' && typeof m.text === 'string');
-      const rawTitle = item.titleIndex.get(item.taskId) || (firstTask && firstTask.text);
+      const rawTitle = item.titleIndex.get(item.taskId) || summary.firstTaskText;
       const title = cleanTitle(rawTitle, `${item.root.flavorName} 任务`);
 
       const hostSuffix = item.root.hostId === 'cursor' ? ' · Cursor' : '';
@@ -111,11 +108,73 @@ class ClineMonitor {
     return results;
   }
 
-  static classifyUIMessages(messages, fileMtimeSec, nowSec = Date.now() / 1000) {
-    if (!Array.isArray(messages) || messages.length === 0) return null;
-    const age = nowSec - fileMtimeSec;
-    const ignoredSays = new Set(['checkpoint_saved', 'api_req_finished', 'deleted_api_reqs']);
+  _loadCachedSummary(uiFile, mtimeMs, size) {
+    const existing = this.messageCache.get(uiFile);
+    if (existing && existing.mtimeMs === mtimeMs && existing.size === size) {
+      this.accessCounter += 1;
+      existing.accessTick = this.accessCounter;
+      return existing.summary;
+    }
 
+    let messages;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(uiFile, 'utf8'));
+      if (!Array.isArray(parsed) || parsed.length === 0) return null;
+      messages = parsed;
+    } catch {
+      return null;
+    }
+
+    const summary = ClineMonitor.extractSummary(messages);
+    if (!summary) return null;
+
+    this.accessCounter += 1;
+    if (this.messageCache.size >= MAX_CACHED_TASKS) {
+      let oldestKey = null;
+      let oldestTick = Infinity;
+      for (const [k, v] of this.messageCache.entries()) {
+        if (v.accessTick < oldestTick) {
+          oldestTick = v.accessTick;
+          oldestKey = k;
+        }
+      }
+      if (oldestKey !== null) this.messageCache.delete(oldestKey);
+    }
+    this.messageCache.set(uiFile, { mtimeMs, size, summary, accessTick: this.accessCounter });
+    return summary;
+  }
+
+  _loadCachedTaskHistoryTitles(rootDir) {
+    const histPath = path.join(rootDir, 'state', 'taskHistory.json');
+    let st;
+    try {
+      st = fs.statSync(histPath);
+    } catch {
+      return new Map();
+    }
+    const cached = this.titleIndexCache.get(histPath);
+    if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+      return cached.map;
+    }
+
+    const map = new Map();
+    try {
+      const arr = JSON.parse(fs.readFileSync(histPath, 'utf8'));
+      if (Array.isArray(arr)) {
+        for (const item of arr) {
+          if (item && item.id && item.task) {
+            map.set(String(item.id), String(item.task));
+          }
+        }
+      }
+    } catch {}
+    this.titleIndexCache.set(histPath, { mtimeMs: st.mtimeMs, size: st.size, map });
+    return map;
+  }
+
+  static extractSummary(messages) {
+    if (!Array.isArray(messages) || messages.length === 0) return null;
+    const ignoredSays = new Set(['checkpoint_saved', 'api_req_finished', 'deleted_api_reqs']);
     let last = null;
     for (let i = messages.length - 1; i >= 0; i -= 1) {
       const m = messages[i];
@@ -128,24 +187,40 @@ class ClineMonitor {
     }
     if (!last) return null;
 
-    const mType = String(last.type || '').toLowerCase();
-    const ask = String(last.ask || '').toLowerCase();
-    const say = String(last.say || '').toLowerCase();
-    const partial = last.partial === true;
+    const firstTask = messages.find((m) => m && m.say === 'task' && typeof m.text === 'string');
     const rawTs = Number(last.ts);
-    const msgTs = Number.isFinite(rawTs) && rawTs > 0 ? (rawTs > 1e12 ? rawTs / 1000 : rawTs) : fileMtimeSec;
-    const stamp = Math.max(msgTs, fileMtimeSec);
+    const msgTs = Number.isFinite(rawTs) && rawTs > 0 ? (rawTs > 1e12 ? rawTs / 1000 : rawTs) : null;
+    return {
+      firstTaskText: firstTask ? firstTask.text : null,
+      mType: String(last.type || '').toLowerCase(),
+      ask: String(last.ask || '').toLowerCase(),
+      say: String(last.say || '').toLowerCase(),
+      partial: last.partial === true,
+      msgTs,
+    };
+  }
+
+  static classifyUIMessages(messages, fileMtimeSec, nowSec = Date.now() / 1000) {
+    const summary = ClineMonitor.extractSummary(messages);
+    if (!summary) return null;
+    return ClineMonitor.classifySummary(summary, fileMtimeSec, nowSec);
+  }
+
+  static classifySummary(summary, fileMtimeSec, nowSec = Date.now() / 1000) {
+    const age = nowSec - fileMtimeSec;
+    const stamp = Math.max(summary.msgTs || fileMtimeSec, fileMtimeSec);
+    const { mType, ask, say, partial } = summary;
 
     if (partial && age <= MAX_RUNNING_AGE_SEC) {
-      return { rawStatus: { type: 'running' }, subtitle: '正在执行任务' };
+      return { rawStatus: { kind: 'running' }, subtitle: '正在执行任务' };
     }
 
     if ((mType === 'ask' && (ask === 'completion_result' || ask === 'resume_completed_task'))
         || (mType === 'say' && say === 'completion_result')) {
       if (age < 2.0) {
-        return { rawStatus: { type: 'running' }, subtitle: '正在收尾' };
+        return { rawStatus: { kind: 'running' }, subtitle: '正在收尾' };
       }
-      return { rawStatus: { type: 'completed', stamp }, subtitle: '已完成，待查看' };
+      return { rawStatus: { kind: 'completed', stamp }, subtitle: '已完成，待查看' };
     }
 
     if (mType === 'ask') {
@@ -162,35 +237,19 @@ class ClineMonitor {
         auto_approval_max_req_reached: '执行中断，等你处理',
       };
       if (ask === 'resume_task') {
-        return { rawStatus: { type: 'idle', stamp }, subtitle: '' };
+        return { rawStatus: { kind: 'idle', stamp }, subtitle: '' };
       }
       if (ask) {
         const reason = askReasonMap[ask] || '等待你确认操作';
-        return { rawStatus: { type: 'needsInput', reason, stamp }, subtitle: reason };
+        return { rawStatus: { kind: 'needsInput', reason, stamp }, subtitle: reason };
       }
     }
 
     if (mType === 'say' && age <= MAX_RUNNING_AGE_SEC) {
-      return { rawStatus: { type: 'running' }, subtitle: '正在执行任务' };
+      return { rawStatus: { kind: 'running' }, subtitle: '正在执行任务' };
     }
 
-    return { rawStatus: { type: 'idle', stamp }, subtitle: '' };
-  }
-
-  static loadTaskHistoryTitles(rootDir) {
-    const map = new Map();
-    const histPath = path.join(rootDir, 'state', 'taskHistory.json');
-    try {
-      const arr = JSON.parse(fs.readFileSync(histPath, 'utf8'));
-      if (Array.isArray(arr)) {
-        for (const item of arr) {
-          if (item && item.id && item.task) {
-            map.set(String(item.id), String(item.task));
-          }
-        }
-      }
-    } catch {}
-    return map;
+    return { rawStatus: { kind: 'idle', stamp }, subtitle: '' };
   }
 }
 

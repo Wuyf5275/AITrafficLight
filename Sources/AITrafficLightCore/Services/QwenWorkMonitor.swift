@@ -93,9 +93,10 @@ public final class QwenWorkMonitor: @unchecked Sendable {
             }
         }
 
-        var results: [ObservedConversation] = []
-        results.reserveCapacity(rows.count)
         let cutoff = now.timeIntervalSince1970 - 48 * 3600
+        // Deduplicate multiple sub_chats belonging to the same chat_id by keeping only the most recently active sub_chat
+        // so an older completed sub_chat (green, priority 1) can never override a newer running sub_chat (yellow, priority 2).
+        var latestCandidateByChatId: [String: (row: [String: SQLiteValue], subId: String, effectiveTs: TimeInterval, msgEntry: (role: String, parts: String?, metadata: String?, updatedAt: TimeInterval?)?)] = [:]
 
         for row in rows {
             guard let subId = row["sub_chat_id"]?.stringValue, !subId.isEmpty else { continue }
@@ -105,7 +106,21 @@ public final class QwenWorkMonitor: @unchecked Sendable {
             let effectiveTs = max(baseTs ?? 0, msgEntry?.updatedAt ?? 0)
             guard effectiveTs > 0, effectiveTs >= cutoff else { continue }
 
-            let updatedAt = Date(timeIntervalSince1970: effectiveTs)
+            if let existing = latestCandidateByChatId[chatId], existing.effectiveTs >= effectiveTs {
+                continue
+            }
+            latestCandidateByChatId[chatId] = (row, subId, effectiveTs, msgEntry)
+        }
+
+        let deduped = latestCandidateByChatId.values.sorted { $0.effectiveTs > $1.effectiveTs }
+        var results: [ObservedConversation] = []
+        results.reserveCapacity(deduped.count)
+
+        for item in deduped {
+            let row = item.row
+            let subId = item.subId
+            let chatId = row["chat_id"]?.stringValue ?? subId
+            let updatedAt = Date(timeIntervalSince1970: item.effectiveTs)
             let streamId = row["stream_id"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let isRunLogActive = runningSubChatIds.contains(subId) || runningChatIds.contains(chatId)
 
@@ -113,7 +128,7 @@ public final class QwenWorkMonitor: @unchecked Sendable {
                 streamId: streamId,
                 isRunLogActive: isRunLogActive,
                 inlineMessagesJSON: row["inline_messages"]?.stringValue,
-                latestNormalizedMessage: msgEntry.map { ($0.role, $0.parts, $0.metadata) },
+                latestNormalizedMessage: item.msgEntry.map { ($0.role, $0.parts, $0.metadata) },
                 updatedAt: updatedAt,
                 now: now
             )

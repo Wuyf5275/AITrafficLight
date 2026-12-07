@@ -47,7 +47,9 @@ enum IslandMetrics {
     static func expandedIslandSize(for coordinator: MonitorCoordinator) -> CGSize {
         let width = coordinator.isFusedToTop ? expandedFusedWidth : expandedFloatingWidth
         let notchClearance: CGFloat = coordinator.isNotchActive ? max(28, coordinator.notchHeight - 2) : 6
-        let listHeight = expandedListHeight(for: coordinator.filteredTasks.count)
+        let baseListHeight = expandedListHeight(for: coordinator.filteredTasks.count)
+        // Ensure enough vertical room so the 2-column platform picker popover never clips even with 0 tasks
+        let listHeight = coordinator.isPlatformPickerOpen ? max(baseListHeight, 126) : baseListHeight
         // Exact sum of expandedContent chrome:
         // hero (54 + top 4/8 + bottom 8) + themeStrip (30 + bottom 8) + filterBar (24 + bottom 7)
         // + 2 dividers (1.5) + footerBar (24 + vertical 14) = 174.5 (notch) / 178.5 (non-notch)
@@ -68,7 +70,6 @@ struct DynamicIslandView: View {
     var staticTime: Double? = nil
 
     @State private var isHoveringIsland = false
-    @State private var isPlatformPickerOpen = false
     @State private var draftDisabledApps: Set<AIApp> = []
 
     private var islandSize: CGSize {
@@ -120,13 +121,13 @@ struct DynamicIslandView: View {
                 expandedContent
                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
                     .overlay(alignment: .bottomTrailing) {
-                        if isPlatformPickerOpen {
+                        if coordinator.isPlatformPickerOpen {
                             ZStack(alignment: .bottomTrailing) {
                                 Color.black.opacity(0.28)
                                     .contentShape(Rectangle())
                                     .onTapGesture {
                                         withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
-                                            isPlatformPickerOpen = false
+                                            coordinator.isPlatformPickerOpen = false
                                         }
                                     }
 
@@ -158,6 +159,7 @@ struct DynamicIslandView: View {
         .animation(.spring(response: 0.30, dampingFraction: 0.84), value: coordinator.selectedFilter)
         .animation(.spring(response: 0.32, dampingFraction: 0.84), value: coordinator.effectiveTasks.count)
         .animation(.spring(response: 0.32, dampingFraction: 0.84), value: coordinator.filteredTasks.count)
+        .animation(.spring(response: 0.26, dampingFraction: 0.86), value: coordinator.isPlatformPickerOpen)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .preferredColorScheme(.dark)
         .onHover { hovering in
@@ -166,7 +168,7 @@ struct DynamicIslandView: View {
         }
         .onChange(of: coordinator.isDrawerOpen) { _, open in
             if !open {
-                isPlatformPickerOpen = false
+                coordinator.isPlatformPickerOpen = false
             }
         }
     }
@@ -698,10 +700,10 @@ struct DynamicIslandView: View {
 
             Button {
                 withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
-                    if !isPlatformPickerOpen {
+                    if !coordinator.isPlatformPickerOpen {
                         draftDisabledApps = coordinator.disabledApps
                     }
-                    isPlatformPickerOpen.toggle()
+                    coordinator.isPlatformPickerOpen.toggle()
                 }
             } label: {
                 HStack(spacing: 3.5) {
@@ -712,7 +714,7 @@ struct DynamicIslandView: View {
                         .font(.system(size: 10.2, weight: .semibold, design: .rounded))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: true)
-                    Image(systemName: isPlatformPickerOpen ? "chevron.up" : "chevron.down")
+                    Image(systemName: coordinator.isPlatformPickerOpen ? "chevron.up" : "chevron.down")
                         .font(.system(size: 8.2, weight: .bold))
                         .foregroundStyle(.white.opacity(0.62))
                 }
@@ -722,7 +724,7 @@ struct DynamicIslandView: View {
                 .background(
                     Capsule()
                         .fill(
-                            isPlatformPickerOpen || !coordinator.isAllAppsEnabled
+                            coordinator.isPlatformPickerOpen || !coordinator.isAllAppsEnabled
                                 ? coordinator.theme.chipAccent.opacity(0.24)
                                 : Color.white.opacity(0.10)
                         )
@@ -730,7 +732,7 @@ struct DynamicIslandView: View {
                 .overlay(
                     Capsule()
                         .strokeBorder(
-                            isPlatformPickerOpen || !coordinator.isAllAppsEnabled
+                            coordinator.isPlatformPickerOpen || !coordinator.isAllAppsEnabled
                                 ? coordinator.theme.chipAccent.opacity(0.54)
                                 : Color.white.opacity(0.16),
                             lineWidth: 0.7
@@ -820,7 +822,7 @@ struct DynamicIslandView: View {
 
             Button {
                 withAnimation(.spring(response: 0.20, dampingFraction: 0.88)) {
-                    isPlatformPickerOpen = false
+                    coordinator.isPlatformPickerOpen = false
                 }
             } label: {
                 Image(systemName: "xmark")
@@ -905,7 +907,7 @@ struct DynamicIslandView: View {
 
             Button {
                 withAnimation(.spring(response: 0.20, dampingFraction: 0.88)) {
-                    isPlatformPickerOpen = false
+                    coordinator.isPlatformPickerOpen = false
                 }
             } label: {
                 Text("取消")
@@ -921,7 +923,7 @@ struct DynamicIslandView: View {
             Button {
                 coordinator.setDisabledApps(draftDisabledApps)
                 withAnimation(.spring(response: 0.20, dampingFraction: 0.88)) {
-                    isPlatformPickerOpen = false
+                    coordinator.isPlatformPickerOpen = false
                 }
             } label: {
                 HStack(spacing: 3) {
@@ -956,7 +958,8 @@ struct DynamicIslandView: View {
     @ViewBuilder
     private func taskListArea(sideInset: CGFloat) -> some View {
         let items = coordinator.filteredTasks
-        let viewportHeight = IslandMetrics.expandedListHeight(for: items.count)
+        let baseHeight = IslandMetrics.expandedListHeight(for: items.count)
+        let viewportHeight = coordinator.isPlatformPickerOpen ? max(baseHeight, 126) : baseHeight
         let isScrollable = items.count >= 3
 
         if items.isEmpty {

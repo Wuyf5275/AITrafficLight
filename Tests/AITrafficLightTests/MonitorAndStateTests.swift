@@ -1075,4 +1075,87 @@ struct MonitorAndStateTests {
         let clineDone = ClineMonitor.classifyUIMessages([["type": "ask", "ask": "completion_result", "ts": recent.timeIntervalSince1970]], fileMtime: recent.timeIntervalSince1970, now: now)
         if case .completed = clineDone?.status {} else { Issue.record("Expected Cline completed") }
     }
+
+    @Test
+    func auditFixesForCursorNullTimestampQwenWorkDedupOpenCodeToolCallsAndClineCache() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let nowMs = Int64(now.timeIntervalSince1970 * 1000)
+
+        // 1. CursorMonitor: NULL lastUpdatedAt falls back to createdAt
+        let cursorDBPath = tempDir.appendingPathComponent("cursor_state.vscdb").path
+        var curDB: OpaquePointer?
+        #expect(sqlite3_open_v2(cursorDBPath, &curDB, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK)
+        if let curDB {
+            let sql = """
+            CREATE TABLE composerHeaders (composerId TEXT PRIMARY KEY, workspaceId TEXT, createdAt INTEGER, lastUpdatedAt INTEGER, isArchived INTEGER, isSubagent INTEGER, value TEXT);
+            CREATE TABLE cursorDiskKV (key TEXT PRIMARY KEY, value TEXT);
+            INSERT INTO composerHeaders VALUES ('c-null', 'ws', \(nowMs - 15000), NULL, 0, 0, '{"name":"Null UpdatedAt","hasUnreadMessages":true}');
+            """
+            #expect(sqlite3_exec(curDB, sql, nil, nil, nil) == SQLITE_OK)
+            sqlite3_close(curDB)
+        }
+        let cursorObs = CursorMonitor(stateDatabasePath: cursorDBPath).poll(now: now)
+        #expect(cursorObs.count == 1)
+        #expect(cursorObs.first?.conversationId == "c-null")
+        if case .completed = cursorObs.first?.rawStatus {} else {
+            Issue.record("Expected Cursor NULL lastUpdatedAt row to fall back to createdAt and classify completed")
+        }
+
+        // 2. QwenWorkMonitor: multi-sub_chats under same chat_id deduplicate to newest active sub_chat
+        let qwDBPath = tempDir.appendingPathComponent("qwen_agents.db").path
+        let nowSec = Int64(now.timeIntervalSince1970)
+        var qwDB: OpaquePointer?
+        #expect(sqlite3_open_v2(qwDBPath, &qwDB, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK)
+        if let qwDB {
+            let sql = """
+            CREATE TABLE chats (id TEXT PRIMARY KEY, name TEXT, created_at INTEGER, updated_at INTEGER, archived_at INTEGER, deleted_at INTEGER, worktree_path TEXT);
+            CREATE TABLE sub_chats (id TEXT PRIMARY KEY, chat_id TEXT, name TEXT, stream_id TEXT, messages TEXT, created_at INTEGER, updated_at INTEGER);
+            CREATE TABLE messages (id TEXT PRIMARY KEY, sub_chat_id TEXT, sequence INTEGER, role TEXT, parts TEXT, metadata TEXT, updated_at INTEGER);
+            CREATE TABLE task_run_logs (id TEXT PRIMARY KEY, chat_id TEXT, sub_chat_id TEXT, run_at INTEGER, status TEXT);
+            INSERT INTO chats VALUES ('chat-multi', '周报整理', \(nowSec - 120), \(nowSec - 5), NULL, NULL, NULL);
+            INSERT INTO sub_chats VALUES ('sc-old', 'chat-multi', 'old', '', '[]', \(nowSec - 120), \(nowSec - 50));
+            INSERT INTO messages VALUES ('m-old', 'sc-old', 1, 'assistant', '[{"type":"text","text":"done"}]', '{"resultSubtype":"success"}', \(nowSec - 50));
+            INSERT INTO sub_chats VALUES ('sc-new', 'chat-multi', 'new', 'stream-live', '[]', \(nowSec - 10), \(nowSec - 5));
+            """
+            #expect(sqlite3_exec(qwDB, sql, nil, nil, nil) == SQLITE_OK)
+            sqlite3_close(qwDB)
+        }
+        let qwObs = QwenWorkMonitor(databasePath: qwDBPath).poll(now: now)
+        #expect(qwObs.count == 1)
+        #expect(qwObs.first?.rawStatus == .running)
+
+        // 3. OpenCodeMonitor: finish == "tool-calls" stays .running (not completed)
+        let recent = now.addingTimeInterval(-8)
+        let ocToolRun = OpenCodeMonitor.classifyMessage(
+            messageData: ["role": "assistant", "finish": "tool-calls", "time": ["completed": recent.timeIntervalSince1970]],
+            parts: [],
+            updatedAt: recent,
+            now: now
+        )
+        #expect(ocToolRun?.status == .running)
+
+        // 4. ClineMonitor: caches unchanged ui_messages.json and invalidates when rewritten
+        let clineRoot = tempDir.appendingPathComponent("cline_root", isDirectory: true)
+        let taskDir = clineRoot.appendingPathComponent("tasks/2001", isDirectory: true)
+        try FileManager.default.createDirectory(at: taskDir, withIntermediateDirectories: true)
+        let uiURL = taskDir.appendingPathComponent("ui_messages.json")
+        let runningPayload = #"[{"ts":\#(nowMs - 5000),"type":"say","say":"task","text":"Cache test"},{"ts":\#(nowMs - 2000),"type":"say","say":"text","text":"Working","partial":true}]"#
+        try runningPayload.write(to: uiURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-2)], ofItemAtPath: uiURL.path)
+
+        let clineMonitor = ClineMonitor(roots: [ClineMonitor.ExtensionRoot(hostId: "code", flavorName: "Cline", rootURL: clineRoot)])
+        let firstPoll = clineMonitor.poll(now: now)
+        #expect(firstPoll.first?.rawStatus == .running)
+
+        let completedPayload = #"[{"ts":\#(nowMs - 5000),"type":"say","say":"task","text":"Cache test"},{"ts":\#(nowMs - 4000),"type":"ask","ask":"completion_result","text":"Done!"}]"#
+        try completedPayload.write(to: uiURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-4)], ofItemAtPath: uiURL.path)
+        let secondPoll = clineMonitor.poll(now: now)
+        if case .completed = secondPoll.first?.rawStatus {} else {
+            Issue.record("Expected ClineMonitor cache invalidation to detect updated completed state")
+        }
+    }
 }

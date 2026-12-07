@@ -28,8 +28,8 @@ public final class CursorMonitor: @unchecked Sendable {
         FROM composerHeaders
         WHERE COALESCE(isArchived, 0) = 0
           AND COALESCE(isSubagent, 0) = 0
-          AND lastUpdatedAt IS NOT NULL
-        ORDER BY lastUpdatedAt DESC
+          AND COALESCE(lastUpdatedAt, createdAt) IS NOT NULL
+        ORDER BY COALESCE(lastUpdatedAt, createdAt) DESC
         LIMIT 35
         """
         guard let rows = sqliteReader.queryOptional(databasePath: stateDatabaseURL.path, sql: headerSQL) else {
@@ -41,7 +41,7 @@ public final class CursorMonitor: @unchecked Sendable {
         }
 
         var candidateIds: [String] = []
-        var parsedHeaders: [(id: String, updatedAt: Date, headerDict: [String: Any])] = []
+        var parsedHeaders: [(id: String, baseTs: TimeInterval, headerDict: [String: Any])] = []
         let cutoff = now.timeIntervalSince1970 - 48 * 3600
 
         for row in rows {
@@ -49,12 +49,6 @@ public final class CursorMonitor: @unchecked Sendable {
                   cid != "empty-state-draft" else {
                 continue
             }
-            guard let rawUpd = row["lastUpdatedAt"]?.doubleValue, rawUpd.isFinite, rawUpd > 0 else {
-                continue
-            }
-            let ts = rawUpd > 1e12 ? (rawUpd / 1_000.0) : rawUpd
-            guard ts >= cutoff else { continue }
-
             let headerDict = Self.parseJSONObject(row["value"]?.stringValue)
             if (headerDict["isDraft"] as? Bool) == true
                 || (headerDict["isArchived"] as? Bool) == true
@@ -63,8 +57,19 @@ public final class CursorMonitor: @unchecked Sendable {
                 continue
             }
 
-            let updatedAt = Date(timeIntervalSince1970: ts)
-            parsedHeaders.append((cid, updatedAt, headerDict))
+            let rawCandidates: [Double?] = [
+                row["lastUpdatedAt"]?.doubleValue,
+                (headerDict["lastUpdatedAt"] as? Double) ?? (headerDict["lastUpdatedAt"] as? Int).map(Double.init),
+                row["createdAt"]?.doubleValue,
+                (headerDict["createdAt"] as? Double) ?? (headerDict["createdAt"] as? Int).map(Double.init)
+            ]
+            let validTs = rawCandidates.compactMap { v -> TimeInterval? in
+                guard let v, v.isFinite, v > 0 else { return nil }
+                return v > 1e12 ? (v / 1_000.0) : v
+            }
+            guard let baseTs = validTs.max(), baseTs >= cutoff else { continue }
+
+            parsedHeaders.append((cid, baseTs, headerDict))
             if Self.isSafeKeyToken(cid) {
                 candidateIds.append(cid)
             }
@@ -90,10 +95,13 @@ public final class CursorMonitor: @unchecked Sendable {
 
         for entry in parsedHeaders {
             let disk = diskDataById[entry.id] ?? [:]
+            let diskUpdRaw = (disk["lastUpdatedAt"] as? Double) ?? (disk["lastUpdatedAt"] as? Int).map(Double.init)
+            let diskTs = diskUpdRaw.flatMap { ($0.isFinite && $0 > 0) ? ($0 > 1e12 ? $0 / 1_000.0 : $0) : nil } ?? 0
+            let effectiveUpdatedAt = Date(timeIntervalSince1970: max(entry.baseTs, diskTs))
             guard let resolved = Self.classifyComposer(
                 header: entry.headerDict,
                 diskData: disk,
-                updatedAt: entry.updatedAt,
+                updatedAt: effectiveUpdatedAt,
                 now: now
             ) else {
                 continue
@@ -112,7 +120,7 @@ public final class CursorMonitor: @unchecked Sendable {
                 title: title,
                 subtitle: resolved.subtitle,
                 rawStatus: resolved.status,
-                updatedAt: entry.updatedAt,
+                updatedAt: effectiveUpdatedAt,
                 projectName: projectName
             ))
         }

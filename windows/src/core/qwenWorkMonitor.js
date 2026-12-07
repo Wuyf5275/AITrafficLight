@@ -126,8 +126,8 @@ class QwenWorkMonitor {
     }
 
     const cutoffSec = nowSec - 48 * 3600;
-    const results = [];
-
+    // Deduplicate multiple sub_chats per chat_id keeping only the most recently active one
+    const latestByChatId = new Map();
     for (const row of rows) {
       const subId = nonEmpty(row.sub_chat_id);
       if (!subId) continue;
@@ -137,6 +137,16 @@ class QwenWorkMonitor {
       const effectiveTs = Math.max(baseTs, msgEntry?.updatedAt || 0);
       if (effectiveTs <= 0 || effectiveTs < cutoffSec) continue;
 
+      const prev = latestByChatId.get(chatId);
+      if (prev && prev.effectiveTs >= effectiveTs) continue;
+      latestByChatId.set(chatId, { row, subId, chatId, msgEntry, effectiveTs });
+    }
+
+    const deduped = Array.from(latestByChatId.values()).sort((a, b) => b.effectiveTs - a.effectiveTs);
+    const results = [];
+
+    for (const item of deduped) {
+      const { row, subId, chatId, msgEntry, effectiveTs } = item;
       const streamId = nonEmpty(row.stream_id) || '';
       const isRunLogActive = runningSubIds.has(subId) || runningChatIds.has(chatId);
       const resolved = QwenWorkMonitor.classifySession({
@@ -222,22 +232,22 @@ class QwenWorkMonitor {
     }
 
     if (waitingReason) {
-      return { rawStatus: { type: 'needsInput', reason: waitingReason, stamp: updatedSec }, subtitle: waitingReason };
+      return { rawStatus: { kind: 'needsInput', reason: waitingReason, stamp: updatedSec }, subtitle: waitingReason };
     }
 
     if ((streamId || isRunLogActive || hasPendingTool || lastRole === 'user') && age <= MAX_RUNNING_AGE_SEC) {
-      return { rawStatus: { type: 'running' }, subtitle: '正在执行任务' };
+      return { rawStatus: { kind: 'running' }, subtitle: '正在执行任务' };
     }
 
     if (lastRole === 'assistant') {
       const subtype = String(lastMetadata.resultSubtype || '').toLowerCase();
       if (subtype.includes('abort') || subtype.includes('cancel')) {
-        return { rawStatus: { type: 'idle', stamp: updatedSec }, subtitle: '' };
+        return { rawStatus: { kind: 'idle', stamp: updatedSec }, subtitle: '' };
       }
       if (age < 3.0) {
-        return { rawStatus: { type: 'running' }, subtitle: '正在收尾' };
+        return { rawStatus: { kind: 'running' }, subtitle: '正在收尾' };
       }
-      return { rawStatus: { type: 'completed', stamp: updatedSec }, subtitle: '已完成，待查看' };
+      return { rawStatus: { kind: 'completed', stamp: updatedSec }, subtitle: '已完成，待查看' };
     }
 
     return null;

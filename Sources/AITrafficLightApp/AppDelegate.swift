@@ -135,7 +135,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             _ = origin
         }
         islandPanel.onEscapePressed = { [weak self] in
-            self?.closeIsland()
+            guard let self else { return }
+            if self.coordinator.isPlatformPickerOpen {
+                self.coordinator.isPlatformPickerOpen = false
+            } else {
+                self.closeIsland()
+            }
         }
     }
 
@@ -424,6 +429,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             .store(in: &cancellables)
 
+        coordinator.$isPlatformPickerOpen
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self, self.coordinator.isDrawerOpen else { return }
+                self.applyPanelLayout(immediate: false)
+            }
+            .store(in: &cancellables)
+
         coordinator.$theme
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
@@ -586,11 +600,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.26, execute: work)
         } else {
             hoverOpenWorkItem?.cancel()
-            guard coordinator.isDrawerOpen, !isPinnedOpen else { return }
+            guard coordinator.isDrawerOpen, !isPinnedOpen, !coordinator.isPlatformPickerOpen else { return }
             hoverCloseWorkItem?.cancel()
             let work = DispatchWorkItem { [weak self] in
                 Task { @MainActor [weak self] in
-                    guard let self, self.coordinator.isDrawerOpen, !self.isPinnedOpen else { return }
+                    guard let self,
+                          self.coordinator.isDrawerOpen,
+                          !self.isPinnedOpen,
+                          !self.coordinator.isPlatformPickerOpen else { return }
                     self.closeIsland()
                 }
             }
@@ -637,6 +654,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         guard coordinator.isDrawerOpen else { return }
         isTransitioningDrawer = true
+        coordinator.isPlatformPickerOpen = false
         coordinator.isDrawerOpen = false
 
         if let globalClickMonitor {

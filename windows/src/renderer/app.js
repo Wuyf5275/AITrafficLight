@@ -49,6 +49,7 @@
       { id: 'antigravity', label: 'Gemini (AGY)', shortTag: 'Gemini', color: '#8cb8ff' },
       { id: 'codex', label: 'Codex (GPT)', shortTag: 'Codex', color: '#56f0e0' },
       { id: 'claude', label: 'Claude Code', shortTag: 'Claude', color: '#ffb984' },
+      { id: 'workbuddy', label: 'WorkBuddy', shortTag: 'WorkBuddy', color: '#73baff' },
       { id: 'cursor', label: 'Cursor', shortTag: 'Cursor', color: '#b38fff' },
       { id: 'qwenwork', label: '千问办公', shortTag: '千问办公', color: '#61adff' },
       { id: 'opencode', label: 'OpenCode', shortTag: 'OpenCode', color: '#52e0a8' },
@@ -145,10 +146,10 @@
   shellEl.addEventListener('mouseleave', () => {
     clearTimeout(hoverOpenTimer);
     hoverOpenTimer = null;
-    if (state.isDrawerOpen && !isPinnedOpen) {
+    if (state.isDrawerOpen && !isPinnedOpen && !isPlatformPickerOpen) {
       clearTimeout(hoverCloseTimer);
       hoverCloseTimer = setTimeout(() => {
-        if (state.isDrawerOpen && !isPinnedOpen) {
+        if (state.isDrawerOpen && !isPinnedOpen && !isPlatformPickerOpen) {
           api.setDrawerOpen(false);
         }
       }, 340);
@@ -159,7 +160,7 @@
     if (e.key === 'Escape') {
       if (isPlatformPickerOpen) {
         isPlatformPickerOpen = false;
-        renderPlatformPopover();
+        renderUI();
         return;
       }
       if (state.isDrawerOpen) {
@@ -244,6 +245,7 @@
           { id: 'antigravity', label: 'Gemini (AGY)', shortTag: 'Gemini', color: '#8cb8ff' },
           { id: 'codex', label: 'Codex (GPT)', shortTag: 'Codex', color: '#56f0e0' },
           { id: 'claude', label: 'Claude Code', shortTag: 'Claude', color: '#ffb984' },
+          { id: 'workbuddy', label: 'WorkBuddy', shortTag: 'WorkBuddy', color: '#73baff' },
           { id: 'cursor', label: 'Cursor', shortTag: 'Cursor', color: '#b38fff' },
           { id: 'qwenwork', label: '千问办公', shortTag: '千问办公', color: '#61adff' },
           { id: 'opencode', label: 'OpenCode', shortTag: 'OpenCode', color: '#52e0a8' },
@@ -273,7 +275,9 @@
   }
 
   function renderPlatformPopover() {
-    if (!isPlatformPickerOpen || !state.isDrawerOpen) {
+    const showPopover = isPlatformPickerOpen && state.isDrawerOpen;
+    expandedContentEl.classList.toggle('picker-open', showPopover);
+    if (!showPopover) {
       platformBackdropEl.classList.add('hidden');
       return;
     }
@@ -461,6 +465,7 @@
       antigravity: 'Gemini',
       codex: 'Codex',
       claude: 'Claude',
+      workbuddy: 'WorkBuddy',
       cursor: 'Cursor',
       qwenwork: '千问办公',
       opencode: 'OpenCode',
@@ -585,6 +590,7 @@
       renderPlatformPopover();
     } else {
       isPlatformPickerOpen = false;
+      expandedContentEl.classList.remove('picker-open');
       platformBackdropEl.classList.add('hidden');
     }
 

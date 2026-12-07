@@ -26,6 +26,10 @@ function deepLinkURL(task) {
     return 'claude://code/continue?session=last&source=desktop_action';
   }
 
+  if (task.app === AIApp.workBuddy) {
+    return `workbuddy://chat/${encodeURIComponent(id)}`;
+  }
+
   return null;
 }
 
@@ -96,6 +100,8 @@ async function jumpToTask(task, openExternal) {
       } else {
         focusWindowsProcess(['windowsterminal', 'pwsh', 'powershell', 'cmd', 'claude'], task.projectName || task.title);
       }
+    } else if (task.app === AIApp.workBuddy) {
+      focusWindowsProcess(['workbuddy'], task.title);
     } else if (task.app === AIApp.cursor) {
       focusWindowsProcess(['cursor'], task.projectName || task.title);
     } else if (task.app === AIApp.qwenWork) {
@@ -116,6 +122,7 @@ async function jumpToTask(task, openExternal) {
     if (task.app === AIApp.antigravity) focusMacApp(['Antigravity']);
     else if (task.app === AIApp.codex) focusMacApp(['Codex']);
     else if (task.app === AIApp.claude) focusMacApp(['Claude']);
+    else if (task.app === AIApp.workBuddy) focusMacApp(['WorkBuddy']);
     else if (task.app === AIApp.cursor) focusMacApp(['Cursor']);
     else if (task.app === AIApp.qwenWork) focusMacApp(['QwenWorkCN']);
     else if (task.app === AIApp.openCode) focusMacApp(['OpenCode', 'Ghostty', 'Warp', 'iTerm', 'Terminal']);

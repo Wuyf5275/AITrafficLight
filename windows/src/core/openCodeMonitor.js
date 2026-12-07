@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { SQLiteReader } = require('./sqliteReader');
-const { AIApp, cleanTitle, makeUniqueKey } = require('./models');
+const { AIApp, cleanTitle, makeUniqueKey, parseDate } = require('./models');
 
 const MAX_RUNNING_AGE_SEC = 15 * 60;
 
@@ -21,9 +21,13 @@ function defaultOpenCodeBaseDirs() {
 }
 
 function normalizeTs(raw) {
+  if (raw == null) return null;
   const n = Number(raw);
-  if (!Number.isFinite(n) || n <= 0) return null;
-  return n > 1e12 ? n / 1000 : n;
+  if (Number.isFinite(n) && n > 0) {
+    return n > 1e12 ? n / 1000 : n;
+  }
+  const parsed = parseDate(raw);
+  return parsed ? parsed.getTime() / 1000 : null;
 }
 
 function parseJSONObject(raw) {
@@ -245,28 +249,29 @@ class OpenCodeMonitor {
     }
 
     if (waitingReason) {
-      return { rawStatus: { type: 'needsInput', reason: waitingReason, stamp: updatedSec }, subtitle: waitingReason };
+      return { rawStatus: { kind: 'needsInput', reason: waitingReason, stamp: updatedSec }, subtitle: waitingReason };
     }
 
     if (role === 'user' && age <= MAX_RUNNING_AGE_SEC) {
-      return { rawStatus: { type: 'running' }, subtitle: '正在生成回复' };
+      return { rawStatus: { kind: 'running' }, subtitle: '正在生成回复' };
     }
 
     if (role === 'assistant') {
-      if (hasPendingTool && age <= MAX_RUNNING_AGE_SEC) {
-        return { rawStatus: { type: 'running' }, subtitle: '正在执行工具' };
+      const isToolCallFinish = ['tool-calls', 'tool_calls', 'function_call'].includes(finish);
+      if ((hasPendingTool || isToolCallFinish) && age <= MAX_RUNNING_AGE_SEC) {
+        return { rawStatus: { kind: 'running' }, subtitle: '正在执行工具' };
       }
       if (!hasCompletedTime && !finish && !hasError && age <= MAX_RUNNING_AGE_SEC) {
-        return { rawStatus: { type: 'running' }, subtitle: '正在思考与执行' };
+        return { rawStatus: { kind: 'running' }, subtitle: '正在思考与执行' };
       }
       if (hasError) {
-        return { rawStatus: { type: 'idle', stamp: updatedSec }, subtitle: '' };
+        return { rawStatus: { kind: 'idle', stamp: updatedSec }, subtitle: '' };
       }
-      if (hasCompletedTime || finish) {
+      if (!isToolCallFinish && (hasCompletedTime || finish)) {
         if (age < 3.0) {
-          return { rawStatus: { type: 'running' }, subtitle: '正在收尾' };
+          return { rawStatus: { kind: 'running' }, subtitle: '正在收尾' };
         }
-        return { rawStatus: { type: 'completed', stamp: updatedSec }, subtitle: '已完成，待查看' };
+        return { rawStatus: { kind: 'completed', stamp: updatedSec }, subtitle: '已完成，待查看' };
       }
     }
 

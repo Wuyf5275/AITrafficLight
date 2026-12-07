@@ -61,7 +61,7 @@ public final class OpenCodeMonitor: @unchecked Sendable {
         for row in sessionRows {
             guard let sessionId = row["id"]?.stringValue, !sessionId.isEmpty,
                   Self.isSafeToken(sessionId) else { continue }
-            guard let updatedTs = Self.normalizeTimestamp(row["time_updated"]?.doubleValue ?? row["time_created"]?.doubleValue),
+            guard let updatedTs = Self.parseTimestamp(row["time_updated"]) ?? Self.parseTimestamp(row["time_created"]),
                   updatedTs >= cutoff else { continue }
 
             let msgSQL = """
@@ -88,7 +88,7 @@ public final class OpenCodeMonitor: @unchecked Sendable {
                 partDicts = partRows.compactMap { Self.parseJSONObject($0["data"]?.stringValue) }
             }
 
-            let msgTs = Self.normalizeTimestamp(latestMsg["time_updated"]?.doubleValue ?? latestMsg["time_created"]?.doubleValue)
+            let msgTs = Self.parseTimestamp(latestMsg["time_updated"]) ?? Self.parseTimestamp(latestMsg["time_created"])
             let effectiveTs = max(updatedTs, msgTs ?? 0)
             let updatedAt = Date(timeIntervalSince1970: effectiveTs)
 
@@ -238,7 +238,8 @@ public final class OpenCodeMonitor: @unchecked Sendable {
             return (.running, "正在生成回复")
         }
         if role == "assistant" {
-            if hasPendingTool, age <= maxRunningAge {
+            let isToolCallFinish = ["tool-calls", "tool_calls", "function_call"].contains(finish)
+            if (hasPendingTool || isToolCallFinish), age <= maxRunningAge {
                 return (.running, "正在执行工具")
             }
             if !hasCompletedTime && finish.isEmpty && !hasError, age <= maxRunningAge {
@@ -247,7 +248,7 @@ public final class OpenCodeMonitor: @unchecked Sendable {
             if hasError {
                 return (.idle(stamp: stamp), "")
             }
-            if hasCompletedTime || !finish.isEmpty {
+            if !isToolCallFinish && (hasCompletedTime || !finish.isEmpty) {
                 if age < 3.0 {
                     return (.running, "正在收尾")
                 }
@@ -258,9 +259,15 @@ public final class OpenCodeMonitor: @unchecked Sendable {
         return nil
     }
 
-    private static func normalizeTimestamp(_ raw: Double?) -> TimeInterval? {
-        guard let raw, raw.isFinite, raw > 0 else { return nil }
-        return raw > 1e12 ? (raw / 1_000.0) : raw
+    private static func parseTimestamp(_ value: SQLiteValue?) -> TimeInterval? {
+        guard let value else { return nil }
+        if let num = value.doubleValue, num.isFinite, num > 0 {
+            return num > 1e12 ? (num / 1_000.0) : num
+        }
+        if let str = value.stringValue, let parsed = DateParsing.parse(str) {
+            return parsed.timeIntervalSince1970
+        }
+        return nil
     }
 
     private static func parseJSONObject(_ raw: String?) -> [String: Any] {

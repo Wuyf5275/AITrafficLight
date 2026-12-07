@@ -5,6 +5,7 @@ const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, nativeImage } = 
 const { AntigravityMonitor } = require('../core/antigravityMonitor');
 const { CodexMonitor } = require('../core/codexMonitor');
 const { ClaudeMonitor } = require('../core/claudeMonitor');
+const { WorkBuddyMonitor } = require('../core/workBuddyMonitor');
 const { CursorMonitor } = require('../core/cursorMonitor');
 const { QwenWorkMonitor } = require('../core/qwenWorkMonitor');
 const { OpenCodeMonitor } = require('../core/openCodeMonitor');
@@ -35,6 +36,7 @@ const SUPPORTED_APPS = [
   { id: 'antigravity', label: 'Gemini (AGY)', shortTag: 'Gemini', color: '#8cb8ff' },
   { id: 'codex', label: 'Codex (GPT)', shortTag: 'Codex', color: '#56f0e0' },
   { id: 'claude', label: 'Claude Code', shortTag: 'Claude', color: '#ffb984' },
+  { id: 'workbuddy', label: 'WorkBuddy', shortTag: 'WorkBuddy', color: '#73baff' },
   { id: 'cursor', label: 'Cursor', shortTag: 'Cursor', color: '#b38fff' },
   { id: 'qwenwork', label: '千问办公', shortTag: '千问办公', color: '#61adff' },
   { id: 'opencode', label: 'OpenCode', shortTag: 'OpenCode', color: '#52e0a8' },
@@ -66,6 +68,7 @@ let hookManager;
 let antigravityMonitor;
 let codexMonitor;
 let claudeMonitor;
+let workBuddyMonitor;
 let cursorMonitor;
 let qwenWorkMonitor;
 let openCodeMonitor;
@@ -469,6 +472,7 @@ async function refreshNow() {
     if (enabledApps.has('antigravity')) observed.push(...antigravityMonitor.poll(now));
     if (enabledApps.has('codex')) observed.push(...codexMonitor.poll(now));
     if (enabledApps.has('claude')) observed.push(...claudeMonitor.poll(now));
+    if (enabledApps.has('workbuddy')) observed.push(...workBuddyMonitor.poll(now));
     if (enabledApps.has('cursor')) observed.push(...cursorMonitor.poll(now));
     if (enabledApps.has('qwenwork')) observed.push(...qwenWorkMonitor.poll(now));
     if (enabledApps.has('opencode')) observed.push(...openCodeMonitor.poll(now));
@@ -972,6 +976,7 @@ app.whenReady().then(() => {
   antigravityMonitor = new AntigravityMonitor();
   codexMonitor = new CodexMonitor();
   claudeMonitor = new ClaudeMonitor({ hookEventsPath: hookManager.hookEventsPath });
+  workBuddyMonitor = new WorkBuddyMonitor();
   cursorMonitor = new CursorMonitor();
   qwenWorkMonitor = new QwenWorkMonitor();
   openCodeMonitor = new OpenCodeMonitor();

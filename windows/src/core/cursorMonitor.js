@@ -54,8 +54,8 @@ class CursorMonitor {
       FROM composerHeaders
       WHERE COALESCE(isArchived, 0) = 0
         AND COALESCE(isSubagent, 0) = 0
-        AND lastUpdatedAt IS NOT NULL
-      ORDER BY lastUpdatedAt DESC
+        AND COALESCE(lastUpdatedAt, createdAt) IS NOT NULL
+      ORDER BY COALESCE(lastUpdatedAt, createdAt) DESC
       LIMIT 35
     `;
     const rows = this.sqliteReader.queryOptional(this.stateDatabasePath, headerSQL);
@@ -71,14 +71,19 @@ class CursorMonitor {
     for (const row of rows) {
       const cid = nonEmpty(row.composerId);
       if (!cid || cid === 'empty-state-draft') continue;
-      const rawUpd = Number(row.lastUpdatedAt);
-      if (!Number.isFinite(rawUpd) || rawUpd <= 0) continue;
-      const ts = rawUpd > 1e12 ? rawUpd / 1000 : rawUpd;
-      if (ts < cutoffSec) continue;
-
       const header = parseJSONObject(row.value);
       if (header.isDraft || header.isArchived || header.isSubagent || header.isBestOfNSubcomposer) continue;
-      candidates.push({ id: cid, ts, header });
+
+      const rawList = [row.lastUpdatedAt, header.lastUpdatedAt, row.createdAt, header.createdAt];
+      const tsList = rawList
+        .map((v) => Number(v))
+        .filter((n) => Number.isFinite(n) && n > 0)
+        .map((n) => (n > 1e12 ? n / 1000 : n));
+      if (tsList.length === 0) continue;
+      const baseTs = Math.max(...tsList);
+      if (baseTs < cutoffSec) continue;
+
+      candidates.push({ id: cid, baseTs, header });
       if (isSafeToken(cid)) safeIds.push(cid);
     }
 
@@ -102,7 +107,10 @@ class CursorMonitor {
     const results = [];
     for (const item of candidates) {
       const disk = diskById.get(item.id) || {};
-      const resolved = CursorMonitor.classifyComposer(item.header, disk, item.ts, nowSec);
+      const diskUpd = Number(disk.lastUpdatedAt);
+      const diskTs = (Number.isFinite(diskUpd) && diskUpd > 0) ? (diskUpd > 1e12 ? diskUpd / 1000 : diskUpd) : 0;
+      const effectiveTs = Math.max(item.baseTs, diskTs);
+      const resolved = CursorMonitor.classifyComposer(item.header, disk, effectiveTs, nowSec);
       if (!resolved) continue;
 
       const rawTitle = nonEmpty(item.header.name)
@@ -119,7 +127,7 @@ class CursorMonitor {
         title,
         subtitle: resolved.subtitle,
         rawStatus: resolved.rawStatus,
-        updatedAt: new Date(item.ts * 1000),
+        updatedAt: new Date(effectiveTs * 1000),
         projectName,
       });
     }
@@ -138,22 +146,22 @@ class CursorMonitor {
     const generatingIds = Array.isArray(disk.generatingBubbleIds) ? disk.generatingBubbleIds : [];
 
     if (hasBlocking) {
-      return { rawStatus: { type: 'needsInput', reason: '等待你审批操作', stamp: updatedSec }, subtitle: '等待你审批操作' };
+      return { rawStatus: { kind: 'needsInput', reason: '等待你审批操作', stamp: updatedSec }, subtitle: '等待你审批操作' };
     }
     if (hasPendingPlan) {
-      return { rawStatus: { type: 'needsInput', reason: '等待你确认计划', stamp: updatedSec }, subtitle: '等待你确认计划' };
+      return { rawStatus: { kind: 'needsInput', reason: '等待你确认计划', stamp: updatedSec }, subtitle: '等待你确认计划' };
     }
     if (['waiting', 'waiting_for_approval', 'needs_input', 'paused_for_approval', 'awaiting_approval'].includes(statusStr)) {
-      return { rawStatus: { type: 'needsInput', reason: '等待你确认操作', stamp: updatedSec }, subtitle: '等待你确认操作' };
+      return { rawStatus: { kind: 'needsInput', reason: '等待你确认操作', stamp: updatedSec }, subtitle: '等待你确认操作' };
     }
 
     const activeStatuses = new Set(['running', 'generating', 'streaming', 'in_progress', 'pending']);
     if ((generatingIds.length > 0 || activeStatuses.has(statusStr)) && age <= MAX_RUNNING_AGE_SEC) {
-      return { rawStatus: { type: 'running' }, subtitle: '正在执行任务' };
+      return { rawStatus: { kind: 'running' }, subtitle: '正在执行任务' };
     }
 
     if (['aborted', 'cancelled', 'canceled'].includes(statusStr)) {
-      return { rawStatus: { type: 'idle', stamp: updatedSec }, subtitle: '' };
+      return { rawStatus: { kind: 'idle', stamp: updatedSec }, subtitle: '' };
     }
 
     const hasActivity = hasUnread
@@ -164,9 +172,9 @@ class CursorMonitor {
 
     if (hasActivity) {
       if (age < 3.0) {
-        return { rawStatus: { type: 'running' }, subtitle: '正在收尾' };
+        return { rawStatus: { kind: 'running' }, subtitle: '正在收尾' };
       }
-      return { rawStatus: { type: 'completed', stamp: updatedSec }, subtitle: '已完成，待查看' };
+      return { rawStatus: { kind: 'completed', stamp: updatedSec }, subtitle: '已完成，待查看' };
     }
     return null;
   }

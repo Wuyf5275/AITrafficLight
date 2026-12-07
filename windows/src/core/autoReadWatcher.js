@@ -28,6 +28,9 @@ function classifyFrontmost(processName, windowTitle) {
   if (proc === 'claude' || proc.includes('claude')) {
     return { target: 'claudeDesktop', app: AIApp.claude, windowTitle };
   }
+  if (proc.includes('workbuddy')) {
+    return { target: 'workBuddy', app: AIApp.workBuddy, windowTitle };
+  }
   if (proc === 'cursor' || proc.includes('cursor')) {
     return { target: 'cursor', app: AIApp.cursor, windowTitle };
   }

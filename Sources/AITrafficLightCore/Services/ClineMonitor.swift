@@ -2,6 +2,8 @@ import Foundation
 
 /// Monitors Cline (`saoudrizwan.claude-dev`) and Roo Code (`rooveterinaryinc.roo-cline`)
 /// across VS Code, VS Code Insiders, and Cursor globalStorage directories.
+/// Uses bounded `(path, mtime, size)` metadata caching so unchanged `ui_messages.json` and
+/// `taskHistory.json` files incur zero disk reads and zero JSON parsing across 1.5s polls.
 public final class ClineMonitor: @unchecked Sendable {
     public struct ExtensionRoot: Sendable {
         public let hostId: String      // "code" | "cursor" | "code-insiders"
@@ -15,8 +17,32 @@ public final class ClineMonitor: @unchecked Sendable {
         }
     }
 
+    private struct CachedMessageSummary {
+        let mtime: TimeInterval
+        let size: UInt64
+        let firstTaskText: String?
+        let lastType: String
+        let lastAsk: String
+        let lastSay: String
+        let lastPartial: Bool
+        let lastMsgTs: TimeInterval?
+        var lastAccessTick: UInt64
+    }
+
+    private struct CachedTitleIndex {
+        let mtime: TimeInterval
+        let size: UInt64
+        let titles: [String: String]
+    }
+
     public let roots: [ExtensionRoot]
     private static let maxRunningAge: TimeInterval = 15 * 60
+    private static let maxCachedTasks = 64
+
+    private let cacheLock = NSLock()
+    private var messageCache: [String: CachedMessageSummary] = [:]
+    private var titleIndexCache: [String: CachedTitleIndex] = [:]
+    private var accessCounter: UInt64 = 0
 
     public static func defaultRoots() -> [ExtensionRoot] {
         let appSupport = FileManager.default.homeDirectoryForCurrentUser
@@ -52,7 +78,7 @@ public final class ClineMonitor: @unchecked Sendable {
 
     public func poll(now: Date = Date()) -> [ObservedConversation] {
         let cutoff = now.timeIntervalSince1970 - 48 * 3600
-        var candidates: [(root: ExtensionRoot, taskId: String, uiFile: URL, mtime: TimeInterval, titleIndex: [String: String])] = []
+        var candidates: [(root: ExtensionRoot, taskId: String, uiFile: URL, mtime: TimeInterval, size: UInt64, titleIndex: [String: String])] = []
 
         for root in roots {
             let tasksDir = root.rootURL.appendingPathComponent("tasks", isDirectory: true)
@@ -64,7 +90,7 @@ public final class ClineMonitor: @unchecked Sendable {
                 continue
             }
 
-            let titleIndex = Self.loadTaskHistoryTitles(rootURL: root.rootURL)
+            let titleIndex = loadCachedTaskHistoryTitles(rootURL: root.rootURL)
 
             for dir in subdirs {
                 let uiFile = dir.appendingPathComponent("ui_messages.json", isDirectory: false)
@@ -73,8 +99,9 @@ public final class ClineMonitor: @unchecked Sendable {
                     continue
                 }
                 let mtime = mdate.timeIntervalSince1970
-                guard mtime >= cutoff else { continue }
-                candidates.append((root, dir.lastPathComponent, uiFile, mtime, titleIndex))
+                let size = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
+                guard mtime >= cutoff, size > 0 else { continue }
+                candidates.append((root, dir.lastPathComponent, uiFile, mtime, size, titleIndex))
             }
         }
 
@@ -82,19 +109,24 @@ public final class ClineMonitor: @unchecked Sendable {
 
         var results: [ObservedConversation] = []
         for item in candidates.prefix(25) {
-            guard let data = try? Data(contentsOf: item.uiFile),
-                  let messages = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
-                  !messages.isEmpty else {
+            guard let summary = loadCachedMessageSummary(at: item.uiFile, mtime: item.mtime, size: item.size) else {
+                continue
+            }
+
+            guard let resolved = Self.classifySummary(
+                mType: summary.lastType,
+                ask: summary.lastAsk,
+                say: summary.lastSay,
+                partial: summary.lastPartial,
+                msgTs: summary.lastMsgTs,
+                fileMtime: item.mtime,
+                now: now
+            ) else {
                 continue
             }
 
             let updatedAt = Date(timeIntervalSince1970: item.mtime)
-            guard let resolved = Self.classifyUIMessages(messages, fileMtime: item.mtime, now: now) else {
-                continue
-            }
-
-            let firstTaskText = messages.first(where: { ($0["say"] as? String) == "task" })?["text"] as? String
-            let rawTitle = item.titleIndex[item.taskId] ?? firstTaskText
+            let rawTitle = item.titleIndex[item.taskId] ?? summary.firstTaskText
             let title = DateParsing.cleanTitle(rawTitle, fallback: "\(item.root.flavorName) 任务")
 
             let hostSuffix = item.root.hostId == "cursor" ? " · Cursor" : ""
@@ -115,15 +147,74 @@ public final class ClineMonitor: @unchecked Sendable {
         return results
     }
 
-    public static func classifyUIMessages(
-        _ messages: [[String: Any]],
-        fileMtime: TimeInterval,
-        now: Date = Date()
-    ) -> (status: RawConversationStatus, subtitle: String)? {
-        guard !messages.isEmpty else { return nil }
-        let age = now.timeIntervalSince1970 - fileMtime
+    private func loadCachedMessageSummary(at uiFile: URL, mtime: TimeInterval, size: UInt64) -> CachedMessageSummary? {
+        let key = uiFile.path
+        cacheLock.lock()
+        if var existing = messageCache[key], existing.mtime == mtime, existing.size == size {
+            accessCounter &+= 1
+            existing.lastAccessTick = accessCounter
+            messageCache[key] = existing
+            cacheLock.unlock()
+            return existing
+        }
+        cacheLock.unlock()
 
-        // Find the last meaningful message (skip pure checkpoint markers)
+        guard let data = try? Data(contentsOf: uiFile),
+              let messages = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]],
+              !messages.isEmpty,
+              let extracted = Self.extractSummary(from: messages, mtime: mtime, size: size) else {
+            return nil
+        }
+
+        cacheLock.lock()
+        accessCounter &+= 1
+        var stored = extracted
+        stored.lastAccessTick = accessCounter
+        if messageCache.count >= Self.maxCachedTasks,
+           let victim = messageCache.min(by: { $0.value.lastAccessTick < $1.value.lastAccessTick }) {
+            messageCache.removeValue(forKey: victim.key)
+        }
+        messageCache[key] = stored
+        cacheLock.unlock()
+        return stored
+    }
+
+    private func loadCachedTaskHistoryTitles(rootURL: URL) -> [String: String] {
+        let histURL = rootURL.appendingPathComponent("state/taskHistory.json", isDirectory: false)
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: histURL.path),
+              let mdate = attrs[.modificationDate] as? Date else {
+            return [:]
+        }
+        let mtime = mdate.timeIntervalSince1970
+        let size = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
+        let key = histURL.path
+
+        cacheLock.lock()
+        if let cached = titleIndexCache[key], cached.mtime == mtime, cached.size == size {
+            cacheLock.unlock()
+            return cached.titles
+        }
+        cacheLock.unlock()
+
+        guard let data = try? Data(contentsOf: histURL),
+              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            return [:]
+        }
+        var map: [String: String] = [:]
+        for item in arr {
+            if let id = item["id"] as? String, !id.isEmpty,
+               let text = item["task"] as? String, !text.isEmpty {
+                map[id] = text
+            }
+        }
+
+        cacheLock.lock()
+        titleIndexCache[key] = CachedTitleIndex(mtime: mtime, size: size, titles: map)
+        cacheLock.unlock()
+        return map
+    }
+
+    private static func extractSummary(from messages: [[String: Any]], mtime: TimeInterval, size: UInt64) -> CachedMessageSummary? {
         let ignoredSays: Set<String> = ["checkpoint_saved", "api_req_finished", "deleted_api_reqs"]
         var lastMeaningful: [String: Any]? = nil
         for msg in messages.reversed() {
@@ -137,13 +228,55 @@ public final class ClineMonitor: @unchecked Sendable {
         }
         guard let last = lastMeaningful else { return nil }
 
+        let firstTaskText = messages.first(where: { ($0["say"] as? String) == "task" })?["text"] as? String
         let mType = ((last["type"] as? String) ?? "").lowercased()
         let ask = ((last["ask"] as? String) ?? "").lowercased()
         let say = ((last["say"] as? String) ?? "").lowercased()
         let partial = (last["partial"] as? Bool) == true
         let msgTsRaw = (last["ts"] as? Double) ?? (last["ts"] as? Int).map(Double.init)
-        let msgTs = msgTsRaw.map { $0 > 1e12 ? ($0 / 1_000.0) : $0 } ?? fileMtime
-        let stamp = max(msgTs, fileMtime)
+        let msgTs = msgTsRaw.flatMap { ($0.isFinite && $0 > 0) ? ($0 > 1e12 ? ($0 / 1_000.0) : $0) : nil }
+
+        return CachedMessageSummary(
+            mtime: mtime,
+            size: size,
+            firstTaskText: firstTaskText,
+            lastType: mType,
+            lastAsk: ask,
+            lastSay: say,
+            lastPartial: partial,
+            lastMsgTs: msgTs,
+            lastAccessTick: 0
+        )
+    }
+
+    public static func classifyUIMessages(
+        _ messages: [[String: Any]],
+        fileMtime: TimeInterval,
+        now: Date = Date()
+    ) -> (status: RawConversationStatus, subtitle: String)? {
+        guard let summary = extractSummary(from: messages, mtime: fileMtime, size: 0) else { return nil }
+        return classifySummary(
+            mType: summary.lastType,
+            ask: summary.lastAsk,
+            say: summary.lastSay,
+            partial: summary.lastPartial,
+            msgTs: summary.lastMsgTs,
+            fileMtime: fileMtime,
+            now: now
+        )
+    }
+
+    private static func classifySummary(
+        mType: String,
+        ask: String,
+        say: String,
+        partial: Bool,
+        msgTs: TimeInterval?,
+        fileMtime: TimeInterval,
+        now: Date
+    ) -> (status: RawConversationStatus, subtitle: String)? {
+        let age = now.timeIntervalSince1970 - fileMtime
+        let stamp = max(msgTs ?? fileMtime, fileMtime)
 
         // 1. Streaming partial message -> YELLOW
         if partial, age <= maxRunningAge {
@@ -191,21 +324,5 @@ public final class ClineMonitor: @unchecked Sendable {
         }
 
         return (.idle(stamp: stamp), "")
-    }
-
-    private static func loadTaskHistoryTitles(rootURL: URL) -> [String: String] {
-        let histURL = rootURL.appendingPathComponent("state/taskHistory.json", isDirectory: false)
-        guard let data = try? Data(contentsOf: histURL),
-              let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
-            return [:]
-        }
-        var map: [String: String] = [:]
-        for item in arr {
-            if let id = item["id"] as? String, !id.isEmpty,
-               let text = item["task"] as? String, !text.isEmpty {
-                map[id] = text
-            }
-        }
-        return map
     }
 }
