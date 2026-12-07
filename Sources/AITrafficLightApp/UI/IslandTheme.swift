@@ -54,21 +54,25 @@ public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
     public var displayName: String {
         switch self {
         case .minimalCat: return "多多"
-        case .pixelPet: return "GPT"
-        case .mochiGhost: return "Gemini"
-        case .appleAura: return "Claude"
-        case .deepseekWhale: return "DeepSeek"
+        case .pixelPet: return "银龙娘"
+        case .mochiGhost: return "星狐娘"
+        case .appleAura: return "焦糖妹"
+        case .deepseekWhale: return "鲸鱼娘"
         }
     }
 
     public var menuTitle: String {
         switch self {
-        case .minimalCat: return "多多"
-        case .pixelPet: return "GPT 银白小龙娘"
-        case .mochiGhost: return "Gemini 异瞳星狐娘"
-        case .appleAura: return "Claude 焦糖星芒大小姐"
-        case .deepseekWhale: return "DeepSeek 蓝色鲸鱼娘"
+        case .minimalCat: return "多多（布偶猫皮肤）"
+        case .pixelPet: return "银龙娘（GPT 灵感皮肤）"
+        case .mochiGhost: return "星狐娘（Gemini 灵感皮肤）"
+        case .appleAura: return "焦糖妹（Claude 灵感皮肤）"
+        case .deepseekWhale: return "鲸鱼娘（DeepSeek 灵感皮肤）"
         }
+    }
+
+    public var skinTooltip: String {
+        "切换桌宠皮肤：\(menuTitle)（仅改变灵动岛外观，不影响下方消息列表）"
     }
 
     public var symbolName: String {
@@ -103,40 +107,40 @@ public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
             return "多多揣手打盹中 zZz"
 
         case (.pixelPet, .attention):
-            return red > 0 ? "GPT 白龙娘举牌：\(red) 条等你拍板 🐉" : "GPT 白龙娘晃着龙尾等你确认 🐉"
+            return red > 0 ? "银龙娘举牌：\(red) 条对话等你拍板 🐉" : "银龙娘晃着龙尾等你确认 🐉"
         case (.pixelPet, .working):
-            return yellow > 0 ? "GPT 白龙娘敲电脑推 \(yellow) 个任务 💻" : "GPT 白龙娘展开小龙翼思考中 💻"
+            return yellow > 0 ? "银龙娘敲电脑盯着 \(yellow) 个任务 💻" : "银龙娘展开小龙翼认真守护中 💻"
         case (.pixelPet, .done):
-            return green > 0 ? "GPT 完工捧黑咖，\(green) 个快验收 ☕" : "任务搞定，白龙娘喝黑咖休息 ✨"
+            return green > 0 ? "银龙娘捧黑咖庆祝，\(green) 个快验收 ☕" : "任务搞定，银龙娘喝黑咖休息 ✨"
         case (.pixelPet, .idle):
-            return "GPT 白龙娘盖星结毯呼呼大睡 zZz"
+            return "银龙娘盖星结毯呼呼大睡 zZz"
 
         case (.mochiGhost, .attention):
-            return red > 0 ? "Gemini 狐娘举牌：\(red) 条等你拍板 🦊" : "Gemini 竖起狐耳等你确认啦 🦊"
+            return red > 0 ? "星狐娘举牌：\(red) 条对话等你拍板 🦊" : "星狐娘竖起狐耳等你确认啦 🦊"
         case (.mochiGhost, .working):
-            return yellow > 0 ? "Gemini 狐娘敲电脑推 \(yellow) 个任务 ✦" : "Gemini 异瞳闪耀全速推理中 ✦"
+            return yellow > 0 ? "星狐娘敲电脑盯着 \(yellow) 个任务 ✦" : "星狐娘异瞳闪耀全速守护中 ✦"
         case (.mochiGhost, .done):
-            return green > 0 ? "Gemini 捧星杯欢呼，\(green) 个快验收 ✨" : "任务搞定，星狐娘摇尾庆祝 ✨"
+            return green > 0 ? "星狐娘捧星杯欢呼，\(green) 个快验收 ✨" : "任务搞定，星狐娘摇尾庆祝 ✨"
         case (.mochiGhost, .idle):
-            return "Gemini 窝着大狐尾盖星毯打盹 zZz"
+            return "星狐娘窝着大狐尾盖星毯打盹 zZz"
 
         case (.appleAura, .attention):
-            return red > 0 ? "Claude 举牌提醒：\(red) 条等你拍板 🌻" : "Claude 举着提醒牌等你确认啦 🌻"
+            return red > 0 ? "焦糖妹举牌提醒：\(red) 条等你拍板 🌻" : "焦糖妹举着提醒牌等你确认啦 🌻"
         case (.appleAura, .working):
-            return yellow > 0 ? "Claude 敲电脑推 \(yellow) 个任务 💻" : "Claude 优雅敲代码思考中 💻"
+            return yellow > 0 ? "焦糖妹敲电脑盯着 \(yellow) 个任务 💻" : "焦糖妹优雅陪你推进度中 💻"
         case (.appleAura, .done):
-            return green > 0 ? "Claude 捧红茶欢呼，\(green) 个快验收 ☕" : "任务搞定，Claude 喝暖茶小憩 ✨"
+            return green > 0 ? "焦糖妹捧红茶欢呼，\(green) 个快验收 ☕" : "任务搞定，焦糖妹喝暖茶小憩 ✨"
         case (.appleAura, .idle):
-            return "Claude 盖着焦糖星芒毯打盹 zZz"
+            return "焦糖妹盖着星芒毯打盹 zZz"
 
         case (.deepseekWhale, .attention):
-            return red > 0 ? "DeepSeek 端碗催单：\(red) 条等你拍板 🍚" : "DeepSeek 端着饭碗等你确认啦 🍚"
+            return red > 0 ? "鲸鱼娘端碗催单：\(red) 条等你拍板 🍚" : "鲸鱼娘端着饭碗等你确认啦 🍚"
         case (.deepseekWhale, .working):
-            return yellow > 0 ? "DeepSeek 敲电脑推 \(yellow) 个任务 💻" : "DeepSeek 认真敲代码中 💻"
+            return yellow > 0 ? "鲸鱼娘敲电脑盯着 \(yellow) 个任务 💻" : "鲸鱼娘认真敲代码守护中 💻"
         case (.deepseekWhale, .done):
-            return green > 0 ? "DeepSeek 完工捧咖啡，\(green) 个快验收 ☕" : "任务搞定，DeepSeek 喝咖啡摸鱼中 ☕"
+            return green > 0 ? "鲸鱼娘完工捧咖啡，\(green) 个快验收 ☕" : "任务搞定，鲸鱼娘喝咖啡摸鱼中 ☕"
         case (.deepseekWhale, .idle):
-            return "DeepSeek 盖鲸鱼被呼呼大睡 zZz"
+            return "鲸鱼娘盖鲸鱼被呼呼大睡 zZz"
         }
     }
 
@@ -149,11 +153,11 @@ public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
             return parts.joined(separator: " · ")
         }
         switch self {
-        case .minimalCat: return "点我摸摸头 · 支持 Gemini / Codex / Claude"
-        case .pixelPet: return "点我干杯互动 · 支持 Gemini / Codex / Claude"
-        case .mochiGhost: return "点我亮星芒 · 支持 Gemini / Codex / Claude"
-        case .appleAura: return "点我干杯互动 · 支持 Gemini / Codex / Claude"
-        case .deepseekWhale: return "点我投喂互动 · 支持 Gemini / Codex / Claude"
+        case .minimalCat: return "点我摸摸头 · 监控 Gemini / Codex / Claude / WorkBuddy"
+        case .pixelPet: return "点我干杯互动 · 监控 Gemini / Codex / Claude / WorkBuddy"
+        case .mochiGhost: return "点我亮星芒 · 监控 Gemini / Codex / Claude / WorkBuddy"
+        case .appleAura: return "点我干杯互动 · 监控 Gemini / Codex / Claude / WorkBuddy"
+        case .deepseekWhale: return "点我投喂互动 · 监控 Gemini / Codex / Claude / WorkBuddy"
         }
     }
 
@@ -163,13 +167,13 @@ public enum IslandTheme: String, Codable, CaseIterable, Identifiable, Sendable {
         case .minimalCat:
             pool = ["呼噜呼噜～再摸摸多多的大白围脖！", "盯——别偷懒，多多帮你看着进度呢！", "多多踩踩奶，能量补满啦～"]
         case .pixelPet:
-            pool = ["小龙翼扑棱一下，推理算力满格 🐉", "白龙娘递来一杯黑白星结黑咖 ☕", "摸摸小龙角，GPT 随时待命 ✨"]
+            pool = ["小龙翼扑棱一下，元气瞬间满格 🐉", "银龙娘递来一杯黑白星结黑咖 ☕", "摸摸小龙角，银龙娘随时陪你 ✨"]
         case .mochiGhost:
-            pool = ["粉金异瞳闪一闪，灵感瞬间拉满 ✦", "毛茸茸大狐尾摇一摇，陪你推进度 🦊", "来杯星光热饮，Gemini 能量满格 💜"]
+            pool = ["粉金异瞳闪一闪，灵感瞬间拉满 ✦", "毛茸茸大狐尾摇一摇，陪你推进度 🦊", "来杯星光热饮，星狐娘能量满格 💜"]
         case .appleAura:
-            pool = ["焦糖红茶配星芒，思路瞬间清晰 ☕", "黑丝带星芒发卡闪一闪，帮你盯进度 ✨", "Claude 大小姐随时陪你优雅写代码 🧡"]
+            pool = ["焦糖红茶配星芒，思路瞬间清晰 ☕", "黑丝带星芒发卡闪一闪，帮你盯进度 ✨", "焦糖妹随时陪你优雅写代码 🧡"]
         case .deepseekWhale:
-            pool = ["像素少了，饭量可不会少！🍚", "来杯鲸鱼热咖啡，算力满格 ☕", "DeepSeek 随时待命！✨"]
+            pool = ["像素少了，饭量可不会少！🍚", "来杯鲸鱼热咖啡，元气满格 ☕", "鲸鱼娘随时待命陪你写代码！✨"]
         }
         return pool[abs(count) % pool.count]
     }

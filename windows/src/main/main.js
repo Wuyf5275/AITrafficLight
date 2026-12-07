@@ -20,11 +20,11 @@ const COMPACT_WIN = { width: 268, height: 104 };
 const EXPANDED_WIN = { width: 512, height: 472 };
 
 const THEMES = [
-  { id: 'minimalCat', menuTitle: '多多' },
-  { id: 'pixelPet', menuTitle: 'GPT 银白小龙娘' },
-  { id: 'mochiGhost', menuTitle: 'Gemini 异瞳星狐娘' },
-  { id: 'appleAura', menuTitle: 'Claude 焦糖星芒大小姐' },
-  { id: 'deepseekWhale', menuTitle: 'DeepSeek 蓝色鲸鱼娘' },
+  { id: 'minimalCat', menuTitle: '多多（布偶猫皮肤）' },
+  { id: 'pixelPet', menuTitle: '银龙娘（GPT 灵感皮肤）' },
+  { id: 'mochiGhost', menuTitle: '星狐娘（Gemini 灵感皮肤）' },
+  { id: 'appleAura', menuTitle: '焦糖妹（Claude 灵感皮肤）' },
+  { id: 'deepseekWhale', menuTitle: '鲸鱼娘（DeepSeek 灵感皮肤）' },
 ];
 
 const PREVIEW_MOODS = [

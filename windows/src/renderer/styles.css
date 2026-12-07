@@ -344,11 +344,11 @@ html, body {
   background: rgba(255, 255, 255, 0.16);
 }
 
-/* 5-Skin Strip */
+/* 5-Skin Strip (explicit "皮肤" prefix + character mini avatars) */
 .theme-strip {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 3px;
   padding: 3px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.055);
@@ -356,19 +356,45 @@ html, body {
   margin-bottom: 9px;
 }
 
+.theme-strip-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 5px 0 7px;
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.56);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.theme-strip-icon {
+  font-size: 10.5px;
+  line-height: 1;
+}
+
+.theme-strip-divider {
+  width: 1px;
+  height: 13px;
+  background: rgba(255, 255, 255, 0.14);
+  margin-right: 2px;
+  flex-shrink: 0;
+}
+
 .theme-chip {
   flex: 1;
+  min-width: 0;
   border: 1px solid transparent;
   background: transparent;
   color: rgba(255, 255, 255, 0.76);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
-  padding: 4px 6px;
+  padding: 3.5px 5px;
   border-radius: 999px;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 3.5px;
   white-space: nowrap;
   cursor: pointer;
   transition: all 0.18s ease;
@@ -376,20 +402,21 @@ html, body {
 
 .theme-chip:hover {
   color: #fff;
-  background: rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.08);
 }
 
 .theme-chip.active {
   color: #fff;
-  background: rgba(255, 255, 255, 0.16);
-  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.17);
+  border-color: rgba(255, 255, 255, 0.30);
 }
 
-.theme-chip-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
+.theme-chip-avatar {
+  width: 15px;
+  height: 15px;
+  object-fit: contain;
   flex-shrink: 0;
+  image-rendering: auto;
 }
 
 /* Filter Row */

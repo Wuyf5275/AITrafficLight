@@ -447,7 +447,7 @@ struct DynamicIslandView: View {
                 }
                 .buttonStyle(.plain)
             } else {
-                Text(coordinator.theme.displayName)
+                Text("皮肤 · \(coordinator.theme.displayName)")
                     .font(.system(size: 10.5, weight: .medium, design: .rounded))
                     .foregroundStyle(coordinator.theme.chipAccent.opacity(0.92))
             }
@@ -569,27 +569,53 @@ struct DynamicIslandView: View {
         }
     }
 
-    // Apple-style frosted glass segmented skin switcher tray
+    // Apple-style frosted glass segmented skin switcher tray (explicit "皮肤" prefix + character avatars)
     private var themeSwitcherStrip: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 2.5) {
+            HStack(spacing: 3) {
+                Image(systemName: "paintpalette.fill")
+                    .font(.system(size: 9.2, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.60))
+                Text("皮肤")
+                    .font(.system(size: 9.8, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.58))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: true)
+            }
+            .padding(.leading, 7)
+            .padding(.trailing, 5)
+            .help("仅切换上方桌宠皮肤外观，不筛选下方消息列表")
+
+            Rectangle()
+                .fill(Color.white.opacity(0.16))
+                .frame(width: 0.75, height: 13)
+                .padding(.trailing, 2)
+
             ForEach(IslandTheme.allCases) { item in
                 let selected = coordinator.theme == item
                 Button {
                     coordinator.selectTheme(item)
                 } label: {
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(item.chipAccent)
-                            .frame(width: 6, height: 6)
-                            .shadow(color: selected ? item.chipAccent.opacity(0.75) : .clear, radius: 3)
+                    HStack(spacing: 3.5) {
+                        if let avatar = CompanionSpriteStore.avatarImage(for: item) {
+                            Image(nsImage: avatar)
+                                .resizable()
+                                .interpolation(.high)
+                                .scaledToFit()
+                                .frame(width: 15, height: 15)
+                        } else {
+                            Circle()
+                                .fill(item.chipAccent)
+                                .frame(width: 6, height: 6)
+                        }
                         Text(item.displayName)
-                            .font(.system(size: 10.6, weight: selected ? .semibold : .medium, design: .rounded))
+                            .font(.system(size: 10.2, weight: selected ? .semibold : .medium, design: .rounded))
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: true)
                     }
-                    .foregroundStyle(selected ? .white : .white.opacity(0.74))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5.5)
+                    .foregroundStyle(selected ? .white : .white.opacity(0.76))
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 4)
                     .background(
                         Capsule()
                             .fill(
@@ -615,6 +641,7 @@ struct DynamicIslandView: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .help(item.skinTooltip)
 
                 if item != IslandTheme.allCases.last {
                     Spacer(minLength: 0)

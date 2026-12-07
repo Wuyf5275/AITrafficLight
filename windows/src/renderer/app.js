@@ -191,11 +191,22 @@
 
   function renderThemeStrip() {
     themeStripEl.innerHTML = '';
+    const prefix = document.createElement('span');
+    prefix.className = 'theme-strip-label';
+    prefix.title = '仅切换上方桌宠皮肤外观，不筛选下方消息列表';
+    prefix.innerHTML = '<span class="theme-strip-icon">🎨</span><span>皮肤</span>';
+    themeStripEl.appendChild(prefix);
+
+    const sep = document.createElement('span');
+    sep.className = 'theme-strip-divider';
+    themeStripEl.appendChild(sep);
+
     for (const id of window.THEME_ORDER) {
       const th = window.ISLAND_THEMES[id];
       const btn = document.createElement('button');
       btn.className = `theme-chip${state.theme === id ? ' active' : ''}`;
-      btn.innerHTML = `<span class="theme-chip-dot" style="background:${th.chipAccent}"></span><span>${th.displayName}</span>`;
+      btn.title = th.skinTooltip || th.menuTitle;
+      btn.innerHTML = `<img class="theme-chip-avatar" src="../../assets/sprites/${th.avatarFile}" alt="" /><span>${th.displayName}</span>`;
       btn.addEventListener('click', () => {
         isPinnedOpen = true;
         api.selectTheme(id);
@@ -343,7 +354,7 @@
 
     // Expanded header & hero
     brandDotEl.style.background = window.MOOD_COLORS[mood];
-    brandThemeTagEl.textContent = theme.displayName;
+    brandThemeTagEl.textContent = `皮肤 · ${theme.displayName}`;
     brandThemeTagEl.style.color = theme.chipAccent;
     heroHeadlineEl.textContent = theme.headline(mood, counts.red, counts.yellow, counts.green);
 

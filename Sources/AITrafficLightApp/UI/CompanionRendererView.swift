@@ -34,6 +34,21 @@ enum CompanionSpriteStore {
     static let claudeActions: MascotActionSprites = loadActionSet(prefix: "claude")
     static let whaleActions: MascotActionSprites = loadActionSet(prefix: "whale")
 
+    static func avatarImage(for theme: IslandTheme) -> NSImage? {
+        switch theme {
+        case .minimalCat:
+            return duoduoSprites[.done] ?? duoduoSprites[.idle]
+        case .pixelPet:
+            return gptSprites[.done] ?? gptSprites[.working]
+        case .mochiGhost:
+            return geminiSprites[.done] ?? geminiSprites[.working]
+        case .appleAura:
+            return claudeSprites[.done] ?? claudeSprites[.working]
+        case .deepseekWhale:
+            return whaleSprites[.done] ?? whaleSprites[.working]
+        }
+    }
+
     private static func loadActionSet(prefix: String) -> MascotActionSprites {
         let run = (1...4).compactMap { loadImage(named: "\(prefix)_run_\($0)") }
         let dance = (1...4).compactMap { loadImage(named: "\(prefix)_dance_\($0)") }
