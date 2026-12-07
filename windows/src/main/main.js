@@ -626,6 +626,12 @@ function rebuildTrayMenu() {
           checked: getDisabledAppSet().size === 0,
           click: () => enableAllApps(),
         },
+        {
+          label: '全不选（暂停监控）',
+          type: 'checkbox',
+          checked: getDisabledAppSet().size >= SUPPORTED_APPS.length,
+          click: () => setDisabledApps(new Set(SUPPORTED_APPS.map((a) => a.id))),
+        },
         { type: 'separator' },
         ...SUPPORTED_APPS.map((a) => ({
           label: a.label,
@@ -840,6 +846,14 @@ function registerIPC() {
 
   ipcMain.on('island:enable-all-apps', () => {
     enableAllApps();
+  });
+
+  ipcMain.on('island:set-disabled-apps', (_ev, disabledList) => {
+    const valid = new Set(SUPPORTED_APPS.map((a) => a.id));
+    const next = new Set(
+      (Array.isArray(disabledList) ? disabledList : []).filter((id) => valid.has(id))
+    );
+    setDisabledApps(next);
   });
 
   ipcMain.on('island:jump-task', async (_ev, uniqueKey) => {

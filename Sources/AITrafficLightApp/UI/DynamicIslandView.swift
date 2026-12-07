@@ -69,6 +69,7 @@ struct DynamicIslandView: View {
 
     @State private var isHoveringIsland = false
     @State private var isPlatformPickerOpen = false
+    @State private var draftDisabledApps: Set<AIApp> = []
 
     private var islandSize: CGSize {
         coordinator.isDrawerOpen
@@ -697,6 +698,9 @@ struct DynamicIslandView: View {
 
             Button {
                 withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                    if !isPlatformPickerOpen {
+                        draftDisabledApps = coordinator.disabledApps
+                    }
                     isPlatformPickerOpen.toggle()
                 }
             } label: {
@@ -739,105 +743,201 @@ struct DynamicIslandView: View {
     }
 
     private var platformPickerPopover: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text("监控的 Agent 平台")
-                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.68))
-                Spacer()
-                Text(coordinator.isAllAppsEnabled ? "全量开启" : "已选 \(coordinator.enabledApps.count)/\(AIApp.allCases.count)")
-                    .font(.system(size: 10, weight: .medium, design: .rounded))
-                    .foregroundStyle(coordinator.theme.chipAccent.opacity(0.95))
-            }
-            .padding(.horizontal, 6)
-            .padding(.top, 2)
-
-            Button {
-                coordinator.enableAllApps()
-            } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: coordinator.isAllAppsEnabled ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(coordinator.isAllAppsEnabled ? IslandMood.done.accentColor : .white.opacity(0.45))
-                    Text("全量平台（全部监控）")
-                        .font(.system(size: 11.2, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.96))
-                    Spacer(minLength: 4)
-                    Text("默认")
-                        .font(.system(size: 9.2, weight: .medium, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.55))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(Color.white.opacity(0.10), in: Capsule())
-                }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 5)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(coordinator.isAllAppsEnabled ? Color.white.opacity(0.12) : Color.clear)
-                )
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
+        VStack(alignment: .leading, spacing: 5.5) {
+            platformPickerHeader
             Rectangle()
-                .fill(Color.white.opacity(0.14))
+                .fill(Color.white.opacity(0.13))
                 .frame(height: 0.75)
-                .padding(.horizontal, 4)
-
-            LazyVGrid(
-                columns: [
-                    GridItem(.flexible(minimum: 120), spacing: 5),
-                    GridItem(.flexible(minimum: 120), spacing: 5)
-                ],
-                spacing: 4.5
-            ) {
-                ForEach(AIApp.allCases, id: \.self) { app in
-                    let enabled = coordinator.isAppEnabled(app)
-                    let tint = tintColor(for: app)
-                    Button {
-                        coordinator.toggleAppEnabled(app)
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: enabled ? "checkmark.square.fill" : "square")
-                                .font(.system(size: 12))
-                                .foregroundStyle(enabled ? tint : .white.opacity(0.36))
-                            Text(app.selectorTitle)
-                                .font(.system(size: 10.8, weight: enabled ? .medium : .regular))
-                                .foregroundStyle(.white.opacity(enabled ? 0.94 : 0.48))
-                                .lineLimit(1)
-                            Spacer(minLength: 2)
-                            Circle()
-                                .fill(tint.opacity(enabled ? 0.90 : 0.24))
-                                .frame(width: 5.5, height: 5.5)
-                        }
-                        .padding(.horizontal, 6.5)
-                        .padding(.vertical, 5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(enabled ? Color.white.opacity(0.07) : Color.white.opacity(0.02))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(enabled ? tint.opacity(0.24) : Color.white.opacity(0.06), lineWidth: 0.6)
-                        )
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
+            platformPickerGrid
+            Rectangle()
+                .fill(Color.white.opacity(0.13))
+                .frame(height: 0.75)
+            platformPickerFooter
         }
-        .padding(8.5)
-        .frame(width: 316)
+        .padding(9)
+        .frame(width: 318)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color(red: 0.08, green: 0.10, blue: 0.15).opacity(0.96))
+                .fill(Color(red: 0.08, green: 0.10, blue: 0.15).opacity(0.97))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.24), lineWidth: 0.85)
         )
-        .shadow(color: Color.black.opacity(0.55), radius: 16, x: 0, y: 8)
+        .shadow(color: Color.black.opacity(0.58), radius: 16, x: 0, y: 8)
+    }
+
+    private var platformPickerHeader: some View {
+        let allApps = AIApp.allCases
+        let isDraftAll = draftDisabledApps.isEmpty
+        let isDraftNone = (draftDisabledApps.count >= allApps.count)
+
+        return HStack(spacing: 5) {
+            Text("监控的 Agent 平台")
+                .font(.system(size: 10.6, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white.opacity(0.82))
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            Button {
+                draftDisabledApps.removeAll()
+            } label: {
+                Text("全选")
+                    .font(.system(size: 9.6, weight: .semibold, design: .rounded))
+                    .foregroundStyle(isDraftAll ? IslandMood.done.accentColor : .white.opacity(0.76))
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        Capsule()
+                            .fill(isDraftAll ? IslandMood.done.accentColor.opacity(0.20) : Color.white.opacity(0.10))
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(isDraftAll ? IslandMood.done.accentColor.opacity(0.45) : Color.white.opacity(0.14), lineWidth: 0.6)
+                    )
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                draftDisabledApps = Set(allApps)
+            } label: {
+                Text("全不选")
+                    .font(.system(size: 9.6, weight: .semibold, design: .rounded))
+                    .foregroundStyle(isDraftNone ? Color.orange : .white.opacity(0.76))
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        Capsule()
+                            .fill(isDraftNone ? Color.orange.opacity(0.20) : Color.white.opacity(0.10))
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(isDraftNone ? Color.orange.opacity(0.45) : Color.white.opacity(0.14), lineWidth: 0.6)
+                    )
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                withAnimation(.spring(response: 0.20, dampingFraction: 0.88)) {
+                    isPlatformPickerOpen = false
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9.2, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.70))
+                    .frame(width: 18, height: 18)
+                    .background(Color.white.opacity(0.10), in: Circle())
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.6))
+            }
+            .buttonStyle(.plain)
+            .help("关闭并返回（不保存未确认改动）")
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private var platformPickerGrid: some View {
+        let columns = [
+            GridItem(.flexible(minimum: 120), spacing: 5),
+            GridItem(.flexible(minimum: 120), spacing: 5)
+        ]
+        return LazyVGrid(columns: columns, spacing: 4.5) {
+            ForEach(AIApp.allCases, id: \.self) { app in
+                platformPickerRow(for: app)
+            }
+        }
+    }
+
+    private func platformPickerRow(for app: AIApp) -> some View {
+        let enabled = !draftDisabledApps.contains(app)
+        let tint = tintColor(for: app)
+        return Button {
+            if draftDisabledApps.contains(app) {
+                draftDisabledApps.remove(app)
+            } else {
+                draftDisabledApps.insert(app)
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: enabled ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 12))
+                    .foregroundStyle(enabled ? tint : .white.opacity(0.36))
+                Text(app.selectorTitle)
+                    .font(.system(size: 10.6, weight: enabled ? .medium : .regular))
+                    .foregroundStyle(.white.opacity(enabled ? 0.94 : 0.48))
+                    .lineLimit(1)
+                Spacer(minLength: 2)
+                Circle()
+                    .fill(tint.opacity(enabled ? 0.90 : 0.24))
+                    .frame(width: 5.5, height: 5.5)
+            }
+            .padding(.horizontal, 6.5)
+            .padding(.vertical, 4.5)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(enabled ? Color.white.opacity(0.07) : Color.white.opacity(0.02))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(enabled ? tint.opacity(0.24) : Color.white.opacity(0.06), lineWidth: 0.6)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var platformPickerFooter: some View {
+        let total = AIApp.allCases.count
+        let draftEnabledCount = max(0, total - draftDisabledApps.count)
+        let isDraftAll = draftDisabledApps.isEmpty
+        let isDraftNone = (draftEnabledCount == 0)
+        let hasChanges = (draftDisabledApps != coordinator.disabledApps)
+        let summaryText = isDraftAll
+            ? "全量监控 (\(total)/\(total))"
+            : (isDraftNone ? "未选任何平台" : "已选 \(draftEnabledCount)/\(total)")
+
+        return HStack(spacing: 6) {
+            Text(summaryText)
+                .font(.system(size: 10, weight: .medium, design: .rounded))
+                .foregroundStyle(isDraftNone ? Color.orange.opacity(0.92) : .white.opacity(0.62))
+
+            Spacer(minLength: 4)
+
+            Button {
+                withAnimation(.spring(response: 0.20, dampingFraction: 0.88)) {
+                    isPlatformPickerOpen = false
+                }
+            } label: {
+                Text("取消")
+                    .font(.system(size: 10.4, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.78))
+                    .padding(.horizontal, 9.5)
+                    .padding(.vertical, 4)
+                    .background(Color.white.opacity(0.10), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.65))
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                coordinator.setDisabledApps(draftDisabledApps)
+                withAnimation(.spring(response: 0.20, dampingFraction: 0.88)) {
+                    isPlatformPickerOpen = false
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 9.2, weight: .bold))
+                    Text(hasChanges ? "确认应用" : "完成")
+                        .font(.system(size: 10.4, weight: .semibold, design: .rounded))
+                }
+                .foregroundStyle(Color(red: 0.05, green: 0.14, blue: 0.10))
+                .padding(.horizontal, 10.5)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(IslandMood.done.accentColor))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 2)
     }
 
     private func tintColor(for app: AIApp) -> Color {

@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('islandAPI', {
   selectFilter: (filter) => ipcRenderer.send('island:select-filter', filter),
   toggleAppEnabled: (appId) => ipcRenderer.send('island:toggle-app-enabled', appId),
   enableAllApps: () => ipcRenderer.send('island:enable-all-apps'),
+  setDisabledApps: (disabledApps) => ipcRenderer.send('island:set-disabled-apps', Array.isArray(disabledApps) ? disabledApps : []),
   jumpToTask: (uniqueKey) => ipcRenderer.send('island:jump-task', uniqueKey),
   markRead: (uniqueKey) => ipcRenderer.send('island:mark-read', uniqueKey),
   markAllGreenRead: () => ipcRenderer.send('island:mark-all-green-read'),

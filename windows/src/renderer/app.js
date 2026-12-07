@@ -58,6 +58,7 @@
 
   let isPinnedOpen = false;
   let isPlatformPickerOpen = false;
+  let draftDisabledApps = new Set();
   let hoverOpenTimer = null;
   let hoverCloseTimer = null;
   let lastPokeTime = -100;
@@ -263,6 +264,14 @@
     return { isAll: false, enabledCount, total: apps.length, label: `${enabledCount}/${apps.length}` };
   }
 
+  function setsEqual(a, b) {
+    if (a.size !== b.size) return false;
+    for (const v of a) {
+      if (!b.has(v)) return false;
+    }
+    return true;
+  }
+
   function renderPlatformPopover() {
     if (!isPlatformPickerOpen || !state.isDrawerOpen) {
       platformBackdropEl.classList.add('hidden');
@@ -272,43 +281,121 @@
     platformPopoverEl.innerHTML = '';
 
     const apps = getSupportedApps();
-    const disabled = getDisabledSet();
-    const summary = getPlatformSummary();
+    const committedDisabled = getDisabledSet();
+    const draftEnabledCount = apps.filter((a) => !draftDisabledApps.has(a.id)).length;
+    const isDraftAll = draftDisabledApps.size === 0;
+    const isDraftNone = draftEnabledCount === 0;
+    const hasChanges = !setsEqual(draftDisabledApps, committedDisabled);
 
+    // Header: title + Select All / Clear All + Close X
     const header = document.createElement('div');
     header.className = 'platform-pop-header';
-    header.innerHTML = `<span>监控的 Agent 平台</span><span class="platform-pop-status">${summary.isAll ? '全量开启' : `已选 ${summary.enabledCount}/${summary.total}`}</span>`;
+
+    const titleSpan = document.createElement('span');
+    titleSpan.className = 'platform-pop-title';
+    titleSpan.textContent = '监控的 Agent 平台';
+    header.appendChild(titleSpan);
+
+    const quickGroup = document.createElement('div');
+    quickGroup.className = 'platform-pop-quick';
+
+    const selectAllBtn = document.createElement('button');
+    selectAllBtn.className = `pop-quick-btn${isDraftAll ? ' active-all' : ''}`;
+    selectAllBtn.textContent = '全选';
+    selectAllBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      draftDisabledApps = new Set();
+      renderPlatformPopover();
+    });
+    quickGroup.appendChild(selectAllBtn);
+
+    const clearAllBtn = document.createElement('button');
+    clearAllBtn.className = `pop-quick-btn${isDraftNone ? ' active-none' : ''}`;
+    clearAllBtn.textContent = '全不选';
+    clearAllBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      draftDisabledApps = new Set(apps.map((a) => a.id));
+      renderPlatformPopover();
+    });
+    quickGroup.appendChild(clearAllBtn);
+
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'pop-close-btn';
+    closeBtn.title = '关闭并返回（不保存未确认改动）';
+    closeBtn.textContent = '✕';
+    closeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      isPlatformPickerOpen = false;
+      renderUI();
+    });
+    quickGroup.appendChild(closeBtn);
+
+    header.appendChild(quickGroup);
     platformPopoverEl.appendChild(header);
 
-    const allRow = document.createElement('button');
-    allRow.className = `platform-pop-row all-row${summary.isAll ? ' checked' : ''}`;
-    allRow.innerHTML = `<span class="pop-check">${summary.isAll ? '✓' : ''}</span><span class="pop-label">全量平台（全部监控）</span><span class="pop-default-tag">默认</span>`;
-    allRow.addEventListener('click', (e) => {
-      e.stopPropagation();
-      isPinnedOpen = true;
-      api.enableAllApps();
-    });
-    platformPopoverEl.appendChild(allRow);
-
-    const sep = document.createElement('div');
-    sep.className = 'platform-pop-divider';
-    platformPopoverEl.appendChild(sep);
+    const sep1 = document.createElement('div');
+    sep1.className = 'platform-pop-divider';
+    platformPopoverEl.appendChild(sep1);
 
     const grid = document.createElement('div');
     grid.className = 'platform-pop-grid';
     for (const appInfo of apps) {
-      const enabled = !disabled.has(appInfo.id);
+      const enabled = !draftDisabledApps.has(appInfo.id);
       const row = document.createElement('button');
       row.className = `platform-pop-row${enabled ? ' checked' : ''}`;
       row.innerHTML = `<span class="pop-box" style="${enabled ? `background:${appInfo.color};border-color:${appInfo.color};color:#10141c` : ''}">${enabled ? '✓' : ''}</span><span class="pop-label">${appInfo.label}</span><span class="pop-dot" style="background:${appInfo.color};opacity:${enabled ? 0.92 : 0.25}"></span>`;
       row.addEventListener('click', (e) => {
         e.stopPropagation();
-        isPinnedOpen = true;
-        api.toggleAppEnabled(appInfo.id);
+        if (draftDisabledApps.has(appInfo.id)) draftDisabledApps.delete(appInfo.id);
+        else draftDisabledApps.add(appInfo.id);
+        renderPlatformPopover();
       });
       grid.appendChild(row);
     }
     platformPopoverEl.appendChild(grid);
+
+    const sep2 = document.createElement('div');
+    sep2.className = 'platform-pop-divider';
+    platformPopoverEl.appendChild(sep2);
+
+    // Footer: summary + Cancel + Confirm
+    const footer = document.createElement('div');
+    footer.className = 'platform-pop-footer';
+
+    const statusText = document.createElement('span');
+    statusText.className = `platform-pop-count${isDraftNone ? ' warn' : ''}`;
+    statusText.textContent = isDraftAll
+      ? `全量监控 (${apps.length}/${apps.length})`
+      : (isDraftNone ? '未选任何平台' : `已选 ${draftEnabledCount}/${apps.length}`);
+    footer.appendChild(statusText);
+
+    const actions = document.createElement('div');
+    actions.className = 'platform-pop-actions';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.className = 'pop-cancel-btn';
+    cancelBtn.textContent = '取消';
+    cancelBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      isPlatformPickerOpen = false;
+      renderUI();
+    });
+    actions.appendChild(cancelBtn);
+
+    const confirmBtn = document.createElement('button');
+    confirmBtn.className = 'pop-confirm-btn';
+    confirmBtn.textContent = hasChanges ? '✓ 确认应用' : '✓ 完成';
+    confirmBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      isPinnedOpen = true;
+      isPlatformPickerOpen = false;
+      api.setDisabledApps(Array.from(draftDisabledApps));
+      renderUI();
+    });
+    actions.appendChild(confirmBtn);
+
+    footer.appendChild(actions);
+    platformPopoverEl.appendChild(footer);
   }
 
   function renderFilters(counts) {
@@ -340,6 +427,9 @@
     platBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       isPinnedOpen = true;
+      if (!isPlatformPickerOpen) {
+        draftDisabledApps = getDisabledSet();
+      }
       isPlatformPickerOpen = !isPlatformPickerOpen;
       renderFilters(counts);
       renderPlatformPopover();

@@ -539,15 +539,15 @@ html, body {
 }
 
 .platform-popover {
-  width: 316px;
-  padding: 8.5px;
+  width: 318px;
+  padding: 9px;
   border-radius: 14px;
   background: #111622;
   border: 1px solid rgba(255, 255, 255, 0.24);
   box-shadow: 0 14px 32px rgba(0, 0, 0, 0.72);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
 }
 
 .platform-pop-grid {
@@ -560,15 +560,127 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 2px 6px 3px;
-  font-size: 10.5px;
-  font-weight: 600;
-  color: rgba(255, 255, 255, 0.66);
+  gap: 6px;
+  padding: 0 2px;
 }
 
-.platform-pop-status {
-  color: #8cb8ff;
+.platform-pop-title {
+  font-size: 10.6px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.82);
+  white-space: nowrap;
+}
+
+.platform-pop-quick {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.pop-quick-btn {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.10);
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 9.8px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.pop-quick-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+
+.pop-quick-btn.active-all {
+  background: rgba(56, 222, 143, 0.20);
+  border-color: rgba(56, 222, 143, 0.48);
+  color: #6ff2b2;
+}
+
+.pop-quick-btn.active-none {
+  background: rgba(255, 160, 64, 0.20);
+  border-color: rgba(255, 160, 64, 0.50);
+  color: #ffb86c;
+}
+
+.pop-close-btn {
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.10);
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 9.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.pop-close-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
+
+.platform-pop-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 1px 2px 0;
+}
+
+.platform-pop-count {
   font-size: 10px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.platform-pop-count.warn {
+  color: #ffb86c;
+}
+
+.platform-pop-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pop-cancel-btn {
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.10);
+  color: rgba(255, 255, 255, 0.80);
+  font-size: 10.4px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.pop-cancel-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+  color: #fff;
+}
+
+.pop-confirm-btn {
+  border: none;
+  background: #38de8f;
+  color: #0b2216;
+  font-size: 10.4px;
+  font-weight: 700;
+  padding: 4px 11px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: filter 0.14s ease;
+}
+
+.pop-confirm-btn:hover {
+  filter: brightness(1.08);
 }
 
 .platform-pop-divider {

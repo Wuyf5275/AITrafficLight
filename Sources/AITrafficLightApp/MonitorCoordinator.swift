@@ -198,6 +198,12 @@ public final class MonitorCoordinator: ObservableObject {
         persistDisabledApps()
     }
 
+    public func setDisabledApps(_ newDisabled: Set<AIApp>) {
+        guard newDisabled != disabledApps else { return }
+        disabledApps = newDisabled
+        persistDisabledApps()
+    }
+
     private func persistDisabledApps() {
         UserDefaults.standard.set(disabledApps.map(\.rawValue).sorted(), forKey: Self.disabledAppsDefaultsKey)
         stateEpoch &+= 1

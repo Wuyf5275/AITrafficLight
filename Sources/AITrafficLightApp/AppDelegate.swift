@@ -235,6 +235,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         )
         allPlatformsItem.target = self
         platformSubmenu.addItem(allPlatformsItem)
+
+        let nonePlatformsItem = NSMenuItem(
+            title: coordinator.enabledApps.isEmpty ? "✓ 全不选（暂停监控）" : "全不选（暂停监控）",
+            action: #selector(disableAllPlatformsMenuAction),
+            keyEquivalent: ""
+        )
+        nonePlatformsItem.target = self
+        platformSubmenu.addItem(nonePlatformsItem)
         platformSubmenu.addItem(.separator())
 
         for app in AIApp.allCases {
@@ -780,6 +788,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func enableAllPlatformsMenuAction() {
         coordinator.enableAllApps()
+    }
+
+    @objc private func disableAllPlatformsMenuAction() {
+        coordinator.setDisabledApps(Set(AIApp.allCases))
     }
 
     @objc private func togglePlatformMenuAction(_ sender: NSMenuItem) {
