@@ -156,11 +156,21 @@ class StateStore {
 
   _pruneOld(now) {
     const cutoff = now.getTime() / 1000 - 30 * 24 * 3600;
+    let prunedAny = false;
     for (const [k, v] of Object.entries(this.state.acknowledgedCompletedStamps)) {
-      if (v <= cutoff) delete this.state.acknowledgedCompletedStamps[k];
+      if (v <= cutoff) {
+        delete this.state.acknowledgedCompletedStamps[k];
+        prunedAny = true;
+      }
     }
     for (const [k, v] of Object.entries(this.state.dismissedRedStamps)) {
-      if (v <= cutoff) delete this.state.dismissedRedStamps[k];
+      if (v <= cutoff) {
+        delete this.state.dismissedRedStamps[k];
+        prunedAny = true;
+      }
+    }
+    if (prunedAny && cutoff > this.state.baselineTimestamp) {
+      this.state.baselineTimestamp = cutoff;
     }
   }
 

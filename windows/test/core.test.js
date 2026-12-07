@@ -565,3 +565,161 @@ test('dockLayout supports top-left/center/right, left/right side edges, floating
     assert.equal(getActiveDockPresetId(patch), presetId);
   }
 });
+
+test('Windows hardening: Antigravity raw_summary subagent bubbling & 30s cache TTL', () => {
+  const makeProto = (field8Text) => {
+    const chunks = [Buffer.from([0x0a, 0x04]), Buffer.from('Test', 'utf8'), Buffer.from([0x10, 0x03])];
+    if (field8Text) {
+      const payload = Buffer.from(field8Text, 'utf8');
+      chunks.push(Buffer.from([0x42, payload.length]), payload);
+    }
+    return Buffer.concat(chunks);
+  };
+
+  const noWait = makeProto(null);
+  const browserWait = makeProto('call_1 webview_browser zhihu.com');
+  const cmdWait = makeProto('run_command ls -la');
+  assert.equal(AntigravityMonitor.waitingReasonFromRawSummary(noWait), null);
+  assert.equal(AntigravityMonitor.waitingReasonFromRawSummary(browserWait), '等待你审批浏览器操作');
+  assert.equal(AntigravityMonitor.waitingReasonFromRawSummary(cmdWait), '等待你审批命令执行');
+
+  const dir = makeTempDir();
+  try {
+    const dbPath = path.join(dir, 'conversation_summaries.db');
+    const db = new DatabaseSync(dbPath);
+    db.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id TEXT PRIMARY KEY,
+        title TEXT,
+        preview TEXT,
+        status TEXT,
+        not_fully_idle INTEGER,
+        killed INTEGER,
+        last_modified_time TEXT,
+        last_user_input_time TEXT,
+        parent_conversation_id TEXT,
+        step_count INTEGER,
+        raw_summary BLOB
+      );
+    `);
+    const ins = db.prepare(`
+      INSERT INTO conversation_summaries
+      (conversation_id, title, preview, status, not_fully_idle, killed, last_modified_time, last_user_input_time, parent_conversation_id, step_count, raw_summary)
+      VALUES (?, ?, ?, ?, ?, 0, '2026-12-07T10:00:00Z', '2026-12-07T09:59:00Z', ?, 10, ?)
+    `);
+    ins.run('parent-conv', '审批测试任务', '', 'CASCADE_RUN_STATUS_IDLE', 1, '', noWait);
+    ins.run('child-subagent', '', '', 'CASCADE_RUN_STATUS_RUNNING', 1, 'parent-conv', browserWait);
+    db.close();
+
+    const mon = new AntigravityMonitor({ baseDirectory: dir, cacheTTLMs: 30_000 });
+    const t0 = new Date('2026-12-07T10:00:10Z');
+    const observed = mon.poll(t0);
+    assert.equal(observed.length, 1);
+    assert.equal(observed[0].rawStatus.kind, 'needsInput');
+    assert.equal(observed[0].rawStatus.reason, '等待你审批浏览器操作');
+
+    // Remove DB -> within 30s TTL keeps cached result; after 30s TTL returns []
+    fs.unlinkSync(dbPath);
+    assert.equal(mon.poll(new Date(t0.getTime() + 15_000)).length, 1);
+    assert.equal(mon.poll(new Date(t0.getTime() + 31_000)).length, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Windows hardening: ClaudeHook BOM/backup/full-events/script-cleanup, Claude idle_prompt filter, 24MB LRU & StateStore prune baseline', () => {
+  const dir = makeTempDir();
+  try {
+    // 1. ClaudeHookManager BOM + backup + fail-closed invalid hooks + all-event isInstalled + script cleanup
+    const settingsPath = path.join(dir, 'settings.json');
+    const supportDir = path.join(dir, 'support');
+    const bomJSON = Buffer.concat([
+      Buffer.from([0xef, 0xbb, 0xbf]),
+      Buffer.from(JSON.stringify({ permissions: { deny: ['Read(.env)'] } }, null, 2), 'utf8'),
+    ]);
+    fs.writeFileSync(settingsPath, bomJSON);
+
+    const mgr = new ClaudeHookManager({ settingsPath, supportDirectory: supportDir, platform: 'win32' });
+    mgr.install();
+    assert.equal(mgr.isInstalled(), true);
+    assert.ok(fs.existsSync(mgr.backupSettingsPath));
+    assert.ok(fs.existsSync(mgr.reporterScriptPath));
+
+    // Removing one hook event must cause isInstalled() === false
+    const partial = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+    delete partial.hooks.PostToolUse;
+    fs.writeFileSync(settingsPath, JSON.stringify(partial, null, 2), 'utf8');
+    assert.equal(mgr.isInstalled(), false);
+
+    // Reinstall & uninstall cleans up reporter script and keeps permissions.deny
+    mgr.install();
+    assert.equal(mgr.isInstalled(), true);
+    mgr.uninstall();
+    assert.equal(mgr.isInstalled(), false);
+    assert.equal(fs.existsSync(mgr.reporterScriptPath), false);
+    const afterUn = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+    assert.deepEqual(afterUn.permissions.deny, ['Read(.env)']);
+
+    // Invalid hooks structure must throw without overwriting settings.json
+    const badSchema = JSON.stringify({ hooks: 'bad', keep: true });
+    fs.writeFileSync(settingsPath, badSchema, 'utf8');
+    assert.throws(() => mgr.install());
+    assert.equal(fs.readFileSync(settingsPath, 'utf8'), badSchema);
+
+    // 2. ClaudeMonitor filters idle_prompt and keeps Stop green
+    const now = new Date(2_000_000_000 * 1000);
+    const idleEv = { ts: now.getTime() / 1000, event: 'Notification', sessionId: 's-idle', cwd: 'C:\\p', notificationType: 'idle_prompt', toolName: '' };
+    assert.equal(ClaudeMonitor.statusFromHookEvent(idleEv, now).status.kind, 'idle');
+
+    const claudeDir = path.join(dir, 'claude');
+    const projDir = path.join(claudeDir, 'projects', '-tmp-p');
+    fs.mkdirSync(projDir, { recursive: true });
+    const sid = '11111111-1111-1111-1111-111111111111';
+    fs.writeFileSync(
+      path.join(projDir, `${sid}.jsonl`),
+      JSON.stringify({ type: 'assistant', timestamp: '2026-12-04T05:00:00Z', message: { stop_reason: 'end_turn', content: [{ type: 'text', text: 'Done' }] } }) + '\n',
+      'utf8'
+    );
+    const eventsPath = path.join(dir, 'hooks.jsonl');
+    const stopTs = now.getTime() / 1000 - 5;
+    const notifTs = now.getTime() / 1000 - 2;
+    fs.writeFileSync(
+      eventsPath,
+      [
+        JSON.stringify({ ts: stopTs, event: 'Stop', session_id: sid, cwd: 'C:\\p', notification_type: '', tool_name: '' }),
+        JSON.stringify({ ts: notifTs, event: 'Notification', session_id: sid, cwd: 'C:\\p', notification_type: 'idle_prompt', tool_name: '' }),
+      ].join('\n') + '\n',
+      'utf8'
+    );
+    const claudeObs = new ClaudeMonitor({ claudeDirectory: claudeDir, hookEventsPath: eventsPath }).poll(now);
+    assert.equal(claudeObs.length, 1);
+    assert.equal(claudeObs[0].rawStatus.kind, 'completed');
+
+    // 3. TailFileReader byte-bounded LRU stays <= maxCachedBytes
+    const smallReader = new TailFileReader(8, 2048);
+    for (let i = 0; i < 6; i += 1) {
+      const f = path.join(dir, `lru_${i}.txt`);
+      fs.writeFileSync(f, 'A'.repeat(800) + '\n', 'utf8');
+      smallReader.readTailLines(f, 2048);
+    }
+    assert.ok(smallReader.currentCachedBytes <= 2048);
+
+    // 4. StateStore 30-day pruning advances baselineTimestamp so old read task never resurrects
+    const t0 = new Date(1_700_000_000 * 1000);
+    const store = new StateStore(path.join(dir, 'prune-state.json'), t0);
+    const oldStamp = t0.getTime() / 1000 + 100;
+    const oldObs = { app: 'codex', conversationId: 'old-read', title: 'Old', subtitle: '', rawStatus: { kind: 'completed', stamp: oldStamp }, updatedAt: new Date(oldStamp * 1000) };
+    const first = store.reconcile([oldObs]);
+    assert.equal(first.length, 1);
+    store.markRead(first[0], new Date((oldStamp + 10) * 1000));
+
+    const fortyDaysLater = new Date(t0.getTime() + 40 * 24 * 3600 * 1000);
+    const newObs = { app: 'codex', conversationId: 'new-read', title: 'New', subtitle: '', rawStatus: { kind: 'completed', stamp: fortyDaysLater.getTime() / 1000 }, updatedAt: fortyDaysLater };
+    const second = store.reconcile([oldObs, newObs]);
+    assert.equal(second.length, 1);
+    store.markRead(second[0], fortyDaysLater);
+    assert.equal(store.reconcile([oldObs]).length, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

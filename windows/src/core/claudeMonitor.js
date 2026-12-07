@@ -144,6 +144,13 @@ class ClaudeMonitor {
         notificationType: ev.notification_type || ev.notificationType || '',
         toolName: ev.tool_name || ev.toolName || '',
       };
+      // Ignore idle_prompt and generic non-actionable Notifications so they never
+      // overwrite a completed Stop event or falsely raise a Red alert.
+      if (normalized.event === 'Notification') {
+        if (normalized.notificationType !== 'permission_prompt' && normalized.notificationType !== 'elicitation_dialog') {
+          continue;
+        }
+      }
       const existing = map.get(sid);
       if (!existing || normalized.ts >= existing.ts) {
         map.set(sid, normalized);
@@ -162,10 +169,10 @@ class ClaudeMonitor {
       }
       case 'Notification': {
         const nType = hook.notificationType || '';
-        if (nType === 'permission_prompt' || nType === 'elicitation_dialog' || nType === 'idle_prompt') {
+        if (nType === 'permission_prompt' || nType === 'elicitation_dialog') {
           const reason = nType === 'permission_prompt'
             ? '等待权限审批'
-            : (nType === 'elicitation_dialog' ? '等待你选择/输入' : '等待你的输入');
+            : '等待你选择/输入';
           return { status: { kind: 'needsInput', reason, stamp: hook.ts }, subtitle: reason };
         }
         return { status: { kind: 'idle', stamp: hook.ts }, subtitle: '' };

@@ -36,6 +36,10 @@ class ClaudeHookManager {
     return path.join(this.supportDirectory, this.marker);
   }
 
+  get backupSettingsPath() {
+    return path.join(this.supportDirectory, 'settings.json.backup');
+  }
+
   get hookCommand() {
     if (this.platform === 'win32') {
       return `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${this.reporterScriptPath}"`;
@@ -43,55 +47,73 @@ class ClaudeHookManager {
     return `"${this.reporterScriptPath}"`;
   }
 
+  static stripUTF8BOM(text) {
+    if (typeof text === 'string' && text.charCodeAt(0) === 0xfeff) {
+      return text.slice(1);
+    }
+    return text;
+  }
+
   isInstalled() {
     if (!fs.existsSync(this.settingsPath)) return false;
     try {
-      const root = JSON.parse(fs.readFileSync(this.settingsPath, 'utf8'));
-      const hooks = root && typeof root === 'object' ? root.hooks : null;
-      if (!hooks || typeof hooks !== 'object') return false;
-      for (const groups of Object.values(hooks)) {
-        if (!Array.isArray(groups)) continue;
-        for (const group of groups) {
+      const raw = ClaudeHookManager.stripUTF8BOM(fs.readFileSync(this.settingsPath, 'utf8'));
+      const root = JSON.parse(raw);
+      const hooks = root && typeof root === 'object' && !Array.isArray(root) ? root.hooks : null;
+      if (!hooks || typeof hooks !== 'object' || Array.isArray(hooks)) return false;
+      for (const eventName of HOOK_EVENTS) {
+        const groups = hooks[eventName];
+        if (!Array.isArray(groups)) return false;
+        const hasMarker = groups.some((group) => {
           const inner = group && Array.isArray(group.hooks) ? group.hooks : [];
-          for (const item of inner) {
-            if (item && typeof item.command === 'string' && item.command.includes(this.marker)) {
-              return true;
-            }
-          }
-        }
+          return inner.some((item) => item && typeof item.command === 'string' && item.command.includes(this.marker));
+        });
+        if (!hasMarker) return false;
       }
+      return true;
     } catch {
       return false;
     }
-    return false;
+  }
+
+  _loadExistingSettingsForMutation() {
+    if (!fs.existsSync(this.settingsPath)) {
+      return { root: {}, existed: false, rawBuffer: null };
+    }
+    const rawBuffer = fs.readFileSync(this.settingsPath);
+    const cleaned = ClaudeHookManager.stripUTF8BOM(rawBuffer.toString('utf8'));
+    if (cleaned.trim().length === 0) {
+      return { root: {}, existed: true, rawBuffer };
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(cleaned);
+    } catch (err) {
+      throw new Error(`现有 Claude 配置文件 ${this.settingsPath} 不是合法 JSON，已中止写入以防覆盖原有配置：${err.message}`);
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error(`现有 Claude 配置文件 ${this.settingsPath} 根节点不是 JSON 对象，已中止写入。`);
+    }
+    return { root: parsed, existed: true, rawBuffer };
   }
 
   install() {
     fs.mkdirSync(this.supportDirectory, { recursive: true });
-    this._writeReporterScript();
+    const loaded = this._loadExistingSettingsForMutation();
+    const root = { ...loaded.root };
 
-    let root = {};
-    if (fs.existsSync(this.settingsPath)) {
-      const raw = fs.readFileSync(this.settingsPath, 'utf8');
-      if (raw.trim().length > 0) {
-        let parsed;
-        try {
-          parsed = JSON.parse(raw);
-        } catch (err) {
-          throw new Error(`现有 Claude 配置文件 ${this.settingsPath} 不是合法 JSON，已中止写入以防覆盖原有配置：${err.message}`);
-        }
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          throw new Error(`现有 Claude 配置文件 ${this.settingsPath} 根节点不是 JSON 对象，已中止写入。`);
-        }
-        root = parsed;
+    let hooks = {};
+    if (root.hooks !== undefined) {
+      if (!root.hooks || typeof root.hooks !== 'object' || Array.isArray(root.hooks)) {
+        throw new Error(`现有 Claude 配置文件 ${this.settingsPath} 中 hooks 字段不是 JSON 对象，已中止写入。`);
       }
+      hooks = { ...root.hooks };
     }
 
-    const hooks = (root.hooks && typeof root.hooks === 'object' && !Array.isArray(root.hooks))
-      ? { ...root.hooks }
-      : {};
-
     for (const eventName of HOOK_EVENTS) {
+      if (hooks[eventName] !== undefined && !Array.isArray(hooks[eventName])) {
+        throw new Error(`现有 Claude 配置文件 ${this.settingsPath} 中 hooks.${eventName} 不是数组，已中止写入。`);
+      }
       const groups = Array.isArray(hooks[eventName]) ? [...hooks[eventName]] : [];
       const present = groups.some((group) => {
         const inner = group && Array.isArray(group.hooks) ? group.hooks : [];
@@ -112,20 +134,28 @@ class ClaudeHookManager {
     }
 
     root.hooks = hooks;
+    this._writeReporterScript();
+    if (loaded.existed && loaded.rawBuffer) {
+      this._writeBufferAtomically(this.backupSettingsPath, loaded.rawBuffer);
+    }
     this._writeSettingsJSON(root);
   }
 
   uninstall() {
-    if (!fs.existsSync(this.settingsPath)) return;
-    const raw = fs.readFileSync(this.settingsPath, 'utf8');
-    if (!raw.trim()) return;
-    let root;
-    try {
-      root = JSON.parse(raw);
-    } catch {
+    if (!fs.existsSync(this.settingsPath)) {
+      try { fs.rmSync(this.reporterScriptPath, { force: true }); } catch {}
       return;
     }
-    if (!root || typeof root !== 'object' || !root.hooks || typeof root.hooks !== 'object') return;
+    fs.mkdirSync(this.supportDirectory, { recursive: true });
+    const loaded = this._loadExistingSettingsForMutation();
+    const root = { ...loaded.root };
+    if (root.hooks === undefined) {
+      try { fs.rmSync(this.reporterScriptPath, { force: true }); } catch {}
+      return;
+    }
+    if (!root.hooks || typeof root.hooks !== 'object' || Array.isArray(root.hooks)) {
+      throw new Error(`现有 Claude 配置文件 ${this.settingsPath} 中 hooks 字段不是 JSON 对象，已中止写入。`);
+    }
 
     const hooks = { ...root.hooks };
     for (const eventName of Object.keys(hooks)) {
@@ -155,7 +185,11 @@ class ClaudeHookManager {
     } else {
       root.hooks = hooks;
     }
+    if (loaded.existed && loaded.rawBuffer) {
+      this._writeBufferAtomically(this.backupSettingsPath, loaded.rawBuffer);
+    }
     this._writeSettingsJSON(root);
+    try { fs.rmSync(this.reporterScriptPath, { force: true }); } catch {}
   }
 
   _writeReporterScript() {
@@ -202,7 +236,7 @@ class ClaudeHookManager {
 set -u
 EVENTS_FILE='${escaped}'
 mkdir -p "$(dirname "$EVENTS_FILE")"
-/usr/bin/python3 -c '
+/usr/bin/python3 -I -c '
 import json, os, sys, time
 raw = sys.stdin.read()
 if not raw.strip():
@@ -238,11 +272,17 @@ if out["session_id"]:
     fs.writeFileSync(this.reporterScriptPath, shScript, { encoding: 'utf8', mode: 0o755 });
   }
 
+  _writeBufferAtomically(targetPath, buf) {
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+    const tmp = `${targetPath}.tmp.${process.pid}`;
+    const opts = this.platform === 'win32' ? undefined : { mode: 0o600 };
+    fs.writeFileSync(tmp, buf, opts);
+    fs.renameSync(tmp, targetPath);
+  }
+
   _writeSettingsJSON(root) {
-    fs.mkdirSync(path.dirname(this.settingsPath), { recursive: true });
-    const tmp = `${this.settingsPath}.tmp.${process.pid}`;
-    fs.writeFileSync(tmp, JSON.stringify(root, null, 2) + '\n', 'utf8');
-    fs.renameSync(tmp, this.settingsPath);
+    const content = Buffer.from(JSON.stringify(root, null, 2) + '\n', 'utf8');
+    this._writeBufferAtomically(this.settingsPath, content);
   }
 }
 

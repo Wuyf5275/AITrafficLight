@@ -12,11 +12,14 @@ class CodexMonitor {
     baseDirectory = path.join(os.homedir(), '.codex'),
     sqliteReader = new SQLiteReader(),
     tailReader = new TailFileReader(),
+    cacheTTLMs = 30_000,
   } = {}) {
     this.baseDirectory = baseDirectory;
     this.sqliteReader = sqliteReader;
     this.tailReader = tailReader;
+    this.cacheTTLMs = cacheTTLMs;
     this.lastSuccessfulResults = [];
+    this.lastSuccessfulAtMs = null;
   }
 
   poll(now = new Date()) {
@@ -54,7 +57,8 @@ class CodexMonitor {
     const rows = this.sqliteReader.queryOptional(dbPath, sql)
       ?? this.sqliteReader.queryOptional(dbPath, fallbackSQL);
     if (!rows) {
-      return this.lastSuccessfulResults;
+      const isFresh = this.lastSuccessfulAtMs !== null && (now.getTime() - this.lastSuccessfulAtMs) <= this.cacheTTLMs;
+      return isFresh ? this.lastSuccessfulResults : [];
     }
 
     const nowSec = now.getTime() / 1000;
@@ -108,6 +112,7 @@ class CodexMonitor {
     }
 
     this.lastSuccessfulResults = results;
+    this.lastSuccessfulAtMs = now.getTime();
     return results;
   }
 

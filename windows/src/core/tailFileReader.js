@@ -3,16 +3,64 @@
 const fs = require('node:fs');
 
 class TailFileReader {
-  constructor(maxCachedFiles = 200) {
+  constructor(maxCachedFiles = 128, maxCachedBytes = 24 * 1024 * 1024) {
     this.cache = new Map();
-    this.maxCachedFiles = maxCachedFiles;
+    this.maxCachedFiles = Math.max(1, maxCachedFiles);
+    this.maxCachedBytes = Math.max(1024, maxCachedBytes);
+    this.totalCachedBytes = 0;
+    this.accessCounter = 0;
   }
 
-  _setCache(key, value) {
-    if (this.cache.size >= this.maxCachedFiles) {
-      this.cache.clear();
+  get currentCachedBytes() {
+    return this.totalCachedBytes;
+  }
+
+  _getCache(key) {
+    const entry = this.cache.get(key);
+    if (!entry) return null;
+    this.accessCounter += 1;
+    entry.lastAccessTick = this.accessCounter;
+    return entry.lines;
+  }
+
+  _setCache(key, lines, estimatedBytes) {
+    const entryBytes = Math.max(0, Number(estimatedBytes) || 0);
+    if (entryBytes > Math.floor(this.maxCachedBytes / 2)) {
+      return;
     }
-    this.cache.set(key, value);
+
+    const existing = this.cache.get(key);
+    if (existing) {
+      this.totalCachedBytes = Math.max(0, this.totalCachedBytes - existing.estimatedBytes);
+      this.cache.delete(key);
+    }
+
+    while (
+      (this.totalCachedBytes + entryBytes > this.maxCachedBytes || this.cache.size >= this.maxCachedFiles)
+      && this.cache.size > 0
+    ) {
+      let victimKey = null;
+      let victimTick = Infinity;
+      let victimBytes = 0;
+      for (const [k, v] of this.cache.entries()) {
+        if (v.lastAccessTick < victimTick) {
+          victimTick = v.lastAccessTick;
+          victimKey = k;
+          victimBytes = v.estimatedBytes;
+        }
+      }
+      if (victimKey === null) break;
+      this.totalCachedBytes = Math.max(0, this.totalCachedBytes - victimBytes);
+      this.cache.delete(victimKey);
+    }
+
+    this.accessCounter += 1;
+    this.cache.set(key, {
+      lines,
+      estimatedBytes: entryBytes,
+      lastAccessTick: this.accessCounter,
+    });
+    this.totalCachedBytes += entryBytes;
   }
 
   readTailLines(filePath, maxBytes = 65536) {
@@ -57,13 +105,13 @@ class TailFileReader {
   _readTailWithStat(filePath, mtime, size, maxBytes) {
     const effectiveMax = Math.min(maxBytes, Math.max(size, 1));
     const key = `T|${filePath}|${mtime}|${size}|${effectiveMax}`;
-    const cached = this.cache.get(key);
+    const cached = this._getCache(key);
     if (cached) return { lines: cached, mtime };
 
     const offset = size > maxBytes ? size - maxBytes : 0;
     const length = size - offset;
     if (length <= 0) {
-      this._setCache(key, []);
+      this._setCache(key, [], 0);
       return { lines: [], mtime };
     }
 
@@ -96,7 +144,7 @@ class TailFileReader {
 
     const text = slice.toString('utf8');
     const lines = text.split(/\r?\n/).filter((l) => l.length > 0);
-    this._setCache(key, lines);
+    this._setCache(key, lines, slice.length);
     return { lines, mtime };
   }
 
@@ -111,12 +159,12 @@ class TailFileReader {
     const size = stat.size;
     const cap = Math.max(1, maxBytes);
     const key = `H|${filePath}|${mtime}|${size}|${Math.min(cap, Math.max(size, 1))}`;
-    const cached = this.cache.get(key);
+    const cached = this._getCache(key);
     if (cached) return cached;
 
     const length = Math.min(size, cap);
     if (length <= 0) {
-      this._setCache(key, []);
+      this._setCache(key, [], 0);
       return [];
     }
 
@@ -140,12 +188,14 @@ class TailFileReader {
       const lastNL = buf.lastIndexOf(0x0a);
       if (lastNL !== -1) {
         slice = buf.subarray(0, lastNL);
+      } else {
+        slice = Buffer.alloc(0);
       }
     }
 
     const text = slice.toString('utf8');
     const lines = text.split(/\r?\n/).filter((l) => l.length > 0);
-    this._setCache(key, lines);
+    this._setCache(key, lines, slice.length);
     return lines;
   }
 }
