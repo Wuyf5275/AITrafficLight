@@ -1,0 +1,29 @@
+'use strict';
+
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('islandAPI', {
+  getInitialState: () => ipcRenderer.invoke('island:get-state'),
+  setMouseInteractive: (interactive) => ipcRenderer.send('island:set-mouse-interactive', Boolean(interactive)),
+  setDrawerOpen: (open, filter, pinned = false) => ipcRenderer.send('island:set-drawer-open', { open: Boolean(open), filter, pinned: Boolean(pinned) }),
+  selectTheme: (theme) => ipcRenderer.send('island:select-theme', theme),
+  selectFilter: (filter) => ipcRenderer.send('island:select-filter', filter),
+  jumpToTask: (uniqueKey) => ipcRenderer.send('island:jump-task', uniqueKey),
+  markRead: (uniqueKey) => ipcRenderer.send('island:mark-read', uniqueKey),
+  markAllGreenRead: () => ipcRenderer.send('island:mark-all-green-read'),
+  refreshNow: () => ipcRenderer.send('island:refresh-now'),
+  toggleClaudeHook: () => ipcRenderer.invoke('island:toggle-claude-hook'),
+  cycleDockMode: () => ipcRenderer.send('island:cycle-dock-mode'),
+  toggleHoverExpand: () => ipcRenderer.send('island:toggle-hover-expand'),
+  toggleAutoReadGreen: () => ipcRenderer.send('island:toggle-auto-read-green'),
+  resetFloatingPosition: () => ipcRenderer.send('island:reset-floating-position'),
+  pokeCompanion: () => ipcRenderer.send('island:poke'),
+  startDrag: (screenX, screenY) => ipcRenderer.send('island:drag-start', { screenX, screenY }),
+  moveDrag: (screenX, screenY) => ipcRenderer.send('island:drag-move', { screenX, screenY }),
+  endDrag: () => ipcRenderer.send('island:drag-end'),
+  onStateUpdate: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('island:state', handler);
+    return () => ipcRenderer.removeListener('island:state', handler);
+  },
+});

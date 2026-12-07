@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI 灵动岛</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <canvas id="excursion-canvas"></canvas>
+
+  <div id="stage-root">
+    <div id="island-shell" class="island-shell compact mode-topIsland mood-idle">
+      <!-- Compact Bar -->
+      <div id="compact-bar" class="compact-bar">
+        <button id="compact-pet-btn" class="compact-pet-btn" title="展开 AI 灵动岛">
+          <canvas id="compact-canvas"></canvas>
+        </button>
+
+        <div class="traffic-capsule" id="traffic-capsule">
+          <button class="traffic-dot red" data-filter="red" title="待处理"></button>
+          <button class="traffic-dot yellow" data-filter="yellow" title="进行中"></button>
+          <button class="traffic-dot green" data-filter="green" title="已完成"></button>
+        </div>
+      </div>
+
+      <!-- Expanded Drawer -->
+      <div id="expanded-content" class="expanded-content hidden">
+        <div class="top-brand-row">
+          <div class="brand-left">
+            <span id="brand-dot" class="brand-dot"></span>
+            <span>AI 灵动岛</span>
+          </div>
+          <span id="brand-theme-tag" class="brand-theme-tag">多多</span>
+        </div>
+
+        <div class="hero-row">
+          <button id="hero-avatar-btn" class="hero-avatar-btn" title="点一点互动～">
+            <canvas id="hero-canvas"></canvas>
+          </button>
+          <div class="hero-text">
+            <div id="hero-headline" class="hero-headline">多多揣手打盹中 zZz</div>
+            <div id="hero-subtitle" class="hero-subtitle">点我摸摸头 · 支持 Gemini / Codex / Claude</div>
+          </div>
+          <button id="collapse-btn" class="collapse-btn" title="收起 (Esc)">⌃</button>
+        </div>
+
+        <div id="theme-strip" class="theme-strip"></div>
+
+        <div id="filter-row" class="filter-row"></div>
+
+        <div class="divider"></div>
+
+        <div id="task-viewport" class="task-viewport"></div>
+
+        <div class="divider"></div>
+
+        <div class="footer-row">
+          <button id="hook-btn" class="foot-pill" title="安装或移除 Claude Code 实时审批 Hook">
+            <span id="hook-dot" class="foot-dot"></span>
+            <span id="hook-label">开 Claude Hook</span>
+          </button>
+          <button id="autoread-btn" class="foot-pill" title="切回对应 AI 应用看完后自动消除绿灯">
+            <span id="autoread-dot" class="foot-dot"></span>
+            <span>自动已读</span>
+          </button>
+          <div class="foot-spacer"></div>
+          <button id="dock-btn" class="foot-pill" title="切换顶置灵动岛 / 自由悬浮岛">顶置岛</button>
+          <button id="hover-btn" class="foot-icon-btn" title="切换鼠标滑入自动展开">↖</button>
+          <button id="refresh-btn" class="foot-icon-btn" title="立即刷新">↻</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="./themes.js"></script>
+  <script src="./companionCanvas.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,530 @@
+'use strict';
+
+(function () {
+  const api = window.islandAPI;
+  const shellEl = document.getElementById('island-shell');
+  const compactBarEl = document.getElementById('compact-bar');
+  const expandedContentEl = document.getElementById('expanded-content');
+  const compactPetBtn = document.getElementById('compact-pet-btn');
+  const compactCanvas = document.getElementById('compact-canvas');
+  const heroCanvas = document.getElementById('hero-canvas');
+  const excursionCanvas = document.getElementById('excursion-canvas');
+  const heroAvatarBtn = document.getElementById('hero-avatar-btn');
+  const heroHeadlineEl = document.getElementById('hero-headline');
+  const heroSubtitleEl = document.getElementById('hero-subtitle');
+  const brandDotEl = document.getElementById('brand-dot');
+  const brandThemeTagEl = document.getElementById('brand-theme-tag');
+  const collapseBtn = document.getElementById('collapse-btn');
+  const themeStripEl = document.getElementById('theme-strip');
+  const filterRowEl = document.getElementById('filter-row');
+  const taskViewportEl = document.getElementById('task-viewport');
+  const hookBtn = document.getElementById('hook-btn');
+  const hookDot = document.getElementById('hook-dot');
+  const hookLabel = document.getElementById('hook-label');
+  const autoreadBtn = document.getElementById('autoread-btn');
+  const autoreadDot = document.getElementById('autoread-dot');
+  const dockBtn = document.getElementById('dock-btn');
+  const hoverBtn = document.getElementById('hover-btn');
+  const refreshBtn = document.getElementById('refresh-btn');
+  const trafficDots = Array.from(document.querySelectorAll('.traffic-dot'));
+
+  let state = {
+    tasks: [],
+    selectedFilter: 'all',
+    isDrawerOpen: false,
+    isIslandVisible: true,
+    isClaudeHookInstalled: false,
+    previewMoodOverride: null,
+    pokeNonce: 0,
+    jumpedTaskKey: null,
+    theme: 'minimalCat',
+    dockMode: 'topIsland',
+    hoverToExpand: true,
+    autoReadGreen: true,
+  };
+
+  let isPinnedOpen = false;
+  let hoverOpenTimer = null;
+  let hoverCloseTimer = null;
+  let lastPokeTime = -100;
+  let lastArrivalTime = -100;
+  let wasUrgentRecall = false;
+  let prevMood = 'idle';
+  let pokeToast = null;
+  let pokeToastTimer = null;
+  let rafId = null;
+  let lastFrameMs = 0;
+
+  // Drag tracking for floating mode
+  let dragCandidate = null;
+  let didDragMove = false;
+
+  // Click-through hit testing: only capture mouse when inside .island-shell
+  let lastInteractive = false;
+  function updateHitTest(clientX, clientY) {
+    if (dragCandidate) {
+      if (!lastInteractive) {
+        lastInteractive = true;
+        api.setMouseInteractive(true);
+      }
+      return;
+    }
+    const r = shellEl.getBoundingClientRect();
+    const pad = 4;
+    const inside = clientX >= r.left - pad && clientX <= r.right + pad
+      && clientY >= r.top - pad && clientY <= r.bottom + pad;
+    if (inside !== lastInteractive) {
+      lastInteractive = inside;
+      api.setMouseInteractive(inside);
+    }
+  }
+
+  window.addEventListener('mousemove', (e) => {
+    updateHitTest(e.clientX, e.clientY);
+    if (dragCandidate) {
+      const dx = e.screenX - dragCandidate.startScreenX;
+      const dy = e.screenY - dragCandidate.startScreenY;
+      if (!didDragMove && Math.hypot(dx, dy) > 4) {
+        didDragMove = true;
+        shellEl.classList.add('dragging');
+        api.startDrag(dragCandidate.startScreenX, dragCandidate.startScreenY);
+      }
+      if (didDragMove) {
+        api.moveDrag(e.screenX, e.screenY);
+      }
+    }
+  });
+
+  window.addEventListener('mouseup', () => {
+    if (dragCandidate) {
+      if (didDragMove) {
+        api.endDrag();
+        shellEl.classList.remove('dragging');
+        setTimeout(() => { didDragMove = false; }, 50);
+      }
+      dragCandidate = null;
+    }
+  });
+
+  shellEl.addEventListener('mousedown', (e) => {
+    if (state.dockMode === 'floating' && !state.isDrawerOpen && e.button === 0) {
+      dragCandidate = { startScreenX: e.screenX, startScreenY: e.screenY };
+      didDragMove = false;
+    }
+  });
+
+  shellEl.addEventListener('mouseenter', () => {
+    clearTimeout(hoverCloseTimer);
+    hoverCloseTimer = null;
+    if (state.hoverToExpand && !state.isDrawerOpen && !dragCandidate) {
+      clearTimeout(hoverOpenTimer);
+      hoverOpenTimer = setTimeout(() => {
+        if (!state.isDrawerOpen && !dragCandidate) {
+          isPinnedOpen = false;
+          api.setDrawerOpen(true);
+        }
+      }, 240);
+    }
+  });
+
+  shellEl.addEventListener('mouseleave', () => {
+    clearTimeout(hoverOpenTimer);
+    hoverOpenTimer = null;
+    if (state.isDrawerOpen && !isPinnedOpen) {
+      clearTimeout(hoverCloseTimer);
+      hoverCloseTimer = setTimeout(() => {
+        if (state.isDrawerOpen && !isPinnedOpen) {
+          api.setDrawerOpen(false);
+        }
+      }, 340);
+    }
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && state.isDrawerOpen) {
+      isPinnedOpen = false;
+      api.setDrawerOpen(false);
+    }
+  });
+
+  function formatRelativeTime(ms) {
+    if (!ms) return '';
+    const diff = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+    if (diff < 45) return '刚刚';
+    if (diff < 3600) return `${Math.floor(diff / 60)}分钟前`;
+    if (diff < 86400) return `${Math.floor(diff / 3600)}小时前`;
+    return `${Math.floor(diff / 86400)}天前`;
+  }
+
+  function getCounts() {
+    let red = 0;
+    let yellow = 0;
+    let green = 0;
+    for (const t of state.tasks) {
+      if (t.state === 'red') red += 1;
+      else if (t.state === 'yellow') yellow += 1;
+      else if (t.state === 'green') green += 1;
+    }
+    return { red, yellow, green };
+  }
+
+  function getActiveMood() {
+    if (state.previewMoodOverride) return state.previewMoodOverride;
+    const { red, yellow, green } = getCounts();
+    return window.resolveIslandMood(red, yellow, green);
+  }
+
+  function getFilteredTasks() {
+    if (state.selectedFilter === 'all') return state.tasks;
+    return state.tasks.filter((t) => t.state === state.selectedFilter);
+  }
+
+  function showToast(text, duration = 2200) {
+    pokeToast = text;
+    clearTimeout(pokeToastTimer);
+    pokeToastTimer = setTimeout(() => {
+      pokeToast = null;
+      renderUI();
+    }, duration);
+    renderUI();
+  }
+
+  function renderThemeStrip() {
+    themeStripEl.innerHTML = '';
+    for (const id of window.THEME_ORDER) {
+      const th = window.ISLAND_THEMES[id];
+      const btn = document.createElement('button');
+      btn.className = `theme-chip${state.theme === id ? ' active' : ''}`;
+      btn.innerHTML = `<span class="theme-chip-dot" style="background:${th.chipAccent}"></span><span>${th.displayName}</span>`;
+      btn.addEventListener('click', () => {
+        isPinnedOpen = true;
+        api.selectTheme(id);
+      });
+      themeStripEl.appendChild(btn);
+    }
+  }
+
+  function renderFilters(counts) {
+    filterRowEl.innerHTML = '';
+    const defs = [
+      { id: 'all', label: '全部', count: state.tasks.length, dot: null },
+      { id: 'red', label: '待处理', count: counts.red, dot: '#ff545c' },
+      { id: 'green', label: '已完成', count: counts.green, dot: '#38de8f' },
+      { id: 'yellow', label: '进行中', count: counts.yellow, dot: '#fcc23d' },
+    ];
+    for (const f of defs) {
+      const btn = document.createElement('button');
+      btn.className = `filter-chip${state.selectedFilter === f.id ? ' active' : ''}`;
+      const dotHtml = f.dot ? `<span class="filter-dot" style="background:${f.dot}"></span>` : '';
+      const countHtml = f.count > 0 ? ` <span>${f.count}</span>` : '';
+      btn.innerHTML = `${dotHtml}<span>${f.label}</span>${countHtml}`;
+      btn.addEventListener('click', () => {
+        isPinnedOpen = true;
+        api.selectFilter(f.id);
+      });
+      filterRowEl.appendChild(btn);
+    }
+    if (counts.green > 0) {
+      const markAll = document.createElement('button');
+      markAll.className = 'mark-all-btn';
+      markAll.textContent = '全部已读';
+      markAll.addEventListener('click', () => api.markAllGreenRead());
+      filterRowEl.appendChild(markAll);
+    }
+  }
+
+  function renderTaskList() {
+    const filtered = getFilteredTasks();
+    taskViewportEl.innerHTML = '';
+    taskViewportEl.classList.toggle('scrollable', filtered.length >= 3);
+
+    if (filtered.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-state';
+      empty.textContent = state.selectedFilter === 'all'
+        ? '当前暂无进行中或未读的 AI 对话，桌面安静守护中 ✨'
+        : '当前筛选下没有任务';
+      taskViewportEl.appendChild(empty);
+      return;
+    }
+
+    const appLabels = { antigravity: 'Gemini', codex: 'Codex', claude: 'Claude' };
+
+    for (const task of filtered) {
+      const card = document.createElement('div');
+      card.className = `task-card${state.jumpedTaskKey === task.uniqueKey ? ' jumped' : ''}`;
+
+      const bar = document.createElement('div');
+      bar.className = `task-bar ${task.state}`;
+
+      const main = document.createElement('div');
+      main.className = 'task-main';
+
+      const topLine = document.createElement('div');
+      topLine.className = 'task-top-line';
+
+      const badge = document.createElement('span');
+      badge.className = `app-badge ${task.app}`;
+      badge.textContent = appLabels[task.app] || task.app;
+
+      const titleEl = document.createElement('span');
+      titleEl.className = 'task-title';
+      titleEl.textContent = task.title;
+
+      topLine.appendChild(badge);
+      topLine.appendChild(titleEl);
+
+      const subEl = document.createElement('div');
+      subEl.className = 'task-sub';
+      subEl.textContent = task.subtitle || (task.projectName ? `项目 · ${task.projectName}` : '');
+
+      main.appendChild(topLine);
+      main.appendChild(subEl);
+
+      const right = document.createElement('div');
+      right.className = 'task-right';
+
+      const timeEl = document.createElement('span');
+      timeEl.className = 'task-time';
+      timeEl.textContent = formatRelativeTime(task.updatedAtMs);
+      right.appendChild(timeEl);
+
+      if (task.state === 'green' || task.state === 'red') {
+        const readBtn = document.createElement('button');
+        readBtn.className = 'read-btn';
+        readBtn.textContent = task.state === 'green' ? '已读' : '忽略';
+        readBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          api.markRead(task.uniqueKey);
+        });
+        right.appendChild(readBtn);
+      }
+
+      const jumpIcon = document.createElement('span');
+      jumpIcon.className = 'jump-icon';
+      jumpIcon.textContent = '↗';
+      right.appendChild(jumpIcon);
+
+      card.appendChild(bar);
+      card.appendChild(main);
+      card.appendChild(right);
+
+      card.addEventListener('click', () => {
+        api.jumpToTask(task.uniqueKey);
+      });
+
+      taskViewportEl.appendChild(card);
+    }
+  }
+
+  function renderUI() {
+    const counts = getCounts();
+    const mood = getActiveMood();
+    const theme = window.ISLAND_THEMES[state.theme] || window.ISLAND_THEMES.minimalCat;
+
+    // Shell classes
+    shellEl.classList.toggle('compact', !state.isDrawerOpen);
+    shellEl.classList.toggle('expanded', state.isDrawerOpen);
+    shellEl.classList.toggle('mode-topIsland', state.dockMode === 'topIsland');
+    shellEl.classList.toggle('mode-floating', state.dockMode === 'floating');
+    shellEl.classList.remove('mood-idle', 'mood-working', 'mood-done', 'mood-attention');
+    shellEl.classList.add(`mood-${mood}`);
+
+    compactBarEl.classList.toggle('hidden', state.isDrawerOpen);
+    expandedContentEl.classList.toggle('hidden', !state.isDrawerOpen);
+
+    // Traffic lights in compact bar
+    for (const dot of trafficDots) {
+      const f = dot.dataset.filter;
+      const count = f === 'red' ? counts.red : (f === 'yellow' ? counts.yellow : counts.green);
+      dot.classList.toggle('active', count > 0);
+      dot.textContent = count > 0 ? (count > 9 ? '9+' : String(count)) : '';
+    }
+
+    // Expanded header & hero
+    brandDotEl.style.background = window.MOOD_COLORS[mood];
+    brandThemeTagEl.textContent = theme.displayName;
+    brandThemeTagEl.style.color = theme.chipAccent;
+    heroHeadlineEl.textContent = theme.headline(mood, counts.red, counts.yellow, counts.green);
+
+    if (pokeToast) {
+      heroSubtitleEl.textContent = pokeToast;
+      heroSubtitleEl.classList.add('toast');
+    } else {
+      const parts = [];
+      if (counts.red > 0) parts.push(`${counts.red} 待处理`);
+      if (counts.yellow > 0) parts.push(`${counts.yellow} 进行中`);
+      if (counts.green > 0) parts.push(`${counts.green} 已完成未读`);
+      heroSubtitleEl.textContent = parts.length > 0 ? parts.join(' · ') : theme.idleSub;
+      heroSubtitleEl.classList.remove('toast');
+    }
+
+    if (state.isDrawerOpen) {
+      renderThemeStrip();
+      renderFilters(counts);
+      renderTaskList();
+    }
+
+    // Footer controls
+    hookDot.style.background = state.isClaudeHookInstalled ? '#38de8f' : '#ff9a42';
+    hookLabel.textContent = state.isClaudeHookInstalled ? 'Claude Hook 已开' : '开 Claude Hook';
+    hookBtn.classList.toggle('active', state.isClaudeHookInstalled);
+
+    autoreadDot.style.background = state.autoReadGreen ? '#38de8f' : 'rgba(255,255,255,0.35)';
+    autoreadBtn.classList.toggle('active', state.autoReadGreen);
+
+    dockBtn.textContent = state.dockMode === 'topIsland' ? '顶置岛' : '悬浮岛';
+    hoverBtn.classList.toggle('active', state.hoverToExpand);
+
+    ensureAnimationLoop();
+  }
+
+  // Click bindings
+  compactPetBtn.addEventListener('click', () => {
+    if (didDragMove) return;
+    isPinnedOpen = true;
+    api.setDrawerOpen(true, 'all', true);
+  });
+
+  for (const dot of trafficDots) {
+    dot.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (didDragMove) return;
+      isPinnedOpen = true;
+      api.setDrawerOpen(true, dot.dataset.filter, true);
+    });
+  }
+
+  collapseBtn.addEventListener('click', () => {
+    isPinnedOpen = false;
+    api.setDrawerOpen(false);
+  });
+
+  heroAvatarBtn.addEventListener('click', () => {
+    isPinnedOpen = true;
+    lastPokeTime = performance.now() / 1000;
+    const theme = window.ISLAND_THEMES[state.theme] || window.ISLAND_THEMES.minimalCat;
+    const nextCount = (state.pokeNonce || 0) + 1;
+    showToast(theme.pokes[nextCount % theme.pokes.length]);
+    api.pokeCompanion();
+  });
+
+  hookBtn.addEventListener('click', async () => {
+    isPinnedOpen = true;
+    const res = await api.toggleClaudeHook();
+    if (res && res.error) {
+      showToast(`Hook 失败：${res.error}`, 3500);
+    } else if (res && res.installed) {
+      showToast('已启用 Claude Code 实时审批 Hook ✓');
+    } else {
+      showToast('已关闭 Claude Code Hook');
+    }
+  });
+
+  autoreadBtn.addEventListener('click', () => {
+    isPinnedOpen = true;
+    api.toggleAutoReadGreen();
+  });
+
+  dockBtn.addEventListener('click', () => {
+    isPinnedOpen = true;
+    api.cycleDockMode();
+  });
+
+  hoverBtn.addEventListener('click', () => {
+    isPinnedOpen = true;
+    api.toggleHoverExpand();
+  });
+
+  refreshBtn.addEventListener('click', () => {
+    isPinnedOpen = true;
+    api.refreshNow();
+    showToast('已刷新状态 ✓', 1200);
+  });
+
+  // Animation loop — pauses automatically when island is hidden (0% CPU/GPU)
+  function tick(nowMs) {
+    if (!state.isIslandVisible) {
+      rafId = null;
+      return;
+    }
+
+    const mood = getActiveMood();
+    const minInterval = mood === 'idle' ? 42 : 20; // ~24fps idle, ~50fps active
+    if (nowMs - lastFrameMs >= minInterval) {
+      lastFrameMs = nowMs;
+      const t = nowMs / 1000;
+      const pokeAge = t - lastPokeTime;
+      const arrivalAge = t - lastArrivalTime;
+
+      if (!state.isDrawerOpen) {
+        window.CompanionCanvas.renderStageCanvas(compactCanvas, {
+          themeId: state.theme,
+          mood,
+          t,
+          pokeAge,
+          arrivalAge,
+          wasUrgentRecall,
+          allowExcursionHandoff: true,
+          pokeNonce: state.pokeNonce,
+        });
+      } else {
+        window.CompanionCanvas.renderStageCanvas(heroCanvas, {
+          themeId: state.theme,
+          mood,
+          t,
+          pokeAge,
+          arrivalAge,
+          wasUrgentRecall,
+          allowExcursionHandoff: false,
+          pokeNonce: state.pokeNonce,
+        });
+      }
+
+      const islandRect = shellEl.getBoundingClientRect();
+      window.CompanionCanvas.renderExcursionCanvas(excursionCanvas, islandRect, {
+        themeId: state.theme,
+        mood,
+        t,
+        pokeAge,
+        isExpanded: state.isDrawerOpen,
+      });
+    }
+
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function ensureAnimationLoop() {
+    if (state.isIslandVisible && rafId === null) {
+      rafId = requestAnimationFrame(tick);
+    } else if (!state.isIslandVisible && rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+  }
+
+  function applyIncomingState(next) {
+    const oldMood = prevMood;
+    const oldPoke = state.pokeNonce;
+    state = { ...state, ...next };
+    const newMood = getActiveMood();
+
+    if (newMood !== oldMood) {
+      if (newMood === 'attention' || (oldMood === 'working' && newMood !== 'working')) {
+        wasUrgentRecall = newMood === 'attention';
+        lastArrivalTime = performance.now() / 1000;
+      }
+      prevMood = newMood;
+    }
+    if (state.pokeNonce !== oldPoke) {
+      lastPokeTime = performance.now() / 1000;
+    }
+    if (!state.isDrawerOpen) {
+      isPinnedOpen = false;
+    }
+    renderUI();
+  }
+
+  api.onStateUpdate(applyIncomingState);
+  api.getInitialState().then(applyIncomingState);
+})();

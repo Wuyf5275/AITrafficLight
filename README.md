@@ -2,7 +2,7 @@
 
 # 🏝️ AINotchIsland
 
-> A native macOS cross-app AI conversation status monitor — turn your background **Gemini (Antigravity)**, **Codex**, and **Claude Code** sessions into an Apple-style **Dynamic Island** with 5 switchable animated companions.
+> A cross-app AI conversation status monitor for **macOS (native SwiftUI)** and **Windows 10/11 (`windows/` Electron app)** — turn your background **Gemini (Antigravity)**, **Codex**, and **Claude Code** sessions into an Apple-style **Dynamic Island** with 5 switchable animated companions.
 
 Forked and redesigned from [Wuyf5275/AITrafficLight](https://github.com/Wuyf5275/AITrafficLight) (MIT License), keeping 100% of its rock-solid local read-only monitoring core while completely reimagining the UI as a unified Dynamic Island with custom SwiftUI vector & pixel companions.
 
@@ -33,6 +33,8 @@ Switch instantly from the expanded island strip or menu bar. Every companion ani
 
 ## 🛠️ Quick Start
 
+### macOS (Native SwiftUI)
+
 ```bash
 git clone https://github.com/jianweiyang666-star/AINotchIsland.git
 cd AINotchIsland
@@ -40,6 +42,16 @@ cd AINotchIsland
 
 cp -R build/AINotchIsland.app /Applications/AINotchIsland.app
 open /Applications/AINotchIsland.app
+```
+
+### Windows 10/11 ([Windows Guide](./windows/README.md))
+- **Prebuilt `.exe` (No Node.js required)**: Download `AINotchIsland-Windows-*-Portable.exe` or `Setup.exe` from [GitHub Releases](https://github.com/jianweiyang666-star/AINotchIsland/releases).
+- **Run from source** (Node.js 22+):
+
+```powershell
+cd windows
+npm install
+npm start
 ```
 
 ---

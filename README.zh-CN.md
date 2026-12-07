@@ -2,7 +2,7 @@
 
 # 🏝️ AI 灵动岛（AINotchIsland）
 
-> macOS 原生跨应用 AI 对话状态监控器 —— 将后台运行的 **Gemini (Antigravity)**、**Codex** 和 **Claude Code** 会话，化身为苹果风格的 **MacBook 刘海灵动岛 + 可爱动态小宠物**。
+> 支持 **macOS（原生 SwiftUI）** 与 **Windows 10/11（`windows/` Electron 版）** 的跨应用 AI 对话状态监控器 —— 将后台运行的 **Gemini (Antigravity)**、**Codex** 和 **Claude Code** 会话，化身为苹果风格的 **桌面灵动岛 + 5 款动态皮肤**。
 
 基于 [Wuyf5275/AITrafficLight](https://github.com/Wuyf5275/AITrafficLight)（MIT 协议）二次开发，完整保留全部本地只读监控、防误报与直达对话能力，全面重做为一体化苹果灵动岛交互与 5 款可随时切换的动态皮肤。
 
@@ -15,10 +15,10 @@
 | 皮肤 | 风格特色 |
 | :--- | :--- |
 | **多多** | 定制海双布偶猫桌面萌宠，左侧留毛线球小窝，多多沿整个灵动岛底边自由来回漫步，自动切换 **撒欢奔跑（粉嫩脚印+追蝴蝶）、腾空跳跃、坐下舔爪舔毛、歪头揣爪卖萌（飘爱心）** 四大招宠动作 |
-| **复古像素柴犬** | 锐利像素网格小柴犬，带经典奶油眉点与红领结，奔跑摇尾巴、通关亮金星 |
-| **老乡爱心小鸡** | 手办风金发爱心小鸡少女（大红爱心发箍 + 羽毛黄红裙 + 三根橘色尾羽 + 怀抱大红爱心），4 种动态表情配小红心星光拖尾、红金双色雷达、旋转极光环特效 |
-| **Claude 暖光少女** | 银白长卷发 + 暖橘发光耳机 + 悬浮星芒光环，4 种动态表情配暖金数据流、红橘双色雷达、旋转琥珀极光环特效 |
-| **DeepSeek 大肥鱼** | 赛博发光耳机蓝鲸少女（百褶裙 / 黑丝 / 白丝三套状态特效），进行中会跳出左框沿灵动岛底边**赛博轻跑 + 霓虹光环舞台热舞（飘 ♪ ♫ 音符）**，跑完带水花涟漪跳回左框，待处理瞬间归位提醒 |
+| **GPT 银白小龙娘** | 黑白低像素小龙娘四态贴图，进行中左框化为旋转 **OpenAI 六瓣星结 Logo**，本体带银白光流绕岛巡游 |
+| **Gemini 异瞳星狐娘** | 蓝紫粉金异瞳低像素星狐娘四态贴图，进行中左框化为发光 **Gemini 四芒星 Logo**，本体带星光拖尾绕岛巡游 |
+| **Claude 焦糖星芒大小姐** | 焦糖系低像素大小姐四态贴图，进行中左框化为旋转 **Claude 暖橘八角星芒 Logo**，本体带暖金光流绕岛巡游 |
+| **DeepSeek 蓝色鲸鱼娘** | 低像素蓝色鲸鱼女仆四态贴图，进行中左框化为 **DeepSeek 蓝色小鲸鱼 Logo**，本体绕岛轻跑并伴随霓虹舞台与 ♪ ♫ 音符热舞 |
 
 ---
 
@@ -37,9 +37,8 @@
 
 ## 🛠️ 快速构建与安装
 
-### 环境要求
-- macOS 14.0+
-- Swift 5.9+（Xcode 或 Xcode Command Line Tools）
+### macOS 原生版
+- 环境要求：macOS 14.0+、Swift 5.9+（Xcode 或 Xcode Command Line Tools）
 
 ```bash
 git clone https://github.com/jianweiyang666-star/AINotchIsland.git
@@ -48,6 +47,16 @@ cd AINotchIsland
 
 cp -R build/AINotchIsland.app /Applications/AINotchIsland.app
 open /Applications/AINotchIsland.app
+```
+
+### Windows 10/11 版（[查看详细说明](./windows/README.md)）
+- **免装环境直接用**：前往 [GitHub Releases](https://github.com/jianweiyang666-star/AINotchIsland/releases) 下载 `AINotchIsland-Windows-*-Portable.exe`（便携版）或 `Setup.exe` 双击运行；
+- **从源码运行**（需要 Node.js 22+）：
+
+```powershell
+cd windows
+npm install
+npm start
 ```
 
 ---
