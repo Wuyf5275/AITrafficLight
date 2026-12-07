@@ -20,9 +20,16 @@ const {
   tasksMatchingWindowTitle,
 } = require('../core/autoReadWatcher');
 const { PreferencesStore } = require('./preferences');
-
-const COMPACT_WIN = { width: 268, height: 104 };
-const EXPANDED_WIN = { width: 512, height: 472 };
+const {
+  DOCK_PRESETS,
+  normalizeDockMode,
+  getCompactPillCenterOffset,
+  computeDockBounds,
+  clampDragPosition,
+  resolveSnapFromPoint,
+  getActiveDockPresetId,
+  presetToDockPatch,
+} = require('../core/dockLayout');
 
 const THEMES = [
   { id: 'minimalCat', menuTitle: '多多（布偶猫皮肤）' },
@@ -98,46 +105,48 @@ function getSupportDir() {
   return path.join(app.getPath('userData'));
 }
 
+function getTargetDisplay(prefs) {
+  const all = screen.getAllDisplays();
+  if (prefs && prefs.dockDisplayId != null) {
+    const matched = all.find((d) => d.id === prefs.dockDisplayId);
+    if (matched) return matched;
+  }
+  const mode = normalizeDockMode(prefs && prefs.dockMode);
+  if (mode === 'floating') {
+    const anchor = runtime.floatingAnchorTopCenter || (prefs && prefs.floatingTopCenter);
+    if (anchor && Number.isFinite(anchor.x) && Number.isFinite(anchor.y)) {
+      return screen.getDisplayNearestPoint({ x: Math.round(anchor.x), y: Math.round(anchor.y) })
+        || screen.getPrimaryDisplay();
+    }
+  }
+  return screen.getPrimaryDisplay();
+}
+
 function getDefaultFloatingTopCenter() {
   const display = screen.getPrimaryDisplay();
   const wa = display.workArea;
   return {
     x: Math.round(wa.x + wa.width * 0.5),
-    y: wa.y + 8,
-  };
-}
-
-function clampOrigin(x, y, width, height) {
-  const display = screen.getDisplayNearestPoint({ x: Math.round(x + width / 2), y: Math.round(y + 10) })
-    || screen.getPrimaryDisplay();
-  const wa = display.workArea;
-  const minX = wa.x + 4;
-  const maxX = Math.max(minX, wa.x + wa.width - width - 4);
-  const minY = wa.y + 2;
-  const maxY = Math.max(minY, wa.y + wa.height - height - 4);
-  return {
-    x: Math.round(Math.min(Math.max(x, minX), maxX)),
-    y: Math.round(Math.min(Math.max(y, minY), maxY)),
+    y: wa.y + 44,
   };
 }
 
 function computeWindowBounds(expanded) {
-  const size = expanded ? EXPANDED_WIN : COMPACT_WIN;
   const prefs = prefsStore.getAll();
-  const primary = screen.getPrimaryDisplay();
-
-  if (prefs.dockMode === 'topIsland') {
-    const x = Math.round(primary.bounds.x + (primary.bounds.width - size.width) * 0.5);
-    const y = primary.bounds.y;
-    return { x, y, width: size.width, height: size.height };
-  }
-
+  const mode = normalizeDockMode(prefs.dockMode);
+  const display = getTargetDisplay(prefs);
   const anchor = runtime.floatingAnchorTopCenter || prefs.floatingTopCenter || getDefaultFloatingTopCenter();
-  runtime.floatingAnchorTopCenter = anchor;
-  const rawX = Math.round(anchor.x - size.width * 0.5);
-  const rawY = Math.round(anchor.y);
-  const clamped = clampOrigin(rawX, rawY, size.width, size.height);
-  return { x: clamped.x, y: clamped.y, width: size.width, height: size.height };
+  if (mode === 'floating') {
+    runtime.floatingAnchorTopCenter = anchor;
+  }
+  return computeDockBounds({
+    dockMode: mode,
+    expanded,
+    workArea: display.workArea,
+    topAnchorRatio: prefs.topAnchorRatio,
+    sideAnchorRatio: prefs.sideAnchorRatio,
+    floatingTopCenter: anchor,
+  });
 }
 
 function applyWindowBounds(expanded, immediate = false) {
@@ -290,7 +299,11 @@ function buildStatePayload() {
     jumpedTaskKey: runtime.jumpedTaskKey,
     lastUpdatedMs: runtime.lastUpdatedMs,
     theme: prefs.theme,
-    dockMode: prefs.dockMode,
+    dockMode: normalizeDockMode(prefs.dockMode),
+    topAnchorRatio: typeof prefs.topAnchorRatio === 'number' ? prefs.topAnchorRatio : 0.5,
+    sideAnchorRatio: typeof prefs.sideAnchorRatio === 'number' ? prefs.sideAnchorRatio : 0.32,
+    activeDockPreset: getActiveDockPresetId(prefs),
+    dockPresets: DOCK_PRESETS,
     hoverToExpand: prefs.hoverToExpand,
     autoReadGreen: prefs.autoReadGreen,
     disabledApps,
@@ -538,17 +551,41 @@ function markAllGreenRead() {
   refreshNow();
 }
 
-function setDockMode(mode) {
-  const next = mode === 'floating' ? 'floating' : 'topIsland';
-  prefsStore.update({ dockMode: next });
+function setDockPreset(presetId) {
+  const prefs = prefsStore.getAll();
+  const display = getTargetDisplay(prefs);
+  const patch = presetToDockPatch(presetId, display.workArea);
+  if (patch.floatingTopCenter) {
+    runtime.floatingAnchorTopCenter = patch.floatingTopCenter;
+  }
+  prefsStore.update({ ...patch, dockDisplayId: display.id });
+  if (!runtime.isIslandVisible && mainWindow && !mainWindow.isDestroyed()) {
+    runtime.isIslandVisible = true;
+    mainWindow.showInactive();
+  }
   applyWindowBounds(runtime.isDrawerOpen, true);
   pushStateToRenderer();
 }
 
+function cycleDockMode() {
+  const active = getActiveDockPresetId(prefsStore.getAll());
+  const order = ['topCenter', 'rightEdge', 'leftEdge', 'floating'];
+  const idx = order.indexOf(active);
+  const nextPreset = order[(idx + 1) % order.length];
+  setDockPreset(nextPreset);
+}
+
 function resetFloatingPosition() {
+  const primary = screen.getPrimaryDisplay();
   const pt = getDefaultFloatingTopCenter();
   runtime.floatingAnchorTopCenter = pt;
-  prefsStore.update({ dockMode: 'floating', floatingTopCenter: pt });
+  prefsStore.update({
+    dockMode: 'topEdge',
+    topAnchorRatio: 0.5,
+    sideAnchorRatio: 0.32,
+    dockDisplayId: primary.id,
+    floatingTopCenter: pt,
+  });
   if (!runtime.isIslandVisible && mainWindow && !mainWindow.isDestroyed()) {
     runtime.isIslandVisible = true;
     mainWindow.showInactive();
@@ -675,20 +712,22 @@ function rebuildTrayMenu() {
     },
     { type: 'separator' },
     {
-      label: '屏幕顶部灵动岛',
-      type: 'radio',
-      checked: prefs.dockMode === 'topIsland',
-      click: () => setDockMode('topIsland'),
+      label: (() => {
+        const activePreset = getActiveDockPresetId(prefs);
+        const found = DOCK_PRESETS.find((p) => p.id === activePreset);
+        return `停靠位置：${found ? found.label : '顶部居中'}`;
+      })(),
+      submenu: [
+        ...DOCK_PRESETS.map((p) => ({
+          label: p.label,
+          type: 'radio',
+          checked: getActiveDockPresetId(prefs) === p.id,
+          click: () => setDockPreset(p.id),
+        })),
+        { type: 'separator' },
+        { label: '重置到主屏顶部居中', click: () => resetFloatingPosition() },
+      ],
     },
-    {
-      label: '自由拖动悬浮岛',
-      type: 'radio',
-      checked: prefs.dockMode === 'floating',
-      click: () => setDockMode('floating'),
-    },
-    ...(prefs.dockMode === 'floating'
-      ? [{ label: '重置悬浮位置到顶部居中', click: () => resetFloatingPosition() }]
-      : []),
     {
       label: '鼠标滑入自动展开',
       type: 'checkbox',
@@ -906,8 +945,11 @@ function registerIPC() {
   });
 
   ipcMain.on('island:cycle-dock-mode', () => {
-    const current = prefsStore.getAll().dockMode;
-    setDockMode(current === 'topIsland' ? 'floating' : 'topIsland');
+    cycleDockMode();
+  });
+
+  ipcMain.on('island:set-dock-preset', (_ev, presetId) => {
+    setDockPreset(presetId);
   });
 
   ipcMain.on('island:toggle-hover-expand', () => {
@@ -931,36 +973,57 @@ function registerIPC() {
     pushStateToRenderer();
   });
 
-  ipcMain.on('island:drag-start', (_ev, { screenX, screenY }) => {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    if (prefsStore.getAll().dockMode !== 'floating' || runtime.isDrawerOpen) return;
+  ipcMain.on('island:drag-start', () => {
+    if (!mainWindow || mainWindow.isDestroyed() || runtime.isDrawerOpen) return;
     const bounds = mainWindow.getBounds();
+    const cursor = screen.getCursorScreenPoint();
+    const prefs = prefsStore.getAll();
+    const pillOffset = getCompactPillCenterOffset(prefs.dockMode, bounds);
     runtime.dragState = {
-      startScreenX: screenX,
-      startScreenY: screenY,
+      startCursorX: cursor.x,
+      startCursorY: cursor.y,
       startWinX: bounds.x,
       startWinY: bounds.y,
       width: bounds.width,
       height: bounds.height,
+      pillOffset,
     };
   });
 
-  ipcMain.on('island:drag-move', (_ev, { screenX, screenY }) => {
+  ipcMain.on('island:drag-move', () => {
     if (!mainWindow || mainWindow.isDestroyed() || !runtime.dragState) return;
     const d = runtime.dragState;
-    const nextX = d.startWinX + (screenX - d.startScreenX);
-    const nextY = d.startWinY + (screenY - d.startScreenY);
-    const clamped = clampOrigin(nextX, nextY, d.width, d.height);
+    const cursor = screen.getCursorScreenPoint();
+    const nextX = d.startWinX + (cursor.x - d.startCursorX);
+    const nextY = d.startWinY + (cursor.y - d.startCursorY);
+    const display = screen.getDisplayNearestPoint(cursor) || screen.getPrimaryDisplay();
+    const clamped = clampDragPosition({
+      x: nextX,
+      y: nextY,
+      width: d.width,
+      height: d.height,
+      workArea: display.workArea,
+    });
     mainWindow.setPosition(clamped.x, clamped.y, false);
   });
 
   ipcMain.on('island:drag-end', () => {
     if (!mainWindow || mainWindow.isDestroyed() || !runtime.dragState) return;
+    const d = runtime.dragState;
     const bounds = mainWindow.getBounds();
-    const anchor = { x: Math.round(bounds.x + bounds.width * 0.5), y: bounds.y };
-    runtime.floatingAnchorTopCenter = anchor;
     runtime.dragState = null;
-    prefsStore.update({ floatingTopCenter: anchor });
+
+    const centerX = bounds.x + d.pillOffset.x;
+    const centerY = bounds.y + d.pillOffset.y;
+    const display = screen.getDisplayNearestPoint({ x: Math.round(centerX), y: Math.round(centerY) })
+      || screen.getPrimaryDisplay();
+    const snap = resolveSnapFromPoint({ centerX, centerY, workArea: display.workArea });
+    if (snap.floatingTopCenter) {
+      runtime.floatingAnchorTopCenter = snap.floatingTopCenter;
+    }
+    prefsStore.update({ ...snap, dockDisplayId: display.id });
+    applyWindowBounds(false, true);
+    pushStateToRenderer();
   });
 }
 

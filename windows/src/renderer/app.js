@@ -2,6 +2,7 @@
 
 (function () {
   const api = window.islandAPI;
+  const stageRootEl = document.getElementById('stage-root');
   const shellEl = document.getElementById('island-shell');
   const compactBarEl = document.getElementById('compact-bar');
   const expandedContentEl = document.getElementById('expanded-content');
@@ -21,6 +22,8 @@
   const taskViewportEl = document.getElementById('task-viewport');
   const platformBackdropEl = document.getElementById('platform-backdrop');
   const platformPopoverEl = document.getElementById('platform-popover');
+  const dockBackdropEl = document.getElementById('dock-backdrop');
+  const dockPopoverEl = document.getElementById('dock-popover');
   const hookBtn = document.getElementById('hook-btn');
   const hookDot = document.getElementById('hook-dot');
   const hookLabel = document.getElementById('hook-label');
@@ -41,7 +44,10 @@
     pokeNonce: 0,
     jumpedTaskKey: null,
     theme: 'minimalCat',
-    dockMode: 'topIsland',
+    dockMode: 'topEdge',
+    topAnchorRatio: 0.5,
+    sideAnchorRatio: 0.32,
+    activeDockPreset: 'topCenter',
     hoverToExpand: true,
     autoReadGreen: true,
     disabledApps: [],
@@ -59,6 +65,7 @@
 
   let isPinnedOpen = false;
   let isPlatformPickerOpen = false;
+  let isDockPickerOpen = false;
   let draftDisabledApps = new Set();
   let hoverOpenTimer = null;
   let hoverCloseTimer = null;
@@ -95,47 +102,109 @@
     }
   }
 
+  function normalizedDockMode() {
+    const m = state.dockMode;
+    if (m === 'topIsland' || m === 'topEdge') return 'topEdge';
+    if (m === 'leftEdge' || m === 'rightEdge' || m === 'floating') return m;
+    return 'topEdge';
+  }
+
+  function activeDockPresetId() {
+    if (state.activeDockPreset) return state.activeDockPreset;
+    const m = normalizedDockMode();
+    if (m === 'leftEdge') return 'leftEdge';
+    if (m === 'rightEdge') return 'rightEdge';
+    if (m === 'floating') return 'floating';
+    const r = typeof state.topAnchorRatio === 'number' ? state.topAnchorRatio : 0.5;
+    if (r <= 0.25) return 'topLeft';
+    if (r >= 0.75) return 'topRight';
+    return 'topCenter';
+  }
+
+  const DOCK_PRESET_UI = [
+    { id: 'topLeft', label: '顶左', glyph: '↖' },
+    { id: 'topCenter', label: '顶中', glyph: '↑' },
+    { id: 'topRight', label: '顶右', glyph: '↗' },
+    { id: 'leftEdge', label: '左侧边', glyph: '⇤' },
+    { id: 'floating', label: '自由悬浮', glyph: '✦' },
+    { id: 'rightEdge', label: '右侧边', glyph: '⇥' },
+  ];
+
+  function finishDragIfNeeded() {
+    if (!dragCandidate) return;
+    const pointerId = dragCandidate.pointerId;
+    if (didDragMove) {
+      api.endDrag();
+      shellEl.classList.remove('dragging');
+      try {
+        if (pointerId != null && shellEl.hasPointerCapture(pointerId)) {
+          shellEl.releasePointerCapture(pointerId);
+        }
+      } catch {}
+      setTimeout(() => { didDragMove = false; }, 60);
+    }
+    dragCandidate = null;
+  }
+
   window.addEventListener('mousemove', (e) => {
     updateHitTest(e.clientX, e.clientY);
-    if (dragCandidate) {
-      const dx = e.screenX - dragCandidate.startScreenX;
-      const dy = e.screenY - dragCandidate.startScreenY;
-      if (!didDragMove && Math.hypot(dx, dy) > 4) {
-        didDragMove = true;
-        shellEl.classList.add('dragging');
-        api.startDrag(dragCandidate.startScreenX, dragCandidate.startScreenY);
-      }
-      if (didDragMove) {
-        api.moveDrag(e.screenX, e.screenY);
-      }
+  });
+
+  shellEl.addEventListener('pointerdown', (e) => {
+    if (!state.isDrawerOpen && e.button === 0) {
+      dragCandidate = {
+        pointerId: e.pointerId,
+        startScreenX: e.screenX,
+        startScreenY: e.screenY,
+      };
+      didDragMove = false;
+    }
+  });
+
+  shellEl.addEventListener('pointermove', (e) => {
+    if (!dragCandidate || dragCandidate.pointerId !== e.pointerId) return;
+    const dx = e.screenX - dragCandidate.startScreenX;
+    const dy = e.screenY - dragCandidate.startScreenY;
+    if (!didDragMove && Math.hypot(dx, dy) > 5) {
+      didDragMove = true;
+      clearTimeout(hoverOpenTimer);
+      hoverOpenTimer = null;
+      shellEl.classList.add('dragging');
+      try {
+        shellEl.setPointerCapture(e.pointerId);
+      } catch {}
+      api.startDrag(dragCandidate.startScreenX, dragCandidate.startScreenY);
+    }
+    if (didDragMove) {
+      api.moveDrag(e.screenX, e.screenY);
+    }
+  });
+
+  shellEl.addEventListener('pointerup', (e) => {
+    if (dragCandidate && dragCandidate.pointerId === e.pointerId) {
+      finishDragIfNeeded();
+    }
+  });
+
+  shellEl.addEventListener('pointercancel', (e) => {
+    if (dragCandidate && dragCandidate.pointerId === e.pointerId) {
+      finishDragIfNeeded();
     }
   });
 
   window.addEventListener('mouseup', () => {
-    if (dragCandidate) {
-      if (didDragMove) {
-        api.endDrag();
-        shellEl.classList.remove('dragging');
-        setTimeout(() => { didDragMove = false; }, 50);
-      }
+    if (dragCandidate && !didDragMove) {
       dragCandidate = null;
-    }
-  });
-
-  shellEl.addEventListener('mousedown', (e) => {
-    if (state.dockMode === 'floating' && !state.isDrawerOpen && e.button === 0) {
-      dragCandidate = { startScreenX: e.screenX, startScreenY: e.screenY };
-      didDragMove = false;
     }
   });
 
   shellEl.addEventListener('mouseenter', () => {
     clearTimeout(hoverCloseTimer);
     hoverCloseTimer = null;
-    if (state.hoverToExpand && !state.isDrawerOpen && !dragCandidate) {
+    if (state.hoverToExpand && !state.isDrawerOpen && !dragCandidate && !didDragMove) {
       clearTimeout(hoverOpenTimer);
       hoverOpenTimer = setTimeout(() => {
-        if (!state.isDrawerOpen && !dragCandidate) {
+        if (!state.isDrawerOpen && !dragCandidate && !didDragMove) {
           isPinnedOpen = false;
           api.setDrawerOpen(true);
         }
@@ -146,10 +215,10 @@
   shellEl.addEventListener('mouseleave', () => {
     clearTimeout(hoverOpenTimer);
     hoverOpenTimer = null;
-    if (state.isDrawerOpen && !isPinnedOpen && !isPlatformPickerOpen) {
+    if (state.isDrawerOpen && !isPinnedOpen && !isPlatformPickerOpen && !isDockPickerOpen) {
       clearTimeout(hoverCloseTimer);
       hoverCloseTimer = setTimeout(() => {
-        if (state.isDrawerOpen && !isPinnedOpen && !isPlatformPickerOpen) {
+        if (state.isDrawerOpen && !isPinnedOpen && !isPlatformPickerOpen && !isDockPickerOpen) {
           api.setDrawerOpen(false);
         }
       }, 340);
@@ -158,6 +227,11 @@
 
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      if (isDockPickerOpen) {
+        isDockPickerOpen = false;
+        renderUI();
+        return;
+      }
       if (isPlatformPickerOpen) {
         isPlatformPickerOpen = false;
         renderUI();
@@ -274,9 +348,72 @@
     return true;
   }
 
+  function syncPickerOpenHeight() {
+    const anyPickerOpen = state.isDrawerOpen && (isPlatformPickerOpen || isDockPickerOpen);
+    expandedContentEl.classList.toggle('picker-open', anyPickerOpen);
+  }
+
+  function renderDockPopover() {
+    syncPickerOpenHeight();
+    const show = isDockPickerOpen && state.isDrawerOpen;
+    if (!show) {
+      dockBackdropEl.classList.add('hidden');
+      return;
+    }
+    dockBackdropEl.classList.remove('hidden');
+    dockPopoverEl.innerHTML = '';
+
+    const header = document.createElement('div');
+    header.className = 'dock-pop-header';
+
+    const title = document.createElement('span');
+    title.className = 'dock-pop-title';
+    title.textContent = '停靠位置（支持贴顶 / 左右侧边）';
+    header.appendChild(title);
+
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'pop-close-btn';
+    closeBtn.title = '关闭';
+    closeBtn.textContent = '✕';
+    closeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      isDockPickerOpen = false;
+      renderUI();
+    });
+    header.appendChild(closeBtn);
+    dockPopoverEl.appendChild(header);
+
+    const grid = document.createElement('div');
+    grid.className = 'dock-screen-frame';
+    const activeId = activeDockPresetId();
+    for (const preset of DOCK_PRESET_UI) {
+      const btn = document.createElement('button');
+      btn.className = `dock-preset-btn${activeId === preset.id ? ' active' : ''}`;
+      btn.innerHTML = `<span class="dock-preset-glyph">${preset.glyph}</span><span>${preset.label}</span>`;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        isPinnedOpen = true;
+        isDockPickerOpen = false;
+        if (api.setDockPreset) {
+          api.setDockPreset(preset.id);
+        } else {
+          api.cycleDockMode();
+        }
+        renderUI();
+      });
+      grid.appendChild(btn);
+    }
+    dockPopoverEl.appendChild(grid);
+
+    const hint = document.createElement('div');
+    hint.className = 'dock-pop-hint';
+    hint.textContent = '提示：收起状态下可直接按住灵动岛拖动，靠近屏幕顶部或左右边缘会自动吸附';
+    dockPopoverEl.appendChild(hint);
+  }
+
   function renderPlatformPopover() {
+    syncPickerOpenHeight();
     const showPopover = isPlatformPickerOpen && state.isDrawerOpen;
-    expandedContentEl.classList.toggle('picker-open', showPopover);
     if (!showPopover) {
       platformBackdropEl.classList.add('hidden');
       return;
@@ -431,12 +568,14 @@
     platBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       isPinnedOpen = true;
+      isDockPickerOpen = false;
       if (!isPlatformPickerOpen) {
         draftDisabledApps = getDisabledSet();
       }
       isPlatformPickerOpen = !isPlatformPickerOpen;
       renderFilters(counts);
       renderPlatformPopover();
+      renderDockPopover();
     });
     filterRowEl.appendChild(platBtn);
   }
@@ -543,12 +682,17 @@
     const counts = getCounts();
     const mood = getActiveMood();
     const theme = window.ISLAND_THEMES[state.theme] || window.ISLAND_THEMES.minimalCat;
+    const dockMode = normalizedDockMode();
+
+    // Stage root alignment classes
+    stageRootEl.classList.remove('dock-topEdge', 'dock-leftEdge', 'dock-rightEdge', 'dock-floating', 'stage-compact', 'stage-expanded');
+    stageRootEl.classList.add(`dock-${dockMode}`, state.isDrawerOpen ? 'stage-expanded' : 'stage-compact');
 
     // Shell classes
     shellEl.classList.toggle('compact', !state.isDrawerOpen);
     shellEl.classList.toggle('expanded', state.isDrawerOpen);
-    shellEl.classList.toggle('mode-topIsland', state.dockMode === 'topIsland');
-    shellEl.classList.toggle('mode-floating', state.dockMode === 'floating');
+    shellEl.classList.remove('mode-topIsland', 'mode-topEdge', 'mode-leftEdge', 'mode-rightEdge', 'mode-floating');
+    shellEl.classList.add(`mode-${dockMode}`);
     shellEl.classList.remove('mood-idle', 'mood-working', 'mood-done', 'mood-attention');
     shellEl.classList.add(`mood-${mood}`);
 
@@ -588,10 +732,13 @@
       renderFilters(counts);
       renderTaskList();
       renderPlatformPopover();
+      renderDockPopover();
     } else {
       isPlatformPickerOpen = false;
+      isDockPickerOpen = false;
       expandedContentEl.classList.remove('picker-open');
       platformBackdropEl.classList.add('hidden');
+      dockBackdropEl.classList.add('hidden');
     }
 
     // Footer controls
@@ -602,7 +749,9 @@
     autoreadDot.style.background = state.autoReadGreen ? '#38de8f' : 'rgba(255,255,255,0.35)';
     autoreadBtn.classList.toggle('active', state.autoReadGreen);
 
-    dockBtn.textContent = state.dockMode === 'topIsland' ? '顶置岛' : '悬浮岛';
+    const activePresetObj = DOCK_PRESET_UI.find((p) => p.id === activeDockPresetId()) || DOCK_PRESET_UI[1];
+    dockBtn.textContent = `${activePresetObj.label} ${isDockPickerOpen ? '▴' : '▾'}`;
+    dockBtn.classList.toggle('active', isDockPickerOpen || dockMode !== 'topEdge');
     hoverBtn.classList.toggle('active', state.hoverToExpand);
 
     ensureAnimationLoop();
@@ -626,6 +775,7 @@
 
   collapseBtn.addEventListener('click', () => {
     isPlatformPickerOpen = false;
+    isDockPickerOpen = false;
     isPinnedOpen = false;
     api.setDrawerOpen(false);
   });
@@ -641,6 +791,15 @@
   });
 
   platformPopoverEl.addEventListener('click', (e) => {
+    e.stopPropagation();
+  });
+
+  dockBackdropEl.addEventListener('click', () => {
+    isDockPickerOpen = false;
+    renderUI();
+  });
+
+  dockPopoverEl.addEventListener('click', (e) => {
     e.stopPropagation();
   });
 
@@ -670,9 +829,12 @@
     api.toggleAutoReadGreen();
   });
 
-  dockBtn.addEventListener('click', () => {
+  dockBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
     isPinnedOpen = true;
-    api.cycleDockMode();
+    isPlatformPickerOpen = false;
+    isDockPickerOpen = !isDockPickerOpen;
+    renderUI();
   });
 
   hoverBtn.addEventListener('click', () => {
@@ -701,6 +863,9 @@
       const pokeAge = t - lastPokeTime;
       const arrivalAge = t - lastArrivalTime;
 
+      const dockMode = normalizedDockMode();
+      const isCompactSide = !state.isDrawerOpen && (dockMode === 'leftEdge' || dockMode === 'rightEdge');
+
       if (!state.isDrawerOpen) {
         window.CompanionCanvas.renderStageCanvas(compactCanvas, {
           themeId: state.theme,
@@ -709,7 +874,7 @@
           pokeAge,
           arrivalAge,
           wasUrgentRecall,
-          allowExcursionHandoff: true,
+          allowExcursionHandoff: !isCompactSide,
           pokeNonce: state.pokeNonce,
         });
       } else {
@@ -732,6 +897,7 @@
         t,
         pokeAge,
         isExpanded: state.isDrawerOpen,
+        dockMode,
       });
     }
 

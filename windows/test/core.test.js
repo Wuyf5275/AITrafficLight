@@ -19,6 +19,16 @@ const { QwenWorkMonitor } = require('../src/core/qwenWorkMonitor');
 const { OpenCodeMonitor } = require('../src/core/openCodeMonitor');
 const { ClineMonitor } = require('../src/core/clineMonitor');
 const { ClaudeHookManager } = require('../src/core/claudeHookManager');
+const {
+  COMPACT_H_WIN,
+  COMPACT_SIDE_WIN,
+  EXPANDED_WIN,
+  normalizeDockMode,
+  computeDockBounds,
+  resolveSnapFromPoint,
+  getActiveDockPresetId,
+  presetToDockPatch,
+} = require('../src/core/dockLayout');
 const { deepLinkURL } = require('../src/core/appJumper');
 const { classifyFrontmost, isClaudeDesktopSessionId, tasksMatchingWindowTitle } = require('../src/core/autoReadWatcher');
 
@@ -495,5 +505,63 @@ test('WorkBuddyMonitor reads sessions, skips untouched pending, and reconciles r
     assert.equal(tasks.find((t) => t.conversationId === 'wb-done').state, 'green');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('dockLayout supports top-left/center/right, left/right side edges, floating, magnetic snap, and multi-monitor', () => {
+  const wa = { x: 0, y: 0, width: 1920, height: 1040 };
+  const wa2 = { x: 1920, y: 0, width: 1920, height: 1040 };
+
+  assert.equal(normalizeDockMode('topIsland'), 'topEdge');
+  assert.equal(normalizeDockMode('leftEdge'), 'leftEdge');
+  assert.equal(normalizeDockMode('rightEdge'), 'rightEdge');
+
+  // Top-left / center / right bounds
+  const topLeftCompact = computeDockBounds({ dockMode: 'topEdge', expanded: false, workArea: wa, topAnchorRatio: 0 });
+  assert.equal(topLeftCompact.x, 0);
+  assert.equal(topLeftCompact.y, 0);
+  assert.equal(topLeftCompact.width, COMPACT_H_WIN.width);
+
+  const topRightExpanded = computeDockBounds({ dockMode: 'topEdge', expanded: true, workArea: wa, topAnchorRatio: 1 });
+  assert.equal(topRightExpanded.x, wa.width - EXPANDED_WIN.width);
+  assert.equal(topRightExpanded.y, 0);
+
+  // Left edge pixel-flush compact & expanded share the exact same y (no vertical jump)
+  const leftCompact = computeDockBounds({ dockMode: 'leftEdge', expanded: false, workArea: wa, sideAnchorRatio: 0.32 });
+  const leftExpanded = computeDockBounds({ dockMode: 'leftEdge', expanded: true, workArea: wa, sideAnchorRatio: 0.32 });
+  assert.equal(leftCompact.x, 0);
+  assert.equal(leftCompact.width, COMPACT_SIDE_WIN.width);
+  assert.equal(leftExpanded.x, 0);
+  assert.equal(leftExpanded.y, leftCompact.y);
+
+  // Right edge pixel-flush on secondary monitor
+  const rightCompact = computeDockBounds({ dockMode: 'rightEdge', expanded: false, workArea: wa2, sideAnchorRatio: 0.32 });
+  const rightExpanded = computeDockBounds({ dockMode: 'rightEdge', expanded: true, workArea: wa2, sideAnchorRatio: 0.32 });
+  assert.equal(rightCompact.x, wa2.x + wa2.width - COMPACT_SIDE_WIN.width);
+  assert.equal(rightExpanded.x, wa2.x + wa2.width - EXPANDED_WIN.width);
+  assert.equal(rightExpanded.y, rightCompact.y);
+
+  // Magnetic snap tests
+  const snapTopCenter = resolveSnapFromPoint({ centerX: 970, centerY: 22, workArea: wa });
+  assert.equal(snapTopCenter.dockMode, 'topEdge');
+  assert.equal(snapTopCenter.topAnchorRatio, 0.5);
+
+  const snapTopLeft = resolveSnapFromPoint({ centerX: 120, centerY: 18, workArea: wa });
+  assert.equal(snapTopLeft.dockMode, 'topEdge');
+  assert.equal(snapTopLeft.topAnchorRatio, 0);
+
+  const snapLeft = resolveSnapFromPoint({ centerX: 30, centerY: 420, workArea: wa });
+  assert.equal(snapLeft.dockMode, 'leftEdge');
+
+  const snapRight = resolveSnapFromPoint({ centerX: 1895, centerY: 500, workArea: wa });
+  assert.equal(snapRight.dockMode, 'rightEdge');
+
+  const snapFloat = resolveSnapFromPoint({ centerX: 900, centerY: 420, workArea: wa });
+  assert.equal(snapFloat.dockMode, 'floating');
+
+  // Preset round-trip
+  for (const presetId of ['topLeft', 'topCenter', 'topRight', 'leftEdge', 'rightEdge', 'floating']) {
+    const patch = presetToDockPatch(presetId, wa);
+    assert.equal(getActiveDockPresetId(patch), presetId);
   }
 });

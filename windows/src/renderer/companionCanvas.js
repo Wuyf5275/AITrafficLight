@@ -515,7 +515,7 @@
   }
 
   function renderExcursionCanvas(canvas, islandRect, opts) {
-    const { themeId, mood, t, pokeAge, isExpanded } = opts;
+    const { themeId, mood, t, pokeAge, isExpanded, dockMode } = opts;
     const dpr = window.devicePixelRatio || 1;
     const winW = window.innerWidth;
     const winH = window.innerHeight;
@@ -530,6 +530,12 @@
     ctx.save();
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, winW, winH);
+
+    // Compact vertical side-dock keeps pet neatly inside the vertical bar without clipping
+    if (!isExpanded && (dockMode === 'leftEdge' || dockMode === 'rightEdge')) {
+      ctx.restore();
+      return;
+    }
 
     const phase = ExcursionClock.phase(t, mood);
     if (!phase.isOutside || !islandRect || islandRect.width < 40) {

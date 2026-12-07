@@ -10,11 +10,11 @@
 <body>
   <canvas id="excursion-canvas"></canvas>
 
-  <div id="stage-root">
-    <div id="island-shell" class="island-shell compact mode-topIsland mood-idle">
+  <div id="stage-root" class="dock-topEdge stage-compact">
+    <div id="island-shell" class="island-shell compact mode-topEdge mood-idle">
       <!-- Compact Bar -->
       <div id="compact-bar" class="compact-bar">
-        <button id="compact-pet-btn" class="compact-pet-btn" title="展开 AI 灵动岛">
+        <button id="compact-pet-btn" class="compact-pet-btn" title="点击展开 · 按住拖动可贴顶/贴左/贴右或悬浮">
           <canvas id="compact-canvas"></canvas>
         </button>
 
@@ -69,12 +69,15 @@
             <span>自动已读</span>
           </button>
           <div class="foot-spacer"></div>
-          <button id="dock-btn" class="foot-pill" title="切换顶置灵动岛 / 自由悬浮岛">顶置岛</button>
+          <button id="dock-btn" class="foot-pill" title="选择停靠位置（顶左/顶中/顶右/左侧边/右侧边/自由悬浮）">顶中 ▾</button>
           <button id="hover-btn" class="foot-icon-btn" title="切换鼠标滑入自动展开">↖</button>
           <button id="refresh-btn" class="foot-icon-btn" title="立即刷新">↻</button>
         </div>
         <div id="platform-backdrop" class="platform-backdrop hidden">
           <div id="platform-popover" class="platform-popover"></div>
+        </div>
+        <div id="dock-backdrop" class="dock-backdrop hidden">
+          <div id="dock-popover" class="dock-popover"></div>
         </div>
       </div>
     </div>

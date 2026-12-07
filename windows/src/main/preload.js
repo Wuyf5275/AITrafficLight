@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('islandAPI', {
   refreshNow: () => ipcRenderer.send('island:refresh-now'),
   toggleClaudeHook: () => ipcRenderer.invoke('island:toggle-claude-hook'),
   cycleDockMode: () => ipcRenderer.send('island:cycle-dock-mode'),
+  setDockPreset: (presetId) => ipcRenderer.send('island:set-dock-preset', presetId),
   toggleHoverExpand: () => ipcRenderer.send('island:toggle-hover-expand'),
   toggleAutoReadGreen: () => ipcRenderer.send('island:toggle-auto-read-green'),
   resetFloatingPosition: () => ipcRenderer.send('island:reset-floating-position'),

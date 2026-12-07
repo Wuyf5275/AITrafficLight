@@ -5,7 +5,10 @@ const path = require('node:path');
 
 const DEFAULT_PREFS = Object.freeze({
   theme: 'minimalCat',
-  dockMode: 'topIsland', // 'topIsland' | 'floating'
+  dockMode: 'topEdge', // 'topEdge' | 'leftEdge' | 'rightEdge' | 'floating' (legacy 'topIsland' normalized)
+  topAnchorRatio: 0.5, // 0 = top-left, 0.5 = top-center, 1 = top-right
+  sideAnchorRatio: 0.32, // vertical anchor along left/right screen edge
+  dockDisplayId: null, // remembered display id for multi-monitor setups
   hoverToExpand: true,
   autoReadGreen: true,
   disabledApps: [], // empty = all supported platforms enabled (全量)
