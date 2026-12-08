@@ -1235,5 +1235,43 @@ struct MonitorAndStateTests {
         let t2 = TaskItem(uniqueKey: "codex:2", app: .codex, conversationId: "2", title: "T2", subtitle: "已完成", state: .green, stateTimestamp: 200, updatedAt: now)
         #expect(notifier.extractMessagesToPush(tasks: [t1, t2], config: barkCfg, systemIdleSeconds: 0).count == 1)
         #expect(notifier.extractMessagesToPush(tasks: [t1, t2], config: barkCfg, systemIdleSeconds: 0).isEmpty)
+
+        // 5-minute unhandled delay + 5-minute minimum duration for green completion
+        let delayedNotifier = RemotePushNotifier()
+        let filteredCfg = RemotePushConfig(
+            enabled: true,
+            channel: .dingtalk,
+            endpointURL: "https://oapi.dingtalk.com/robot/send?access_token=abc",
+            pendingDelaySeconds: 300,
+            minDurationForGreenSeconds: 300
+        )
+        let base = Date(timeIntervalSince1970: 1_796_670_000)
+        // Seed empty
+        #expect(delayedNotifier.extractMessagesToPush(tasks: [], config: filteredCfg, systemIdleSeconds: 0, now: base).isEmpty)
+
+        // Short task runs 30s -> completes -> suppressed permanently even after 10 min
+        let shortRun = TaskItem(uniqueKey: "claude:short", app: .claude, conversationId: "s", title: "Short", subtitle: "运行中", state: .yellow, stateTimestamp: 1, updatedAt: base)
+        #expect(delayedNotifier.extractMessagesToPush(tasks: [shortRun], config: filteredCfg, systemIdleSeconds: 0, now: base).isEmpty)
+        let shortDone = TaskItem(uniqueKey: "claude:short", app: .claude, conversationId: "s", title: "Short", subtitle: "已完成", state: .green, stateTimestamp: 30, updatedAt: base.addingTimeInterval(30))
+        #expect(delayedNotifier.extractMessagesToPush(tasks: [shortDone], config: filteredCfg, systemIdleSeconds: 0, now: base.addingTimeInterval(30)).isEmpty)
+        #expect(delayedNotifier.extractMessagesToPush(tasks: [shortDone], config: filteredCfg, systemIdleSeconds: 0, now: base.addingTimeInterval(600)).isEmpty)
+
+        // Long task runs 6 min -> completes -> waits 5 min unhandled -> pushes once
+        let longRun = TaskItem(uniqueKey: "claude:long", app: .claude, conversationId: "l", title: "Long", subtitle: "运行中", state: .yellow, stateTimestamp: 1, updatedAt: base)
+        #expect(delayedNotifier.extractMessagesToPush(tasks: [longRun], config: filteredCfg, systemIdleSeconds: 0, now: base).isEmpty)
+        let longDone = TaskItem(uniqueKey: "claude:long", app: .claude, conversationId: "l", title: "Long", subtitle: "已完成", state: .green, stateTimestamp: 360, updatedAt: base.addingTimeInterval(360))
+        #expect(delayedNotifier.extractMessagesToPush(tasks: [longDone], config: filteredCfg, systemIdleSeconds: 0, now: base.addingTimeInterval(360)).isEmpty)
+        #expect(delayedNotifier.extractMessagesToPush(tasks: [longDone], config: filteredCfg, systemIdleSeconds: 0, now: base.addingTimeInterval(600)).isEmpty)
+        let longPush = delayedNotifier.extractMessagesToPush(tasks: [longDone], config: filteredCfg, systemIdleSeconds: 0, now: base.addingTimeInterval(661))
+        #expect(longPush.count == 1)
+        #expect(longPush[0].subtitle.contains("耗时 6 分钟"))
+
+        // Red approval stuck unhandled for 5 min -> pushes even if run was short; if cleared earlier -> never pushes
+        let redTask = TaskItem(uniqueKey: "claude:red", app: .claude, conversationId: "r", title: "Red", subtitle: "待审批", state: .red, stateTimestamp: 500, updatedAt: base.addingTimeInterval(500))
+        #expect(delayedNotifier.extractMessagesToPush(tasks: [redTask], config: filteredCfg, systemIdleSeconds: 0, now: base.addingTimeInterval(500)).isEmpty)
+        #expect(delayedNotifier.extractMessagesToPush(tasks: [redTask], config: filteredCfg, systemIdleSeconds: 0, now: base.addingTimeInterval(700)).isEmpty)
+        let redPush = delayedNotifier.extractMessagesToPush(tasks: [redTask], config: filteredCfg, systemIdleSeconds: 0, now: base.addingTimeInterval(801))
+        #expect(redPush.count == 1)
+        #expect(redPush[0].subtitle.contains("已挂起 5 分钟未处理"))
     }
 }

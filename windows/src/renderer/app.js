@@ -77,6 +77,8 @@
       notifyGreen: true,
       onlyWhenIdle: false,
       idleThresholdSeconds: 60,
+      pendingDelaySeconds: 0,
+      minDurationForGreenSeconds: 0,
     },
     pushChannels: [
       { id: 'bark', displayName: 'Bark (iOS/手表)', shortName: 'Bark', urlPlaceholder: 'https://api.day.app/你的Key/', supportsSecret: false, hint: 'iPhone / Apple Watch 推荐：安装免费开源 Bark App，复制推送链接粘贴即可' },
@@ -197,6 +199,8 @@
       notifyGreen: base.notifyGreen !== undefined ? Boolean(base.notifyGreen) : true,
       onlyWhenIdle: Boolean(base.onlyWhenIdle),
       idleThresholdSeconds: Number(base.idleThresholdSeconds) || 60,
+      pendingDelaySeconds: Math.max(0, Number(base.pendingDelaySeconds) || 0),
+      minDurationForGreenSeconds: Math.max(0, Number(base.minDurationForGreenSeconds) || 0),
     };
   }
 
@@ -719,6 +723,48 @@
     addToggle('🟢 完成提醒', 'notifyGreen');
     addToggle('离开 1 分钟才推', 'onlyWhenIdle');
     pushPopoverEl.appendChild(triggers);
+
+    // 5-minute anti-spam preset rows (unhandled delay + long-task completion filter)
+    const presetRows = document.createElement('div');
+    presetRows.className = 'push-preset-rows';
+    const addPresetRow = (label, key, presets) => {
+      const row = document.createElement('div');
+      row.className = 'push-preset-row';
+      const lbl = document.createElement('span');
+      lbl.className = 'push-preset-label';
+      lbl.textContent = label;
+      row.appendChild(lbl);
+
+      const pillsWrap = document.createElement('div');
+      pillsWrap.className = 'push-preset-pills';
+      const curVal = Number(draftPushConfig[key]) || 0;
+      for (const p of presets) {
+        const b = document.createElement('button');
+        b.className = `push-preset-pill${curVal === p.val ? ' active' : ''}`;
+        b.textContent = p.label;
+        b.addEventListener('click', (e) => {
+          e.stopPropagation();
+          draftPushConfig[key] = p.val;
+          renderPushPopover();
+        });
+        pillsWrap.appendChild(b);
+      }
+      row.appendChild(pillsWrap);
+      presetRows.appendChild(row);
+    };
+    addPresetRow('未处理延迟推', 'pendingDelaySeconds', [
+      { val: 0, label: '立即' },
+      { val: 60, label: '1分' },
+      { val: 300, label: '5分' },
+      { val: 600, label: '10分' },
+    ]);
+    addPresetRow('完成仅推长任务', 'minDurationForGreenSeconds', [
+      { val: 0, label: '不限' },
+      { val: 60, label: '>1分' },
+      { val: 300, label: '>5分' },
+      { val: 600, label: '>10分' },
+    ]);
+    pushPopoverEl.appendChild(presetRows);
 
     // Hint or test status
     const hint = document.createElement('div');

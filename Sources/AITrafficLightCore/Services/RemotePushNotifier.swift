@@ -75,6 +75,10 @@ public struct RemotePushConfig: Codable, Equatable, Sendable {
     public var notifyGreen: Bool
     public var onlyWhenIdle: Bool
     public var idleThresholdSeconds: Int
+    /// Delay (seconds) a Red/Green alert must remain unhandled before pushing (0 = immediate).
+    public var pendingDelaySeconds: Int
+    /// Minimum task run duration (seconds) required before a Green completion alert pushes (0 = no minimum).
+    public var minDurationForGreenSeconds: Int
 
     public init(
         enabled: Bool = false,
@@ -84,7 +88,9 @@ public struct RemotePushConfig: Codable, Equatable, Sendable {
         notifyRed: Bool = true,
         notifyGreen: Bool = true,
         onlyWhenIdle: Bool = false,
-        idleThresholdSeconds: Int = 60
+        idleThresholdSeconds: Int = 60,
+        pendingDelaySeconds: Int = 0,
+        minDurationForGreenSeconds: Int = 0
     ) {
         self.enabled = enabled
         self.channel = channel
@@ -94,6 +100,35 @@ public struct RemotePushConfig: Codable, Equatable, Sendable {
         self.notifyGreen = notifyGreen
         self.onlyWhenIdle = onlyWhenIdle
         self.idleThresholdSeconds = idleThresholdSeconds
+        self.pendingDelaySeconds = max(0, pendingDelaySeconds)
+        self.minDurationForGreenSeconds = max(0, minDurationForGreenSeconds)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled
+        case channel
+        case endpointURL
+        case secret
+        case notifyRed
+        case notifyGreen
+        case onlyWhenIdle
+        case idleThresholdSeconds
+        case pendingDelaySeconds
+        case minDurationForGreenSeconds
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        self.channel = try c.decodeIfPresent(PushChannel.self, forKey: .channel) ?? .bark
+        self.endpointURL = try c.decodeIfPresent(String.self, forKey: .endpointURL) ?? ""
+        self.secret = try c.decodeIfPresent(String.self, forKey: .secret) ?? ""
+        self.notifyRed = try c.decodeIfPresent(Bool.self, forKey: .notifyRed) ?? true
+        self.notifyGreen = try c.decodeIfPresent(Bool.self, forKey: .notifyGreen) ?? true
+        self.onlyWhenIdle = try c.decodeIfPresent(Bool.self, forKey: .onlyWhenIdle) ?? false
+        self.idleThresholdSeconds = try c.decodeIfPresent(Int.self, forKey: .idleThresholdSeconds) ?? 60
+        self.pendingDelaySeconds = max(0, try c.decodeIfPresent(Int.self, forKey: .pendingDelaySeconds) ?? 0)
+        self.minDurationForGreenSeconds = max(0, try c.decodeIfPresent(Int.self, forKey: .minDurationForGreenSeconds) ?? 0)
     }
 
     public var isConfigured: Bool {
@@ -164,9 +199,18 @@ public enum PushSendResult: Equatable, Sendable {
 }
 
 public final class RemotePushNotifier: @unchecked Sendable {
+    private struct PendingAlertState {
+        let state: TaskLightState
+        let stamp: TimeInterval
+        let firstSeenAt: TimeInterval
+        let runDurationAtEntry: TimeInterval
+    }
+
     private let lock = NSLock()
     private var didSeedInitial = false
     private var pushedSignatures: [String: (state: TaskLightState, stamp: TimeInterval)] = [:]
+    private var runningStartedAt: [String: TimeInterval] = [:]
+    private var pendingAlerts: [String: PendingAlertState] = [:]
     private let session: URLSession
 
     public init(session: URLSession? = nil) {
@@ -185,44 +229,81 @@ public final class RemotePushNotifier: @unchecked Sendable {
         lock.lock()
         didSeedInitial = false
         pushedSignatures.removeAll()
+        runningStartedAt.removeAll()
+        pendingAlerts.removeAll()
         lock.unlock()
     }
 
-    /// Returns only newly transitioned Red/Green tasks that should be pushed now, preventing startup floods & poll spam.
+    private static func formatMinutes(_ seconds: TimeInterval) -> String {
+        let mins = max(1, Int(floor(seconds / 60.0)))
+        return "\(mins) 分钟"
+    }
+
+    /// Returns only newly transitioned Red/Green tasks that pass delay, long-task, and idle rules.
     public func extractMessagesToPush(
         tasks: [TaskItem],
         config: RemotePushConfig,
-        systemIdleSeconds: TimeInterval
+        systemIdleSeconds: TimeInterval,
+        now: Date = Date()
     ) -> [PushMessage] {
         lock.lock()
         defer { lock.unlock() }
 
+        let nowSec = now.timeIntervalSince1970
         let currentKeys = Set(tasks.map(\.uniqueKey))
-        // Keep signatures only for active/recent tasks so map stays tiny
+        // Keep signatures only for active/recent tasks so maps stay tiny
         if pushedSignatures.count > 200 {
             pushedSignatures = pushedSignatures.filter { currentKeys.contains($0.key) }
         }
+        pendingAlerts = pendingAlerts.filter { currentKeys.contains($0.key) }
+        runningStartedAt = runningStartedAt.filter { currentKeys.contains($0.key) }
 
         if !didSeedInitial {
             didSeedInitial = true
-            for task in tasks where task.state == .red || task.state == .green {
-                pushedSignatures[task.uniqueKey] = (task.state, task.stateTimestamp)
+            for task in tasks {
+                if task.state == .yellow {
+                    runningStartedAt[task.uniqueKey] = nowSec
+                } else if task.state == .red || task.state == .green {
+                    pushedSignatures[task.uniqueKey] = (task.state, task.stateTimestamp)
+                }
             }
             return []
         }
 
         guard config.enabled && config.isConfigured else {
-            // Still track signatures so enabling push doesn't flood historical tasks
-            for task in tasks where task.state == .red || task.state == .green {
-                pushedSignatures[task.uniqueKey] = (task.state, task.stateTimestamp)
+            // Still track running start & alert signatures so enabling push doesn't flood historical tasks
+            for task in tasks {
+                if task.state == .yellow {
+                    if runningStartedAt[task.uniqueKey] == nil {
+                        runningStartedAt[task.uniqueKey] = nowSec
+                    }
+                    pendingAlerts.removeValue(forKey: task.uniqueKey)
+                } else if task.state == .red || task.state == .green {
+                    pushedSignatures[task.uniqueKey] = (task.state, task.stateTimestamp)
+                    pendingAlerts.removeValue(forKey: task.uniqueKey)
+                    if task.state == .green {
+                        runningStartedAt.removeValue(forKey: task.uniqueKey)
+                    }
+                }
             }
             return []
         }
 
         var toPush: [PushMessage] = []
         let idleGatePassed = !config.onlyWhenIdle || systemIdleSeconds >= Double(max(5, config.idleThresholdSeconds))
+        let delayThreshold = Double(max(0, config.pendingDelaySeconds))
+        let minGreenDuration = Double(max(0, config.minDurationForGreenSeconds))
 
         for task in tasks {
+            if task.state == .yellow {
+                // Task is actively running (or resumed after user handled red approval)
+                pendingAlerts.removeValue(forKey: task.uniqueKey)
+                if runningStartedAt[task.uniqueKey] == nil {
+                    runningStartedAt[task.uniqueKey] = nowSec
+                }
+                continue
+            }
+
             guard task.state == .red || task.state == .green else { continue }
             let prev = pushedSignatures[task.uniqueKey]
             let isNewEvent = (prev == nil)
@@ -231,26 +312,82 @@ public final class RemotePushNotifier: @unchecked Sendable {
 
             guard isNewEvent else { continue }
 
-            // Always advance signature once observed when idle gate passes (or when notification type is disabled)
             let wantsEvent = (task.state == .red && config.notifyRed) || (task.state == .green && config.notifyGreen)
             if !wantsEvent {
                 pushedSignatures[task.uniqueKey] = (task.state, task.stateTimestamp)
+                pendingAlerts.removeValue(forKey: task.uniqueKey)
+                if task.state == .green {
+                    runningStartedAt.removeValue(forKey: task.uniqueKey)
+                }
                 continue
             }
 
-            guard idleGatePassed else {
-                // User is currently active at the desk — mark seen so we don't push stale items later
+            // Record first time this specific (state, stamp) alert appeared
+            let entry: PendingAlertState
+            if let existing = pendingAlerts[task.uniqueKey],
+               existing.state == task.state,
+               task.stateTimestamp <= existing.stamp + 2.0 {
+                entry = existing
+            } else {
+                let runDur: TimeInterval
+                if let started = runningStartedAt[task.uniqueKey] {
+                    runDur = max(0, nowSec - started)
+                } else {
+                    runDur = 0
+                }
+                if task.state == .green {
+                    runningStartedAt.removeValue(forKey: task.uniqueKey)
+                }
+                let created = PendingAlertState(
+                    state: task.state,
+                    stamp: task.stateTimestamp,
+                    firstSeenAt: nowSec,
+                    runDurationAtEntry: runDur
+                )
+                pendingAlerts[task.uniqueKey] = created
+                entry = created
+            }
+
+            // Gate 1: Long-task filter for completed (green) notifications
+            if task.state == .green && minGreenDuration > 0 && entry.runDurationAtEntry < minGreenDuration {
                 pushedSignatures[task.uniqueKey] = (task.state, task.stateTimestamp)
+                pendingAlerts.removeValue(forKey: task.uniqueKey)
+                continue
+            }
+
+            // Gate 2: Unhandled pending delay (wait until alert stays unhandled >= pendingDelaySeconds)
+            let elapsedPending = max(0, nowSec - entry.firstSeenAt)
+            if delayThreshold > 0 && elapsedPending < delayThreshold {
+                continue
+            }
+
+            // Gate 3: Optional desk-idle filter
+            guard idleGatePassed else {
+                pushedSignatures[task.uniqueKey] = (task.state, task.stateTimestamp)
+                pendingAlerts.removeValue(forKey: task.uniqueKey)
                 continue
             }
 
             pushedSignatures[task.uniqueKey] = (task.state, task.stateTimestamp)
+            pendingAlerts.removeValue(forKey: task.uniqueKey)
+
+            var subtitleParts: [String] = []
+            if !task.subtitle.isEmpty {
+                subtitleParts.append(task.subtitle)
+            }
+            if task.state == .green && entry.runDurationAtEntry >= 60 {
+                subtitleParts.append("耗时 \(Self.formatMinutes(entry.runDurationAtEntry))")
+            }
+            if elapsedPending >= 60 {
+                subtitleParts.append("已挂起 \(Self.formatMinutes(elapsedPending))未处理")
+            }
+
             toPush.append(PushMessage(
                 event: task.state == .red ? "needs_input" : "completed",
                 app: task.app.rawValue,
                 appLabel: task.app.displayName,
                 title: task.title,
-                subtitle: task.subtitle,
+                subtitle: subtitleParts.joined(separator: " · "),
                 projectName: task.projectName,
                 isUrgent: task.state == .red,
                 timestamp: task.stateTimestamp

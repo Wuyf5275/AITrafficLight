@@ -1003,3 +1003,46 @@ test('shouldTreatAsFullscreen distinguishes real fullscreen apps from desktop/ta
   assert.equal(shouldTreatAsFullscreen({ winRect: full, monRect: mon, className: 'Progman', processName: 'explorer', pid: 200, excludePid: 100 }), false);
   assert.equal(shouldTreatAsFullscreen({ winRect: full, monRect: mon, className: 'Chrome_WidgetWin_1', processName: 'AINotchIsland', pid: 100, excludePid: 100 }), false);
 });
+
+test('RemotePushNotifier enforces 5-minute unhandled delay and 5-minute long-task completion filter', () => {
+  const notifier = new RemotePushNotifier();
+  const cfg = sanitizePushConfig({
+    enabled: true,
+    channel: 'dingtalk',
+    endpointURL: 'https://oapi.dingtalk.com/robot/send?access_token=dt_tok',
+    pendingDelaySeconds: 300,
+    minDurationForGreenSeconds: 300,
+    notifyRed: true,
+    notifyGreen: true,
+  });
+
+  const baseMs = 1796670000 * 1000;
+  // Seed empty
+  assert.equal(notifier.extractMessagesToPush([], cfg, 0, new Date(baseMs)).length, 0);
+
+  // Short task (30s) -> completes -> suppressed permanently even after 10 min
+  const shortRun = { uniqueKey: 'claude:short', app: 'claude', title: 'Short', subtitle: '运行中', state: 'yellow', stateTimestamp: 1 };
+  assert.equal(notifier.extractMessagesToPush([shortRun], cfg, 0, new Date(baseMs)).length, 0);
+  const shortDone = { uniqueKey: 'claude:short', app: 'claude', title: 'Short', subtitle: '已完成', state: 'green', stateTimestamp: 30 };
+  assert.equal(notifier.extractMessagesToPush([shortDone], cfg, 0, new Date(baseMs + 30_000)).length, 0);
+  assert.equal(notifier.extractMessagesToPush([shortDone], cfg, 0, new Date(baseMs + 600_000)).length, 0);
+
+  // Long task (6m) -> completes -> waits 5m unhandled -> pushes once with duration + pending notes
+  const longRun = { uniqueKey: 'claude:long', app: 'claude', title: 'Long', subtitle: '运行中', state: 'yellow', stateTimestamp: 1 };
+  assert.equal(notifier.extractMessagesToPush([longRun], cfg, 0, new Date(baseMs)).length, 0);
+  const longDone = { uniqueKey: 'claude:long', app: 'claude', title: 'Long', subtitle: '已完成', state: 'green', stateTimestamp: 360 };
+  assert.equal(notifier.extractMessagesToPush([longDone], cfg, 0, new Date(baseMs + 360_000)).length, 0);
+  assert.equal(notifier.extractMessagesToPush([longDone], cfg, 0, new Date(baseMs + 600_000)).length, 0);
+  const longMsgs = notifier.extractMessagesToPush([longDone], cfg, 0, new Date(baseMs + 661_000));
+  assert.equal(longMsgs.length, 1);
+  assert.ok(longMsgs[0].subtitle.includes('耗时 6 分钟'));
+  assert.ok(longMsgs[0].subtitle.includes('已挂起 5 分钟未处理'));
+
+  // Red approval stuck unhandled for 5m -> pushes even if run was short
+  const redTask = { uniqueKey: 'claude:red', app: 'claude', title: 'Red', subtitle: '待审批', state: 'red', stateTimestamp: 500 };
+  assert.equal(notifier.extractMessagesToPush([redTask], cfg, 0, new Date(baseMs + 500_000)).length, 0);
+  assert.equal(notifier.extractMessagesToPush([redTask], cfg, 0, new Date(baseMs + 700_000)).length, 0);
+  const redMsgs = notifier.extractMessagesToPush([redTask], cfg, 0, new Date(baseMs + 801_000));
+  assert.equal(redMsgs.length, 1);
+  assert.ok(redMsgs[0].subtitle.includes('已挂起 5 分钟未处理'));
+});

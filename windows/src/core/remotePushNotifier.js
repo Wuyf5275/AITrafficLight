@@ -66,6 +66,8 @@ const DEFAULT_PUSH_CONFIG = Object.freeze({
   notifyGreen: true,
   onlyWhenIdle: false,
   idleThresholdSeconds: 60,
+  pendingDelaySeconds: 0,
+  minDurationForGreenSeconds: 0,
 });
 
 function sanitizeChannelConfigs(rawMap, primaryChannel, primaryURL, primarySecret) {
@@ -116,6 +118,12 @@ function sanitizePushConfig(raw) {
     idleThresholdSeconds: Number.isFinite(Number(src.idleThresholdSeconds)) && Number(src.idleThresholdSeconds) >= 5
       ? Math.round(Number(src.idleThresholdSeconds))
       : 60,
+    pendingDelaySeconds: Number.isFinite(Number(src.pendingDelaySeconds)) && Number(src.pendingDelaySeconds) >= 0
+      ? Math.round(Number(src.pendingDelaySeconds))
+      : 0,
+    minDurationForGreenSeconds: Number.isFinite(Number(src.minDurationForGreenSeconds)) && Number(src.minDurationForGreenSeconds) >= 0
+      ? Math.round(Number(src.minDurationForGreenSeconds))
+      : 0,
   };
 }
 
@@ -308,31 +316,50 @@ function prepareRequest(rawConfig, message, now = new Date()) {
   };
 }
 
+function formatMinutes(seconds) {
+  const mins = Math.max(1, Math.floor(seconds / 60));
+  return `${mins} 分钟`;
+}
+
 class RemotePushNotifier {
   constructor({ fetchImpl = globalThis.fetch } = {}) {
     this.fetchImpl = fetchImpl;
     this.didSeedInitial = false;
     this.pushedSignatures = new Map();
+    this.runningStartedAt = new Map();
+    this.pendingAlerts = new Map();
   }
 
   resetTracking() {
     this.didSeedInitial = false;
     this.pushedSignatures.clear();
+    this.runningStartedAt.clear();
+    this.pendingAlerts.clear();
   }
 
-  extractMessagesToPush(tasks, rawConfig, systemIdleSeconds = 0) {
+  extractMessagesToPush(tasks, rawConfig, systemIdleSeconds = 0, now = new Date()) {
     const config = sanitizePushConfig(rawConfig);
+    const nowSec = now.getTime() / 1000;
+    const currentKeys = new Set(tasks.map((t) => t.uniqueKey));
+
     if (this.pushedSignatures.size > 200) {
-      const currentKeys = new Set(tasks.map((t) => t.uniqueKey));
       for (const k of Array.from(this.pushedSignatures.keys())) {
         if (!currentKeys.has(k)) this.pushedSignatures.delete(k);
       }
+    }
+    for (const k of Array.from(this.pendingAlerts.keys())) {
+      if (!currentKeys.has(k)) this.pendingAlerts.delete(k);
+    }
+    for (const k of Array.from(this.runningStartedAt.keys())) {
+      if (!currentKeys.has(k)) this.runningStartedAt.delete(k);
     }
 
     if (!this.didSeedInitial) {
       this.didSeedInitial = true;
       for (const t of tasks) {
-        if (t.state === 'red' || t.state === 'green') {
+        if (t.state === 'yellow') {
+          this.runningStartedAt.set(t.uniqueKey, nowSec);
+        } else if (t.state === 'red' || t.state === 'green') {
           this.pushedSignatures.set(t.uniqueKey, { state: t.state, stamp: t.stateTimestamp || 0 });
         }
       }
@@ -342,27 +369,93 @@ class RemotePushNotifier {
     const activeTargets = getActiveTargets(config);
     if (!config.enabled || activeTargets.length === 0) {
       for (const t of tasks) {
-        if (t.state === 'red' || t.state === 'green') {
+        if (t.state === 'yellow') {
+          if (!this.runningStartedAt.has(t.uniqueKey)) {
+            this.runningStartedAt.set(t.uniqueKey, nowSec);
+          }
+          this.pendingAlerts.delete(t.uniqueKey);
+        } else if (t.state === 'red' || t.state === 'green') {
           this.pushedSignatures.set(t.uniqueKey, { state: t.state, stamp: t.stateTimestamp || 0 });
+          this.pendingAlerts.delete(t.uniqueKey);
+          if (t.state === 'green') this.runningStartedAt.delete(t.uniqueKey);
         }
       }
       return [];
     }
 
     const idlePassed = !config.onlyWhenIdle || systemIdleSeconds >= config.idleThresholdSeconds;
+    const delayThreshold = Math.max(0, Number(config.pendingDelaySeconds) || 0);
+    const minGreenDuration = Math.max(0, Number(config.minDurationForGreenSeconds) || 0);
     const out = [];
 
     for (const task of tasks) {
+      if (task.state === 'yellow') {
+        this.pendingAlerts.delete(task.uniqueKey);
+        if (!this.runningStartedAt.has(task.uniqueKey)) {
+          this.runningStartedAt.set(task.uniqueKey, nowSec);
+        }
+        continue;
+      }
+
       if (task.state !== 'red' && task.state !== 'green') continue;
       const stamp = Number(task.stateTimestamp || 0);
       const prev = this.pushedSignatures.get(task.uniqueKey);
       const isNew = !prev || prev.state !== task.state || stamp > prev.stamp + 2.0;
       if (!isNew) continue;
 
-      this.pushedSignatures.set(task.uniqueKey, { state: task.state, stamp });
-
       const wants = (task.state === 'red' && config.notifyRed) || (task.state === 'green' && config.notifyGreen);
-      if (!wants || !idlePassed) continue;
+      if (!wants) {
+        this.pushedSignatures.set(task.uniqueKey, { state: task.state, stamp });
+        this.pendingAlerts.delete(task.uniqueKey);
+        if (task.state === 'green') this.runningStartedAt.delete(task.uniqueKey);
+        continue;
+      }
+
+      let entry = this.pendingAlerts.get(task.uniqueKey);
+      if (!entry || entry.state !== task.state || stamp > entry.stamp + 2.0) {
+        const started = this.runningStartedAt.get(task.uniqueKey);
+        const runDur = started != null ? Math.max(0, nowSec - started) : 0;
+        if (task.state === 'green') this.runningStartedAt.delete(task.uniqueKey);
+        entry = {
+          state: task.state,
+          stamp,
+          firstSeenAt: nowSec,
+          runDurationAtEntry: runDur,
+        };
+        this.pendingAlerts.set(task.uniqueKey, entry);
+      }
+
+      // Gate 1: Long-task filter for completed (green) alerts
+      if (task.state === 'green' && minGreenDuration > 0 && entry.runDurationAtEntry < minGreenDuration) {
+        this.pushedSignatures.set(task.uniqueKey, { state: task.state, stamp });
+        this.pendingAlerts.delete(task.uniqueKey);
+        continue;
+      }
+
+      // Gate 2: Unhandled pending delay (wait until alert remains unhandled >= pendingDelaySeconds)
+      const elapsedPending = Math.max(0, nowSec - entry.firstSeenAt);
+      if (delayThreshold > 0 && elapsedPending < delayThreshold) {
+        continue;
+      }
+
+      // Gate 3: Optional desk-idle filter
+      if (!idlePassed) {
+        this.pushedSignatures.set(task.uniqueKey, { state: task.state, stamp });
+        this.pendingAlerts.delete(task.uniqueKey);
+        continue;
+      }
+
+      this.pushedSignatures.set(task.uniqueKey, { state: task.state, stamp });
+      this.pendingAlerts.delete(task.uniqueKey);
+
+      const subtitleParts = [];
+      if (task.subtitle) subtitleParts.push(task.subtitle);
+      if (task.state === 'green' && entry.runDurationAtEntry >= 60) {
+        subtitleParts.push(`耗时 ${formatMinutes(entry.runDurationAtEntry)}`);
+      }
+      if (elapsedPending >= 60) {
+        subtitleParts.push(`已挂起 ${formatMinutes(elapsedPending)}未处理`);
+      }
 
       const meta = APP_META[task.app];
       out.push({
@@ -370,10 +463,10 @@ class RemotePushNotifier {
         app: task.app,
         appLabel: meta ? meta.displayName : task.app,
         title: task.title || '',
-        subtitle: task.subtitle || '',
+        subtitle: subtitleParts.join(' · '),
         projectName: task.projectName || '',
         isUrgent: task.state === 'red',
-        timestamp: stamp || Date.now() / 1000,
+        timestamp: stamp || nowSec,
       });
     }
 

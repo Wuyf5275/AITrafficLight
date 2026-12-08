@@ -26,6 +26,8 @@ const DEFAULT_PREFS = Object.freeze({
     notifyGreen: true,
     onlyWhenIdle: false,
     idleThresholdSeconds: 60,
+    pendingDelaySeconds: 0,
+    minDurationForGreenSeconds: 0,
   },
   floatingTopCenter: null, // { x, y }
 });

@@ -1124,6 +1124,54 @@ html, body {
   flex-wrap: wrap;
 }
 
+.push-preset-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4.5px;
+}
+
+.push-preset-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.push-preset-label {
+  font-size: 9.6px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.68);
+  white-space: nowrap;
+}
+
+.push-preset-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.push-preset-pill {
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.64);
+  font-size: 9.2px;
+  font-weight: 600;
+  padding: 2.5px 6.5px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.push-preset-pill:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+
+.push-preset-pill.active {
+  background: rgba(72, 144, 255, 0.38);
+  border-color: rgba(122, 198, 255, 0.72);
+  color: #fff;
+}
+
 .push-check-chip {
   border: none;
   background: rgba(255, 255, 255, 0.05);
@@ -1436,7 +1484,7 @@ html, body {
 }
 
 .expanded-content.push-open .task-viewport {
-  min-height: 218px;
+  min-height: 268px;
 }
 
 .task-viewport.scrollable {

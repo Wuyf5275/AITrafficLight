@@ -50,7 +50,7 @@ enum IslandMetrics {
         let baseListHeight = expandedListHeight(for: coordinator.filteredTasks.count)
         // Ensure enough vertical room so popovers never clip even with 0 tasks
         let minPopoverHeight: CGFloat = coordinator.isPushSettingsOpen
-            ? 188
+            ? 234
             : ((coordinator.isPlatformPickerOpen || coordinator.isUsagePopoverOpen) ? 126 : 0)
         let listHeight = max(baseListHeight, minPopoverHeight)
         // Exact sum of expandedContent chrome:
@@ -1024,7 +1024,7 @@ struct DynamicIslandView: View {
         let items = coordinator.filteredTasks
         let baseHeight = IslandMetrics.expandedListHeight(for: items.count)
         let minPopoverHeight: CGFloat = coordinator.isPushSettingsOpen
-            ? 188
+            ? 234
             : ((coordinator.isPlatformPickerOpen || coordinator.isUsagePopoverOpen) ? 126 : 0)
         let viewportHeight = max(baseHeight, minPopoverHeight)
         let isScrollable = items.count >= 3
@@ -1517,12 +1517,13 @@ struct DynamicIslandView: View {
     // MARK: - Mobile & Watch Remote Push Popover
 
     private var pushSettingsPopover: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 6.5) {
             pushSettingsHeader
             Rectangle().fill(Color.white.opacity(0.12)).frame(height: 0.65)
             pushChannelGrid
             pushEndpointInputs
             pushTriggerToggles
+            pushTimeFilterRows
             pushHintAndStatus
             Rectangle().fill(Color.white.opacity(0.12)).frame(height: 0.65)
             pushSettingsFooter
@@ -1662,6 +1663,62 @@ struct DynamicIslandView: View {
                 draftPushConfig.onlyWhenIdle.toggle()
             }
             Spacer(minLength: 0)
+        }
+    }
+
+    private var pushTimeFilterRows: some View {
+        VStack(alignment: .leading, spacing: 4.5) {
+            pushPresetRow(
+                label: "未处理延迟推",
+                presets: [(0, "立即"), (60, "1分"), (300, "5分"), (600, "10分")],
+                selected: draftPushConfig.pendingDelaySeconds
+            ) { val in
+                draftPushConfig.pendingDelaySeconds = val
+            }
+
+            pushPresetRow(
+                label: "完成仅推长任务",
+                presets: [(0, "不限"), (60, ">1分"), (300, ">5分"), (600, ">10分")],
+                selected: draftPushConfig.minDurationForGreenSeconds
+            ) { val in
+                draftPushConfig.minDurationForGreenSeconds = val
+            }
+        }
+    }
+
+    private func pushPresetRow(
+        label: String,
+        presets: [(Int, String)],
+        selected: Int,
+        onSelect: @escaping (Int) -> Void
+    ) -> some View {
+        HStack(spacing: 4) {
+            Text(label)
+                .font(.system(size: 9.6, weight: .medium, design: .rounded))
+                .foregroundStyle(.white.opacity(0.68))
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            ForEach(presets, id: \.0) { item in
+                let isSelected = selected == item.0
+                Button {
+                    onSelect(item.0)
+                } label: {
+                    Text(item.1)
+                        .font(.system(size: 9.2, weight: isSelected ? .semibold : .medium, design: .rounded))
+                        .foregroundStyle(isSelected ? .white : .white.opacity(0.62))
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 2.5)
+                        .background(
+                            Capsule().fill(isSelected ? Color(red: 0.28, green: 0.56, blue: 1.0).opacity(0.40) : Color.white.opacity(0.06))
+                        )
+                        .overlay(
+                            Capsule().strokeBorder(isSelected ? Color(red: 0.48, green: 0.78, blue: 1.0).opacity(0.70) : Color.white.opacity(0.10), lineWidth: 0.6)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 
