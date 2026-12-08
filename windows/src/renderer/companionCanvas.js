@@ -321,30 +321,132 @@
     ctx.restore();
   }
 
+  function drawFluidSprite(ctx, {
+    img,
+    nextImg = null,
+    blend = 0,
+    x,
+    y,
+    size,
+    scaleX = 1,
+    scaleY = 1,
+    tiltRad = 0,
+    flipX = 1,
+    nextFlipX = null,
+    echoX = 0,
+    echoY = 0,
+    echoOpacity = 0,
+  }) {
+    if (!isImgReady(img)) return;
+    const pivotY = size * 0.42;
+    const drawY = -size * 0.5 - pivotY;
+    const clampedBlend = Math.min(Math.max(blend || 0, 0), 1);
+    const shouldBlend = isImgReady(nextImg) && nextImg !== img && clampedBlend > 0.01;
+    const smoothB = clampedBlend * clampedBlend * (3 - 2 * clampedBlend);
+
+    if (echoOpacity > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = echoOpacity;
+      ctx.translate(x + echoX, y + echoY + pivotY);
+      ctx.rotate(tiltRad * 0.85);
+      ctx.scale(scaleX * flipX * 0.96, scaleY * 0.96);
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(img, -size * 0.5, drawY, size, size);
+      ctx.restore();
+    }
+
+    ctx.save();
+    if (shouldBlend) {
+      ctx.globalAlpha = 1 - smoothB * 0.44;
+    }
+    ctx.translate(x, y + pivotY);
+    ctx.rotate(tiltRad);
+    ctx.scale(scaleX * flipX, scaleY);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(img, -size * 0.5, drawY, size, size);
+    ctx.restore();
+
+    if (shouldBlend) {
+      const targetFlip = nextFlipX != null ? nextFlipX : flipX;
+      ctx.save();
+      ctx.globalAlpha = smoothB;
+      ctx.translate(x, y + pivotY);
+      ctx.rotate(tiltRad);
+      ctx.scale(scaleX * targetFlip, scaleY);
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(nextImg, -size * 0.5, drawY, size, size);
+      ctx.restore();
+    }
+  }
+
+  function phasedSwitchPick(segments, cycle, t, fadeWin = 0.18) {
+    let pos = t % cycle;
+    if (pos < 0) pos += cycle;
+    let prevEnd = 0;
+    for (let i = 0; i < segments.length; i += 1) {
+      const seg = segments[i];
+      if (pos < seg.end || i === segments.length - 1) {
+        const nextSeg = segments[(i + 1) % segments.length];
+        const dur = Math.max(0.05, seg.end - prevEnd);
+        const localFrac = Math.min(1, Math.max(0, (pos - prevEnd) / dur));
+        const timeLeft = seg.end - pos;
+        const timeIn = pos - prevEnd;
+        const blend = (timeLeft < fadeWin && seg.img !== nextSeg.img)
+          ? (1 - Math.max(0, timeLeft / fadeWin))
+          : 0;
+        const pop = timeIn < 0.20 ? (1 - timeIn / 0.20) : 0;
+        const lift = typeof seg.lift === 'function' ? seg.lift(localFrac, t) : (seg.lift || 0);
+        return { img: seg.img, nextImg: nextSeg.img, blend, lift, pop };
+      }
+      prevEnd = seg.end;
+    }
+    return { img: segments[0].img, nextImg: null, blend: 0, lift: 0, pop: 0 };
+  }
+
   function pickStageSpriteAndLift(themeId, mood, t, poke, pokeNonce, allowExcursionHandoff) {
     if (themeId === 'minimalCat') {
       const d = SPRITES.minimalCat;
-      if (poke > 0.12) return { img: d.jump, lift: Math.sin(poke * Math.PI) * 0.12 };
+      if (poke > 0.12) return { img: d.jump, nextImg: null, blend: 0, lift: Math.sin(poke * Math.PI) * 0.12, pop: poke };
       if (mood === 'idle') {
-        const c = t % 9.0;
-        if (c > 5.0 && c < 7.2) return { img: d.lick, lift: 0 };
-        if (c >= 7.2 && c < 8.4) return { img: d.cute, lift: 0 };
-        return { img: d.idle, lift: 0 };
+        return phasedSwitchPick([
+          { end: 5.0, img: d.idle, lift: 0 },
+          { end: 7.2, img: d.lick, lift: 0 },
+          { end: 8.4, img: d.cute, lift: 0 },
+          { end: 9.0, img: d.idle, lift: 0 },
+        ], 9.0, t, 0.20);
       }
       if (mood === 'working') {
-        const c = t % 8.8;
-        if (c < 3.0) return { img: Math.floor(t * 6) % 2 === 0 ? d.run : d.working, lift: 0.04 };
-        if (c < 4.5) return { img: d.jump, lift: 0.08 };
-        if (c < 6.6) return { img: d.lick, lift: 0 };
-        return { img: d.cute, lift: 0.02 };
+        const pos = ((t % 8.8) + 8.8) % 8.8;
+        if (pos < 3.0) {
+          const sp = t * 6.5;
+          const idx = Math.floor(sp) % 2;
+          const frac = sp - Math.floor(sp);
+          return {
+            img: idx === 0 ? d.run : d.working,
+            nextImg: idx === 0 ? d.working : d.run,
+            blend: frac > 0.62 ? (frac - 0.62) / 0.38 : 0,
+            lift: Math.abs(Math.sin(sp * Math.PI)) * 0.045,
+            pop: 0,
+          };
+        }
+        return phasedSwitchPick([
+          { end: 3.0, img: d.run, lift: 0.04 },
+          { end: 4.5, img: d.jump, lift: (f) => Math.sin(f * Math.PI) * 0.085 },
+          { end: 6.6, img: d.lick, lift: 0 },
+          { end: 8.8, img: d.cute, lift: (f) => Math.sin(f * Math.PI) * 0.025 },
+        ], 8.8, t, 0.20);
       }
       if (mood === 'attention') {
-        return { img: (t % 1.28) < 0.66 ? d.attention : d.cute, lift: 0.06 };
+        return phasedSwitchPick([
+          { end: 0.64, img: d.attention, lift: 0.05 },
+          { end: 1.28, img: d.cute, lift: 0.04 },
+        ], 1.28, t, 0.16);
       }
-      const cc = t % 3.2;
-      if (cc < 1.5) return { img: d.jump, lift: 0.08 };
-      if (cc > 2.2) return { img: d.cute, lift: 0.02 };
-      return { img: d.done, lift: 0.02 };
+      return phasedSwitchPick([
+        { end: 1.5, img: d.jump, lift: (f) => Math.sin(f * Math.PI) * 0.095 },
+        { end: 2.2, img: d.done, lift: 0.02 },
+        { end: 3.2, img: d.cute, lift: (f) => Math.sin(f * Math.PI) * 0.03 },
+      ], 3.2, t, 0.18);
     }
 
     const pack = SPRITES[themeId] || SPRITES.pixelPet;
@@ -352,7 +454,10 @@
     if (poke > 0.12 && pack.dance && pack.dance.length >= 4) {
       return {
         img: pack.dance[Math.abs(pokeNonce) % pack.dance.length],
+        nextImg: null,
+        blend: 0,
         lift: Math.sin(poke * Math.PI) * 0.11,
+        pop: poke,
       };
     }
 
@@ -361,28 +466,48 @@
         let c = t % ExcursionClock.cycleDuration;
         if (c < 0) c += ExcursionClock.cycleDuration;
         if (c >= 3.55 && c < ExcursionClock.homeDuration) {
-          return { img: c >= 4.15 ? pack.dance[0] : pack.dance[3], lift: c >= 4.15 ? 0.06 : 0.02 };
+          if (c < 4.15) {
+            const left = 4.15 - c;
+            return {
+              img: pack.dance[3],
+              nextImg: pack.dance[0],
+              blend: left < 0.18 ? 1 - Math.max(0, left / 0.18) : 0,
+              lift: 0.025,
+              pop: c < 3.75 ? 1 - (c - 3.55) / 0.20 : 0,
+            };
+          }
+          const hf = (c - 4.15) / Math.max(0.05, ExcursionClock.homeDuration - 4.15);
+          return {
+            img: pack.dance[0],
+            nextImg: null,
+            blend: 0,
+            lift: Math.sin(hf * Math.PI) * 0.075,
+            pop: c < 4.35 ? 1 - (c - 4.15) / 0.20 : 0,
+          };
         }
-        return { img: base, lift: 0 };
+        const preBlend = (c >= 3.37 && c < 3.55) ? (c - 3.37) / 0.18 : 0;
+        return { img: base, nextImg: preBlend > 0 ? pack.dance[3] : null, blend: preBlend, lift: 0, pop: 0 };
       }
-      const c = t % 5.6;
-      if (c < 2.6) return { img: base, lift: 0 };
-      if (c < 3.4) return { img: pack.dance[3], lift: 0.02 };
-      if (c < 4.1) return { img: pack.dance[1], lift: 0.03 };
-      if (c < 4.8) return { img: pack.dance[2], lift: 0.03 };
-      return { img: pack.dance[0], lift: 0.08 };
+      return phasedSwitchPick([
+        { end: 2.6, img: base, lift: 0 },
+        { end: 3.4, img: pack.dance[3], lift: (f) => Math.sin(f * Math.PI) * 0.032 },
+        { end: 4.1, img: pack.dance[1], lift: (f) => Math.sin(f * Math.PI) * 0.040 },
+        { end: 4.8, img: pack.dance[2], lift: (f) => Math.sin(f * Math.PI) * 0.040 },
+        { end: 5.6, img: pack.dance[0], lift: (f) => Math.sin(f * Math.PI) * 0.095 },
+      ], 5.6, t, 0.18);
     }
 
     if (mood === 'done' && pack.dance && pack.dance.length >= 4) {
-      const c = t % 4.5;
-      if (c < 0.70) return { img: pack.dance[0], lift: Math.sin((c / 0.70) * Math.PI) * 0.11 };
-      if (c < 1.35) return { img: pack.dance[1], lift: 0.02 };
-      if (c < 2.00) return { img: pack.dance[2], lift: 0.02 };
-      if (c < 2.65) return { img: pack.dance[3], lift: Math.abs(Math.sin(t * 7.0)) * 0.03 };
-      return { img: base, lift: 0 };
+      return phasedSwitchPick([
+        { end: 0.75, img: pack.dance[0], lift: (f) => Math.sin(f * Math.PI) * 0.115 },
+        { end: 1.40, img: pack.dance[1], lift: (f) => Math.sin(f * Math.PI) * 0.032 },
+        { end: 2.05, img: pack.dance[2], lift: (f) => Math.sin(f * Math.PI) * 0.032 },
+        { end: 2.70, img: pack.dance[3], lift: (_f, now) => Math.abs(Math.sin(now * 7.4)) * 0.038 },
+        { end: 4.50, img: base, lift: 0 },
+      ], 4.5, t, 0.18);
     }
 
-    return { img: base, lift: 0 };
+    return { img: base, nextImg: null, blend: 0, lift: 0, pop: 0 };
   }
 
   function renderStageCanvas(canvas, opts) {
@@ -426,24 +551,68 @@
 
     const pick = pickStageSpriteAndLift(themeId, mood, t, poke, pokeNonce, allowExcursionHandoff);
 
+    const popElastic = Math.sin((pick.pop || 0) * Math.PI) * 0.05;
+    let offsetX = 0;
     let offsetY = -pick.lift * s;
-    let scaleX = 1;
-    let scaleY = 1;
+    let scaleX = 1 + popElastic;
+    let scaleY = 1 - popElastic * 0.85;
+    let tiltRad = 0;
 
     if (mood === 'idle') {
-      const breath = Math.sin(t * 2.0);
-      offsetY += breath * s * 0.012;
-      scaleX = 1 + breath * 0.014;
-      scaleY = 1 - breath * 0.014;
+      const breath = Math.sin(t * 2.1);
+      offsetX = Math.sin(t * 0.85) * s * 0.012;
+      offsetY += breath * s * 0.016;
+      scaleX *= (1 + breath * 0.022);
+      scaleY *= (1 - breath * 0.020);
+      tiltRad = Math.sin(t * 1.15) * 0.028;
     } else if (mood === 'working') {
-      offsetY -= Math.abs(Math.sin(t * 7.6)) * s * 0.018;
+      const tap = Math.abs(Math.sin(t * 6.8));
+      const sq = (1 - tap) * 0.026;
+      const stretch = pick.lift * 0.55;
+      offsetX = Math.sin(t * 3.4) * s * 0.014;
+      offsetY -= tap * s * 0.026;
+      scaleX *= (1 + sq - stretch * 0.5);
+      scaleY *= (1 - sq + stretch * 0.65);
+      tiltRad = Math.sin(t * 3.4) * 0.042;
     } else if (mood === 'attention') {
-      const c = t % 1.35;
-      const hop = c < 0.32 ? Math.sin((c / 0.32) * Math.PI) : (c < 0.62 ? Math.sin(((c - 0.32) / 0.30) * Math.PI) * 0.75 : 0);
-      offsetY -= hop * s * 0.085;
+      const c = ((t % 1.32) + 1.32) % 1.32;
+      if (c < 0.12) {
+        const k = Math.sin((c / 0.12) * Math.PI * 0.5);
+        scaleX *= (1 + k * 0.075);
+        scaleY *= (1 - k * 0.075);
+      } else if (c < 0.44) {
+        const p = (c - 0.12) / 0.32;
+        const hop = Math.sin(p * Math.PI);
+        offsetY -= hop * s * 0.095;
+        scaleX *= (1 - hop * 0.055);
+        scaleY *= (1 + hop * 0.068);
+        tiltRad = 0.065 * Math.cos(p * Math.PI);
+      } else if (c < 0.72) {
+        const p = (c - 0.44) / 0.28;
+        const hop = Math.sin(p * Math.PI) * 0.76;
+        offsetY -= hop * s * 0.095;
+        scaleX *= (1 - hop * 0.042);
+        scaleY *= (1 + hop * 0.052);
+        tiltRad = -0.055 * Math.cos(p * Math.PI);
+      } else if (c < 0.90) {
+        const lp = (c - 0.72) / 0.18;
+        const damp = Math.sin(lp * Math.PI) * (1 - lp * 0.5);
+        scaleX *= (1 + damp * 0.065);
+        scaleY *= (1 - damp * 0.060);
+      } else {
+        tiltRad = Math.sin(t * 4.5) * 0.025;
+      }
+    } else if (mood === 'done') {
+      const bounce = Math.abs(Math.sin(t * 4.6));
+      const stretch = Math.min(0.075, pick.lift * 0.65);
+      offsetX = Math.sin(t * 2.3) * s * 0.018;
+      offsetY -= bounce * s * 0.024;
+      scaleX *= (1 + (1 - bounce) * 0.028 - stretch * 0.55);
+      scaleY *= (1 - (1 - bounce) * 0.026 + stretch * 0.70);
+      tiltRad = Math.sin(t * 2.3) * 0.055;
     }
 
-    const cx = w * 0.5;
+    const cx = w * 0.5 + offsetX;
     const cy = s * 0.53 + offsetY;
 
     const glowR = s * 0.52;
@@ -484,14 +653,18 @@
     }
 
     const drawSide = s * 0.98;
-    if (isImgReady(pick.img)) {
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.scale(scaleX, scaleY);
-      ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(pick.img, -drawSide * 0.5, -drawSide * 0.5, drawSide, drawSide);
-      ctx.restore();
-    }
+    drawFluidSprite(ctx, {
+      img: pick.img,
+      nextImg: pick.nextImg,
+      blend: pick.blend,
+      x: cx,
+      y: cy,
+      size: drawSide,
+      scaleX,
+      scaleY,
+      tiltRad,
+      flipX: 1,
+    });
 
     if (mood === 'attention') {
       drawAlertBadge(ctx, cx + s * 0.34, cy - s * 0.30, s * 0.115, t);
@@ -633,9 +806,18 @@
       ctx.stroke();
     }
 
-    // Select sprite & natural jump arc (ZERO cardboard warping!)
+    // Select fluid sprite, continuous gait physics, crossfade & velocity echo
     let img;
+    let nextImg = null;
+    let blend = 0;
     let flipX = 1;
+    let nextFlipX = null;
+    let scaleX = 1;
+    let scaleY = 1;
+    let tiltRad = 0;
+    let echoX = 0;
+    let echoY = 0;
+    let echoOpacity = 0;
     let isStarJumpBeat = false;
 
     if (themeId === 'minimalCat') {
@@ -643,18 +825,65 @@
       if (phase.kind === 'exiting' || phase.kind === 'returning' || poke > 0.12) {
         img = d.jump;
         flipX = phase.kind === 'returning' ? -1 : 1;
+        const arc = Math.sin((poke > 0.12 ? poke : phase.progress) * Math.PI);
+        scaleX = 1 - arc * 0.05;
+        scaleY = 1 + arc * 0.08;
+        echoX = -flipX * 2.2;
+        echoY = 1.4;
+        echoOpacity = 0.13;
       } else if (isDancing) {
-        const beat = Math.floor(danceProgress * 4) % 4;
-        img = beat === 0 ? d.jump : (beat === 1 || beat === 3 ? d.cute : d.lick);
+        const pos = danceProgress * 4;
+        const beat = Math.floor(pos) % 4;
+        const nextBeat = (beat + 1) % 4;
+        const frac = pos - Math.floor(pos);
+        const mapImg = (b) => (b === 0 ? d.jump : (b === 1 || b === 3 ? d.cute : d.lick));
+        img = mapImg(beat);
+        if (frac > 0.76) {
+          nextImg = mapImg(nextBeat);
+          blend = (frac - 0.76) / 0.24;
+        }
         if (beat === 0) {
-          liftY += Math.sin(((danceProgress * 4) % 1) * Math.PI) * 8;
+          const arc = Math.sin(frac * Math.PI);
+          liftY += arc * 8.5;
+          scaleX = 1 - arc * 0.05;
+          scaleY = 1 + arc * 0.07;
+          echoY = arc * 2.4;
+          echoOpacity = arc * 0.13;
           isStarJumpBeat = true;
+        } else {
+          tiltRad = Math.sin(frac * Math.PI * 2) * 0.08;
+          const b = Math.abs(Math.sin(frac * Math.PI * 2));
+          scaleX = 1 + (1 - b) * 0.04;
+          scaleY = 1 - (1 - b) * 0.04;
         }
       } else {
-        const beat = (t * 6.8) % 1;
-        img = beat < 0.64 ? d.run : d.working;
-        flipX = beat < 0.64 ? facing : -facing;
-        liftY += Math.abs(Math.sin(t * 6.8 * Math.PI)) * 3.8;
+        const stridePhase = t * 7.4;
+        const beat = stridePhase % 1;
+        if (beat < 0.62) {
+          img = d.run;
+          flipX = facing;
+          if (beat > 0.44) {
+            nextImg = d.working;
+            nextFlipX = -facing;
+            blend = (beat - 0.44) / 0.18;
+          }
+        } else {
+          img = d.working;
+          flipX = -facing;
+          if (beat > 0.82) {
+            nextImg = d.run;
+            nextFlipX = facing;
+            blend = (beat - 0.82) / 0.18;
+          }
+        }
+        const hop = Math.pow(Math.abs(Math.sin(stridePhase * Math.PI)), 1.25);
+        liftY += hop * 4.4;
+        scaleX = 1 + (1 - hop) * 0.065 - hop * 0.04;
+        scaleY = 1 - (1 - hop) * 0.055 + hop * 0.068;
+        tiltRad = facing * (0.045 + Math.sin(stridePhase * Math.PI * 2) * 0.055);
+        echoX = -facing * 2.6;
+        echoY = 0.4;
+        echoOpacity = 0.13;
       }
     } else {
       const pack = SPRITES[themeId] || SPRITES.pixelPet;
@@ -662,31 +891,80 @@
       if (poke > 0.12) {
         img = pack.dance[0] || fallback;
         isStarJumpBeat = true;
+        const s = Math.sin(poke * Math.PI);
+        scaleX = 1 - s * 0.05;
+        scaleY = 1 + s * 0.08;
+        echoY = 2.4;
+        echoOpacity = 0.14;
       } else if (phase.kind === 'exiting' || phase.kind === 'returning') {
         img = pack.dance[0] || fallback;
         flipX = phase.kind === 'returning' ? -1 : 1;
+        const arc = Math.sin(phase.progress * Math.PI);
+        scaleX = 1 - arc * 0.05;
+        scaleY = 1 + arc * 0.08;
+        tiltRad = flipX * Math.cos(phase.progress * Math.PI) * 0.14;
+        echoX = -flipX * 2.4;
+        echoY = 1.4;
+        echoOpacity = 0.14;
       } else if (isDancing) {
         const seq = [0, 1, 3, 2, 0, 1, 2, 3];
         const stepPos = danceProgress * seq.length;
         const idx = Math.min(seq.length - 1, Math.max(0, Math.floor(stepPos)));
+        const nextIdx = (idx + 1) % seq.length;
         const frac = stepPos - Math.floor(stepPos);
         const sIdx = seq[idx];
+        const nextSIdx = seq[nextIdx];
         img = pack.dance[sIdx] || fallback;
+        if (frac > 0.76 && nextSIdx !== sIdx) {
+          nextImg = pack.dance[nextSIdx] || fallback;
+          blend = (frac - 0.76) / 0.24;
+        }
+        const arrivalElastic = Math.exp(-frac * 7.5) * Math.sin(frac * Math.PI * 3);
         if (sIdx === 0) {
-          liftY += Math.sin(frac * Math.PI) * 8.5;
+          const arc = Math.sin(frac * Math.PI);
+          liftY += arc * 9.0;
+          const landSq = frac > 0.80 ? Math.sin(((frac - 0.80) / 0.20) * Math.PI) : 0;
+          scaleX = 1 - arc * 0.055 + landSq * 0.075;
+          scaleY = 1 + arc * 0.072 - landSq * 0.068;
+          tiltRad = Math.sin(frac * Math.PI * 2) * 0.055;
+          echoY = arc * 2.6;
+          echoOpacity = arc * 0.14;
           isStarJumpBeat = true;
         } else if (sIdx === 1 || sIdx === 2) {
-          liftY += Math.sin(frac * Math.PI) * 2.4;
+          const waveArc = Math.sin(frac * Math.PI);
+          liftY += waveArc * 2.8;
+          scaleX = 1 + arrivalElastic * 0.055;
+          scaleY = 1 - arrivalElastic * 0.050 + waveArc * 0.025;
+          tiltRad = (sIdx === 1 ? -1 : 1) * (0.045 + waveArc * 0.042);
         } else {
-          liftY += Math.abs(Math.sin(frac * Math.PI * 2)) * 1.8;
+          const bounce = Math.abs(Math.sin(frac * Math.PI * 2));
+          liftY += bounce * 2.2;
+          scaleX = 1 + (1 - bounce) * 0.045;
+          scaleY = 1 - (1 - bounce) * 0.042;
+          tiltRad = Math.sin(frac * Math.PI * 2) * 0.070;
         }
       } else {
-        // Real 4-frame running cycle (8 FPS), horizontally mirrored when running left!
+        // High-refresh fluid running: 10.5 FPS stride + 38% optical micro-crossfade
+        // + continuous sine gait arc + feet-anchored squash/stretch + momentum lean + sprint echo!
         flipX = facing;
-        const rIdx = Math.floor(t * 8.0) % pack.run.length;
+        const stridePhase = t * 10.5;
+        const gait = Math.pow(Math.abs(Math.sin((stridePhase * 0.5) * Math.PI)), 1.25);
+        const count = pack.run.length || 1;
+        const rIdx = Math.floor(stridePhase) % count;
+        const nextRIdx = (rIdx + 1) % count;
+        const frac = stridePhase - Math.floor(stridePhase);
         img = pack.run[rIdx] || fallback;
-        if (rIdx === 1) liftY += 3.8;
-        else if (rIdx === 0 || rIdx === 2) liftY += 1.0;
+        if (frac > 0.62) {
+          nextImg = pack.run[nextRIdx] || fallback;
+          blend = (frac - 0.62) / 0.38;
+        }
+        liftY += gait * 4.4;
+        scaleX = 1 + (1 - gait) * 0.048 - gait * 0.032;
+        scaleY = 1 - (1 - gait) * 0.045 + gait * 0.042;
+        tiltRad = facing * (0.055 + Math.sin(stridePhase * Math.PI) * 0.032);
+        echoX = -facing * 2.8;
+        echoY = 0.4;
+        echoOpacity = 0.14;
       }
     }
 
@@ -753,14 +1031,22 @@
       ctx.fill();
     }
 
-    if (isImgReady(img)) {
-      ctx.save();
-      ctx.translate(cx, cy - liftY);
-      ctx.scale(flipX, 1);
-      ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(img, -size * 0.5, -size * 0.5, size, size);
-      ctx.restore();
-    }
+    drawFluidSprite(ctx, {
+      img,
+      nextImg,
+      blend,
+      x: cx,
+      y: cy - liftY,
+      size,
+      scaleX,
+      scaleY,
+      tiltRad,
+      flipX,
+      nextFlipX,
+      echoX,
+      echoY,
+      echoOpacity,
+    });
 
     if (isDancing) {
       if (isStarJumpBeat) {

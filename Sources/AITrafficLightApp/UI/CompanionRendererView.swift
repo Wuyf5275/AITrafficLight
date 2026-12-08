@@ -49,11 +49,81 @@ enum CompanionSpriteStore {
         }
     }
 
-    /// Pre-loads all 5 skin sprite sets on a background queue after launch so the very first
-    /// hover expansion renders theme strip avatars with 0ms main-thread disk I/O hitch.
-    static func prewarmAvatars() {
+    /// Pre-loads all 5 skins' base AND excursion action sprite sets on a background queue after launch
+    /// so neither hover expansion nor the very first working excursion ever stalls the main thread.
+    static func prewarmAll() {
         for theme in IslandTheme.allCases {
             _ = avatarImage(for: theme)
+        }
+        _ = duoduoActions
+        _ = gptActions
+        _ = geminiActions
+        _ = claudeActions
+        _ = whaleActions
+    }
+
+    static func prewarmAvatars() {
+        prewarmAll()
+    }
+
+    /// Opacity-preserving smooth crossfade + feet-anchored transform + optional subtle velocity echo.
+    /// Keeps combined alpha >= 0.90 during blend so limbs flow like 120Hz Live2D without ghosting dips.
+    static func drawFluidSprite(
+        ctx: inout GraphicsContext,
+        sprite: NSImage,
+        nextSprite: NSImage? = nil,
+        blend: Double = 0,
+        center: CGPoint,
+        drawSide: CGFloat,
+        scaleX: CGFloat = 1,
+        scaleY: CGFloat = 1,
+        tiltRad: Double = 0,
+        flipX: CGFloat = 1,
+        nextFlipX: CGFloat? = nil,
+        echoOffset: CGPoint = .zero,
+        echoOpacity: Double = 0
+    ) {
+        let clampedBlend = min(max(blend, 0), 1)
+        let shouldBlend = (nextSprite != nil && nextSprite !== sprite && clampedBlend > 0.01)
+        let pivotY = drawSide * 0.42
+        let drawRect = CGRect(x: -drawSide * 0.5, y: -drawSide * 0.5 - pivotY, width: drawSide, height: drawSide)
+
+        // Optional whisper-soft velocity motion echo (Celeste / Ori 120Hz fluidity cue)
+        if echoOpacity > 0.01 {
+            ctx.drawLayer { echoCtx in
+                echoCtx.opacity = echoOpacity
+                echoCtx.translateBy(x: center.x + echoOffset.x, y: center.y + echoOffset.y + pivotY)
+                echoCtx.rotate(by: Angle(radians: tiltRad * 0.85))
+                echoCtx.scaleBy(x: scaleX * flipX * 0.96, y: scaleY * 0.96)
+                let resolvedEcho = echoCtx.resolve(Image(nsImage: sprite))
+                echoCtx.draw(resolvedEcho, in: drawRect)
+            }
+        }
+
+        // Primary sprite (bottom-anchored pivot so breathing, squash, lean & jumps stay grounded!)
+        let smoothB = clampedBlend * clampedBlend * (3.0 - 2.0 * clampedBlend)
+        ctx.drawLayer { layerCtx in
+            if shouldBlend {
+                layerCtx.opacity = 1.0 - smoothB * 0.44
+            }
+            layerCtx.translateBy(x: center.x, y: center.y + pivotY)
+            layerCtx.rotate(by: Angle(radians: tiltRad))
+            layerCtx.scaleBy(x: scaleX * flipX, y: scaleY)
+            let resolved = layerCtx.resolve(Image(nsImage: sprite))
+            layerCtx.draw(resolved, in: drawRect)
+        }
+
+        // Blended outgoing/incoming adjacent frame bridge
+        if shouldBlend, let target = nextSprite {
+            let targetFlip = nextFlipX ?? flipX
+            ctx.drawLayer { nextCtx in
+                nextCtx.opacity = smoothB
+                nextCtx.translateBy(x: center.x, y: center.y + pivotY)
+                nextCtx.rotate(by: Angle(radians: tiltRad))
+                nextCtx.scaleBy(x: scaleX * targetFlip, y: scaleY)
+                let resolvedNext = nextCtx.resolve(Image(nsImage: target))
+                nextCtx.draw(resolvedNext, in: drawRect)
+            }
         }
     }
 
@@ -124,7 +194,9 @@ struct CompanionRendererView: View {
             if let staticTime {
                 canvasView(time: staticTime, pokeAge: 99, arrivalAge: 99)
             } else {
-                TimelineView(.animation(minimumInterval: mood == .idle ? 1.0 / 24.0 : 1.0 / 50.0, paused: isPaused)) { timeline in
+                // Native 120Hz ProMotion VSync lock when active (zero 50fps 3:2 pulldown judder!),
+                // and exact 60Hz VSync lock during gentle idle breathing (0.0155s never drops to 30fps on 60Hz screens)
+                TimelineView(.animation(minimumInterval: mood == .idle ? 0.0155 : nil, paused: isPaused)) { timeline in
                     let now = timeline.date.timeIntervalSinceReferenceDate
                     let pokeAge = now - lastPokeTime
                     let arrivalAge = now - lastBoxArrivalTime
@@ -673,70 +745,128 @@ struct CompanionRendererView: View {
         }
     }
 
+    private struct BlendedSpritePick {
+        let sprite: NSImage
+        let nextSprite: NSImage?
+        let blend: Double
+        let liftRatio: CGFloat
+        let popPulse: Double
+    }
+
     private func drawMinimalCat(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, mood: IslandMood, poke: Double) {
         if let baseSprite = CompanionSpriteStore.duoduoSprites[mood] {
             let motion = computePetMotion(t: t, s: s, patrolSpan: patrolSpan, mood: mood, poke: poke)
-            let activeSprite: NSImage
-            if poke > 0.15 {
-                // Joyful high jump when petted!
-                activeSprite = CompanionSpriteStore.duoduoActions[.jump]
-                    ?? CompanionSpriteStore.duoduoSprites[.done]
-                    ?? baseSprite
-            } else {
-                switch mood {
-                case .idle:
-                    // Cozy nap punctuated by cute paw-licking and shy UwU peeks!
-                    let cycle = t.truncatingRemainder(dividingBy: 9.0)
-                    if cycle > 5.0 && cycle < 7.2, let lickSprite = CompanionSpriteStore.duoduoActions[.lick] {
-                        activeSprite = lickSprite
-                    } else if cycle >= 7.2 && cycle < 8.4, let cuteSprite = CompanionSpriteStore.duoduoActions[.cute] {
-                        activeSprite = cuteSprite
-                    } else {
-                        activeSprite = baseSprite
-                    }
-                case .working:
-                    // Lively multi-action cycle: running gallop -> jump -> lick -> act cute!
-                    let cycle = t.truncatingRemainder(dividingBy: 8.8)
-                    if cycle < 3.0 {
-                        let stride = Int(floor(t * 6.0)) % 2 == 0
-                        activeSprite = stride
-                            ? (CompanionSpriteStore.duoduoActions[.run] ?? baseSprite)
-                            : baseSprite
-                    } else if cycle < 4.5, let jumpSprite = CompanionSpriteStore.duoduoActions[.jump] {
-                        activeSprite = jumpSprite
-                    } else if cycle < 6.6, let lickSprite = CompanionSpriteStore.duoduoActions[.lick] {
-                        activeSprite = lickSprite
-                    } else if let cuteSprite = CompanionSpriteStore.duoduoActions[.cute] {
-                        activeSprite = cuteSprite
-                    } else {
-                        activeSprite = baseSprite
-                    }
-                case .attention:
-                    // Urgent paw-waving & begging UwU cuteness to get your approval!
-                    activeSprite = motion.isSecondaryBeat
-                        ? baseSprite
-                        : (CompanionSpriteStore.duoduoActions[.cute] ?? CompanionSpriteStore.duoduoSprites[.working] ?? baseSprite)
-                case .done:
-                    // Celebratory joyful jumping & adorable UwU heart pose!
-                    let cheerCycle = t.truncatingRemainder(dividingBy: 3.2)
-                    if cheerCycle < 1.5, let jumpSprite = CompanionSpriteStore.duoduoActions[.jump] {
-                        activeSprite = jumpSprite
-                    } else if cheerCycle > 2.2, let cuteSprite = CompanionSpriteStore.duoduoActions[.cute] {
-                        activeSprite = cuteSprite
-                    } else {
-                        activeSprite = baseSprite
-                    }
-                }
-            }
-            drawRagdollSprite(ctx: &ctx, sprite: activeSprite, motion: motion, w: w, s: s, t: t, mood: mood, poke: poke)
+            let pick = selectDuoduoSpriteFrame(base: baseSprite, mood: mood, t: t, poke: poke, motion: motion)
+            let popBoost = CGFloat(sin(pick.popPulse * .pi)) * 0.048
+            let fluidMotion = PetMotion(
+                offsetX: motion.offsetX,
+                offsetY: motion.offsetY - pick.liftRatio * s,
+                scaleX: motion.scaleX * (1.0 + popBoost),
+                scaleY: motion.scaleY * (1.0 - popBoost * 0.85),
+                tiltRad: motion.tiltRad,
+                facing: motion.facing,
+                isSecondaryBeat: motion.isSecondaryBeat
+            )
+            drawRagdollSprite(
+                ctx: &ctx,
+                sprite: pick.sprite,
+                nextSprite: pick.nextSprite,
+                blend: pick.blend,
+                motion: fluidMotion,
+                w: w,
+                s: s,
+                t: t,
+                mood: mood,
+                poke: poke
+            )
             return
         }
         drawFallbackVectorCat(ctx: &ctx, cx: w * 0.5, s: s, t: t, mood: mood, poke: poke)
     }
 
+    private func selectDuoduoSpriteFrame(
+        base: NSImage,
+        mood: IslandMood,
+        t: Double,
+        poke: Double,
+        motion: PetMotion
+    ) -> BlendedSpritePick {
+        if poke > 0.15 {
+            let sp = CompanionSpriteStore.duoduoActions[.jump]
+                ?? CompanionSpriteStore.duoduoSprites[.done]
+                ?? base
+            return BlendedSpritePick(sprite: sp, nextSprite: nil, blend: 0, liftRatio: 0, popPulse: 0)
+        }
+
+        let fadeWin = 0.20
+        func phasedSwitch(segments: [(end: Double, sprite: NSImage)], cycle: Double) -> BlendedSpritePick {
+            let c = t.truncatingRemainder(dividingBy: cycle)
+            let pos = c < 0 ? c + cycle : c
+            var prevEnd: Double = 0
+            for idx in 0..<segments.count {
+                let seg = segments[idx]
+                if pos < seg.end || idx == segments.count - 1 {
+                    let nextSeg = segments[(idx + 1) % segments.count]
+                    let timeLeft = seg.end - pos
+                    let timeIn = pos - prevEnd
+                    let blend = (timeLeft < fadeWin && seg.sprite !== nextSeg.sprite)
+                        ? (1.0 - max(0, timeLeft / fadeWin))
+                        : 0
+                    let pop = (timeIn < 0.22) ? (1.0 - timeIn / 0.22) : 0
+                    return BlendedSpritePick(
+                        sprite: seg.sprite,
+                        nextSprite: nextSeg.sprite,
+                        blend: blend,
+                        liftRatio: 0,
+                        popPulse: pop
+                    )
+                }
+                prevEnd = seg.end
+            }
+            return BlendedSpritePick(sprite: base, nextSprite: nil, blend: 0, liftRatio: 0, popPulse: 0)
+        }
+
+        switch mood {
+        case .idle:
+            let lick = CompanionSpriteStore.duoduoActions[.lick] ?? base
+            let cute = CompanionSpriteStore.duoduoActions[.cute] ?? base
+            return phasedSwitch(segments: [(5.0, base), (7.2, lick), (8.4, cute), (9.0, base)], cycle: 9.0)
+
+        case .working:
+            let run = CompanionSpriteStore.duoduoActions[.run] ?? base
+            let jump = CompanionSpriteStore.duoduoActions[.jump] ?? base
+            let lick = CompanionSpriteStore.duoduoActions[.lick] ?? base
+            let cute = CompanionSpriteStore.duoduoActions[.cute] ?? base
+            let c = t.truncatingRemainder(dividingBy: 8.8)
+            let pos = c < 0 ? c + 8.8 : c
+            if pos < 3.0 {
+                // Smooth 120Hz optical crossfade between run & working gallop stride
+                let stridePos = t * 6.5
+                let strideIdx = Int(floor(stridePos)) % 2
+                let frac = stridePos - floor(stridePos)
+                let curr = strideIdx == 0 ? run : base
+                let next = strideIdx == 0 ? base : run
+                let blend = frac > 0.62 ? (frac - 0.62) / 0.38 : 0
+                return BlendedSpritePick(sprite: curr, nextSprite: next, blend: blend, liftRatio: 0, popPulse: 0)
+            }
+            return phasedSwitch(segments: [(3.0, run), (4.5, jump), (6.6, lick), (8.8, cute)], cycle: 8.8)
+
+        case .attention:
+            let cute = CompanionSpriteStore.duoduoActions[.cute] ?? CompanionSpriteStore.duoduoSprites[.working] ?? base
+            return phasedSwitch(segments: [(0.64, base), (1.28, cute)], cycle: 1.28)
+
+        case .done:
+            let jump = CompanionSpriteStore.duoduoActions[.jump] ?? base
+            let cute = CompanionSpriteStore.duoduoActions[.cute] ?? base
+            return phasedSwitch(segments: [(1.5, jump), (2.2, base), (3.2, cute)], cycle: 3.2)
+        }
+    }
+
     private func drawRagdollSprite(
         ctx: inout GraphicsContext,
         sprite: NSImage,
+        nextSprite: NSImage? = nil,
+        blend: Double = 0,
         motion m: PetMotion,
         w: CGFloat,
         s: CGFloat,
@@ -782,16 +912,20 @@ struct CompanionRendererView: View {
             drawCatPawTrail(ctx: &ctx, cx: cx, cy: cy, s: s, facing: m.facing, t: t)
         }
 
-        // Draw animated Ragdoll sprite with lively elastic bounce, flip & tilt
+        // Draw animated Ragdoll sprite with 120Hz feet-anchored physics & optical crossfade
         let drawSide = s * (isCompactStage ? 0.98 : 0.96)
-        ctx.drawLayer { layerCtx in
-            layerCtx.translateBy(x: cx, y: cy)
-            layerCtx.rotate(by: Angle(radians: m.tiltRad))
-            layerCtx.scaleBy(x: m.scaleX * m.facing, y: m.scaleY)
-            let resolved = layerCtx.resolve(Image(nsImage: sprite))
-            let rect = CGRect(x: -drawSide * 0.5, y: -drawSide * 0.5, width: drawSide, height: drawSide)
-            layerCtx.draw(resolved, in: rect)
-        }
+        CompanionSpriteStore.drawFluidSprite(
+            ctx: &ctx,
+            sprite: sprite,
+            nextSprite: nextSprite,
+            blend: blend,
+            center: CGPoint(x: cx, y: cy),
+            drawSide: drawSide,
+            scaleX: m.scaleX,
+            scaleY: m.scaleY,
+            tiltRad: m.tiltRad,
+            flipX: m.facing
+        )
 
         // Expressive floating overlays anchored to the moving cat
         let pinkHeart = Color(red: 1.0, green: 0.48, blue: 0.68)
@@ -1077,61 +1211,87 @@ struct CompanionRendererView: View {
         mood: IslandMood,
         t: Double,
         poke: Double
-    ) -> (sprite: NSImage, liftRatio: CGFloat) {
+    ) -> BlendedSpritePick {
         if poke > 0.12, !actions.dance.isEmpty {
             let idx = abs(pokeNonce) % actions.dance.count
             let hop = CGFloat(sin(poke * .pi)) * 0.11
-            return (actions.dance[idx], hop)
+            return BlendedSpritePick(sprite: actions.dance[idx], nextSprite: nil, blend: 0, liftRatio: hop, popPulse: poke)
+        }
+
+        let fadeWin = 0.18
+        func phasedPick(segments: [(end: Double, sprite: NSImage, lift: (Double, Double) -> CGFloat)], cycle: Double) -> BlendedSpritePick {
+            let raw = t.truncatingRemainder(dividingBy: cycle)
+            let pos = raw < 0 ? raw + cycle : raw
+            var prevEnd: Double = 0
+            for idx in 0..<segments.count {
+                let seg = segments[idx]
+                if pos < seg.end || idx == segments.count - 1 {
+                    let nextSeg = segments[(idx + 1) % segments.count]
+                    let dur = max(0.05, seg.end - prevEnd)
+                    let localFrac = min(1, max(0, (pos - prevEnd) / dur))
+                    let timeLeft = seg.end - pos
+                    let timeIn = pos - prevEnd
+                    let blend = (timeLeft < fadeWin && seg.sprite !== nextSeg.sprite)
+                        ? (1.0 - max(0, timeLeft / fadeWin))
+                        : 0
+                    let pop = (timeIn < 0.20) ? (1.0 - timeIn / 0.20) : 0
+                    return BlendedSpritePick(
+                        sprite: seg.sprite,
+                        nextSprite: nextSeg.sprite,
+                        blend: blend,
+                        liftRatio: seg.lift(localFrac, t),
+                        popPulse: pop
+                    )
+                }
+                prevEnd = seg.end
+            }
+            return BlendedSpritePick(sprite: base, nextSprite: nil, blend: 0, liftRatio: 0, popPulse: 0)
         }
 
         switch mood {
         case .idle, .attention:
-            return (base, 0)
+            return BlendedSpritePick(sprite: base, nextSprite: nil, blend: 0, liftRatio: 0, popPulse: 0)
 
         case .working:
-            guard actions.dance.count >= 4 else { return (base, 0) }
+            guard actions.dance.count >= 4 else {
+                return BlendedSpritePick(sprite: base, nextSprite: nil, blend: 0, liftRatio: 0, popPulse: 0)
+            }
             if allowExcursionHandoff {
-                // Inside compact left-wing box (4.6s before hopping out):
-                // Typing intently -> stands up with cheerful double-fist pump right before leaping out!
                 let mod = t.truncatingRemainder(dividingBy: IslandExcursionClock.cycleDuration)
                 let c = mod < 0 ? mod + IslandExcursionClock.cycleDuration : mod
                 if c >= 3.55 && c < IslandExcursionClock.homeDuration {
-                    return (c >= 4.15 ? actions.dance[0] : actions.dance[3], c >= 4.15 ? 0.06 : 0.02)
+                    if c < 4.15 {
+                        let timeLeft = 4.15 - c
+                        let blend = timeLeft < fadeWin ? (1.0 - max(0, timeLeft / fadeWin)) : 0
+                        return BlendedSpritePick(sprite: actions.dance[3], nextSprite: actions.dance[0], blend: blend, liftRatio: 0.025, popPulse: c < 3.75 ? (1.0 - (c - 3.55) / 0.20) : 0)
+                    } else {
+                        let hopFrac = (c - 4.15) / max(0.05, IslandExcursionClock.homeDuration - 4.15)
+                        return BlendedSpritePick(sprite: actions.dance[0], nextSprite: nil, blend: 0, liftRatio: CGFloat(sin(hopFrac * .pi)) * 0.075, popPulse: c < 4.35 ? (1.0 - (c - 4.15) / 0.20) : 0)
+                    }
                 }
-                return (base, 0)
+                let preBlend = (c >= 3.37 && c < 3.55) ? (c - 3.37) / 0.18 : 0
+                return BlendedSpritePick(sprite: base, nextSprite: preBlend > 0 ? actions.dance[3] : nil, blend: preBlend, liftRatio: 0, popPulse: 0)
             } else {
-                // Expanded hero portrait: lively rhythm alternating laptop work & hand-waving cheer!
-                let cyc = t.truncatingRemainder(dividingBy: 5.6)
-                let c = cyc < 0 ? cyc + 5.6 : cyc
-                if c < 2.6 {
-                    return (base, 0)
-                } else if c < 3.4 {
-                    return (actions.dance[3], 0.02)
-                } else if c < 4.1 {
-                    return (actions.dance[1], 0.03)
-                } else if c < 4.8 {
-                    return (actions.dance[2], 0.03)
-                } else {
-                    return (actions.dance[0], 0.08)
-                }
+                return phasedPick(segments: [
+                    (2.6, base, { _, _ in 0 }),
+                    (3.4, actions.dance[3], { f, _ in CGFloat(sin(f * .pi)) * 0.032 }),
+                    (4.1, actions.dance[1], { f, _ in CGFloat(sin(f * .pi)) * 0.040 }),
+                    (4.8, actions.dance[2], { f, _ in CGFloat(sin(f * .pi)) * 0.040 }),
+                    (5.6, actions.dance[0], { f, _ in CGFloat(sin(f * .pi)) * 0.095 })
+                ], cycle: 5.6)
             }
 
         case .done:
-            guard actions.dance.count >= 4 else { return (base, 0) }
-            // Full-body celebration sequence: Star Jump ✌️ -> Left Wave -> Right Wink Wave -> Idol Bounce -> Sip Cup!
-            let cyc = t.truncatingRemainder(dividingBy: 4.5)
-            let c = cyc < 0 ? cyc + 4.5 : cyc
-            if c < 0.70 {
-                return (actions.dance[0], CGFloat(sin((c / 0.70) * .pi)) * 0.11)
-            } else if c < 1.35 {
-                return (actions.dance[1], 0.02)
-            } else if c < 2.00 {
-                return (actions.dance[2], 0.02)
-            } else if c < 2.65 {
-                return (actions.dance[3], CGFloat(abs(sin(t * 7.0))) * 0.03)
-            } else {
-                return (base, 0)
+            guard actions.dance.count >= 4 else {
+                return BlendedSpritePick(sprite: base, nextSprite: nil, blend: 0, liftRatio: 0, popPulse: 0)
             }
+            return phasedPick(segments: [
+                (0.75, actions.dance[0], { f, _ in CGFloat(sin(f * .pi)) * 0.115 }),
+                (1.40, actions.dance[1], { f, _ in CGFloat(sin(f * .pi)) * 0.032 }),
+                (2.05, actions.dance[2], { f, _ in CGFloat(sin(f * .pi)) * 0.032 }),
+                (2.70, actions.dance[3], { _, now in CGFloat(abs(sin(now * 7.4))) * 0.038 }),
+                (4.50, base, { _, _ in 0 })
+            ], cycle: 4.5)
         }
     }
 
@@ -1144,10 +1304,12 @@ struct CompanionRendererView: View {
                 t: t,
                 poke: poke
             )
-            let motion = computeCrispMascotMotion(t: t, s: s, mood: mood, extraLiftRatio: pick.liftRatio)
+            let motion = computeCrispMascotMotion(t: t, s: s, mood: mood, extraLiftRatio: pick.liftRatio, popPulse: pick.popPulse)
             drawStorybookMascotSprite(
                 ctx: &ctx,
                 sprite: pick.sprite,
+                nextSprite: pick.nextSprite,
+                blend: pick.blend,
                 motion: motion,
                 w: w,
                 s: s,
@@ -1173,10 +1335,12 @@ struct CompanionRendererView: View {
                 t: t,
                 poke: poke
             )
-            let motion = computeCrispMascotMotion(t: t, s: s, mood: mood, extraLiftRatio: pick.liftRatio)
+            let motion = computeCrispMascotMotion(t: t, s: s, mood: mood, extraLiftRatio: pick.liftRatio, popPulse: pick.popPulse)
             drawStorybookMascotSprite(
                 ctx: &ctx,
                 sprite: pick.sprite,
+                nextSprite: pick.nextSprite,
+                blend: pick.blend,
                 motion: motion,
                 w: w,
                 s: s,
@@ -1191,28 +1355,98 @@ struct CompanionRendererView: View {
         drawFallbackAppleAura(ctx: &ctx, w: w, s: s, t: t, mood: mood, poke: poke)
     }
 
-    /// Clean, natural micro-physics for pixel sprites — zero cardboard warping/wobble so real multi-frame limbs shine.
-    private func computeCrispMascotMotion(t: Double, s: CGFloat, mood: IslandMood, extraLiftRatio: CGFloat) -> PetMotion {
+    /// 120Hz Live2D-inspired organic secondary motion (feet-anchored squash/stretch, breathing, groove sway & pop).
+    private func computeCrispMascotMotion(t: Double, s: CGFloat, mood: IslandMood, extraLiftRatio: CGFloat, popPulse: Double = 0) -> PetMotion {
+        let popElastic = CGFloat(sin(popPulse * .pi)) * 0.052
         switch mood {
         case .idle:
-            let breath = CGFloat(sin(t * 2.0))
-            return PetMotion(offsetX: 0, offsetY: breath * s * 0.012 - extraLiftRatio * s, scaleX: 1.0 + breath * 0.014, scaleY: 1.0 - breath * 0.014, tiltRad: 0, facing: 1.0, isSecondaryBeat: false)
+            let breath = CGFloat(sin(t * 2.1))
+            let sway = sin(t * 1.15) * 0.028
+            return PetMotion(
+                offsetX: CGFloat(sin(t * 0.85)) * s * 0.012,
+                offsetY: breath * s * 0.016 - extraLiftRatio * s,
+                scaleX: (1.0 + breath * 0.022) * (1.0 + popElastic),
+                scaleY: (1.0 - breath * 0.020) * (1.0 - popElastic * 0.85),
+                tiltRad: sway,
+                facing: 1.0,
+                isSecondaryBeat: false
+            )
         case .working:
-            let tap = CGFloat(abs(sin(t * 7.6)))
-            return PetMotion(offsetX: 0, offsetY: -tap * s * 0.020 - extraLiftRatio * s, scaleX: 1.0, scaleY: 1.0, tiltRad: 0, facing: 1.0, isSecondaryBeat: false)
+            let groove = sin(t * 6.8)
+            let tap = CGFloat(abs(groove))
+            let tapSquash = CGFloat(1.0 - tap) * 0.026
+            let airStretch = extraLiftRatio * 0.55
+            return PetMotion(
+                offsetX: CGFloat(sin(t * 3.4)) * s * 0.014,
+                offsetY: -tap * s * 0.026 - extraLiftRatio * s,
+                scaleX: (1.0 + tapSquash - airStretch * 0.5) * (1.0 + popElastic),
+                scaleY: (1.0 - tapSquash + airStretch * 0.65) * (1.0 - popElastic * 0.85),
+                tiltRad: sin(t * 3.4) * 0.042,
+                facing: 1.0,
+                isSecondaryBeat: false
+            )
         case .attention:
-            let cycle = t.truncatingRemainder(dividingBy: 1.35)
-            let c = cycle < 0 ? cycle + 1.35 : cycle
-            let hop: CGFloat = (c < 0.32) ? CGFloat(sin((c / 0.32) * .pi)) : ((c < 0.62) ? CGFloat(sin(((c - 0.32) / 0.30) * .pi)) * 0.75 : 0)
-            return PetMotion(offsetX: 0, offsetY: -hop * s * 0.085 - extraLiftRatio * s, scaleX: 1.0, scaleY: 1.0, tiltRad: 0, facing: 1.0, isSecondaryBeat: false)
+            let cycle = t.truncatingRemainder(dividingBy: 1.32)
+            let c = cycle < 0 ? cycle + 1.32 : cycle
+            var hop: CGFloat = 0
+            var sx: CGFloat = 1.0
+            var sy: CGFloat = 1.0
+            var tilt: Double = sin(t * 8.5) * 0.045
+            if c < 0.12 {
+                let k = CGFloat(sin((c / 0.12) * .pi * 0.5))
+                sx = 1.0 + k * 0.075
+                sy = 1.0 - k * 0.075
+            } else if c < 0.44 {
+                let p = (c - 0.12) / 0.32
+                hop = CGFloat(sin(p * .pi))
+                sx = 1.0 - hop * 0.055
+                sy = 1.0 + hop * 0.068
+                tilt = 0.065 * cos(p * .pi)
+            } else if c < 0.72 {
+                let p = (c - 0.44) / 0.28
+                hop = CGFloat(sin(p * .pi)) * 0.76
+                sx = 1.0 - hop * 0.042
+                sy = 1.0 + hop * 0.052
+                tilt = -0.055 * cos(p * .pi)
+            } else if c < 0.90 {
+                let lp = (c - 0.72) / 0.18
+                let damp = CGFloat(sin(lp * .pi)) * (1.0 - CGFloat(lp) * 0.5)
+                sx = 1.0 + damp * 0.065
+                sy = 1.0 - damp * 0.060
+                tilt = 0
+            } else {
+                tilt = sin(t * 4.5) * 0.025
+            }
+            return PetMotion(
+                offsetX: 0,
+                offsetY: -hop * s * 0.095 - extraLiftRatio * s,
+                scaleX: sx,
+                scaleY: sy,
+                tiltRad: tilt,
+                facing: 1.0,
+                isSecondaryBeat: false
+            )
         case .done:
-            return PetMotion(offsetX: 0, offsetY: -extraLiftRatio * s, scaleX: 1.0, scaleY: 1.0, tiltRad: 0, facing: 1.0, isSecondaryBeat: false)
+            let groove = sin(t * 4.6)
+            let bounce = CGFloat(abs(groove))
+            let airStretch = min(0.075, extraLiftRatio * 0.65)
+            return PetMotion(
+                offsetX: CGFloat(sin(t * 2.3)) * s * 0.018,
+                offsetY: -bounce * s * 0.024 - extraLiftRatio * s,
+                scaleX: (1.0 + (1.0 - bounce) * 0.028 - airStretch * 0.55) * (1.0 + popElastic),
+                scaleY: (1.0 - (1.0 - bounce) * 0.026 + airStretch * 0.70) * (1.0 - popElastic * 0.85),
+                tiltRad: sin(t * 2.3) * 0.055,
+                facing: 1.0,
+                isSecondaryBeat: false
+            )
         }
     }
 
     private func drawStorybookMascotSprite(
         ctx: inout GraphicsContext,
         sprite: NSImage,
+        nextSprite: NSImage? = nil,
+        blend: Double = 0,
         motion m: PetMotion,
         w: CGFloat,
         s: CGFloat,
@@ -1299,14 +1533,18 @@ struct CompanionRendererView: View {
         }
 
         let drawSide = s * (isCompactStage ? 1.06 : 1.04)
-        ctx.drawLayer { layerCtx in
-            layerCtx.translateBy(x: cx, y: cy)
-            layerCtx.rotate(by: Angle(radians: m.tiltRad))
-            layerCtx.scaleBy(x: m.scaleX * m.facing, y: m.scaleY)
-            let resolved = layerCtx.resolve(Image(nsImage: sprite))
-            let rect = CGRect(x: -drawSide * 0.5, y: -drawSide * 0.5, width: drawSide, height: drawSide)
-            layerCtx.draw(resolved, in: rect)
-        }
+        CompanionSpriteStore.drawFluidSprite(
+            ctx: &ctx,
+            sprite: sprite,
+            nextSprite: nextSprite,
+            blend: blend,
+            center: CGPoint(x: cx, y: cy),
+            drawSide: drawSide,
+            scaleX: m.scaleX,
+            scaleY: m.scaleY,
+            tiltRad: m.tiltRad,
+            flipX: m.facing
+        )
 
         switch mood {
         case .idle:
@@ -1365,8 +1603,8 @@ struct CompanionRendererView: View {
                 t: t,
                 poke: poke
             )
-            let finalMotion = computeCrispMascotMotion(t: t, s: s, mood: mood, extraLiftRatio: pick.liftRatio)
-            drawClaudeGirlSprite(ctx: &ctx, sprite: pick.sprite, motion: finalMotion, w: w, s: s, t: t, mood: mood, poke: poke)
+            let finalMotion = computeCrispMascotMotion(t: t, s: s, mood: mood, extraLiftRatio: pick.liftRatio, popPulse: pick.popPulse)
+            drawClaudeGirlSprite(ctx: &ctx, sprite: pick.sprite, nextSprite: pick.nextSprite, blend: pick.blend, motion: finalMotion, w: w, s: s, t: t, mood: mood, poke: poke)
             return
         }
         drawFallbackAppleAura(ctx: &ctx, w: w, s: s, t: t, mood: mood, poke: poke)
@@ -1375,6 +1613,8 @@ struct CompanionRendererView: View {
     private func drawClaudeGirlSprite(
         ctx: inout GraphicsContext,
         sprite: NSImage,
+        nextSprite: NSImage? = nil,
+        blend: Double = 0,
         motion m: PetMotion,
         w: CGFloat,
         s: CGFloat,
@@ -1476,16 +1716,20 @@ struct CompanionRendererView: View {
             )
         }
 
-        // Draw animated Claude storybook sprite (crisp warm paper sticker fill)
+        // Draw animated Claude storybook sprite with 120Hz feet-anchored physics & optical crossfade
         let drawSide = s * (isCompactStage ? 1.06 : 1.04)
-        ctx.drawLayer { layerCtx in
-            layerCtx.translateBy(x: cx, y: cy)
-            layerCtx.rotate(by: Angle(radians: m.tiltRad))
-            layerCtx.scaleBy(x: m.scaleX * m.facing, y: m.scaleY)
-            let resolved = layerCtx.resolve(Image(nsImage: sprite))
-            let rect = CGRect(x: -drawSide * 0.5, y: -drawSide * 0.5, width: drawSide, height: drawSide)
-            layerCtx.draw(resolved, in: rect)
-        }
+        CompanionSpriteStore.drawFluidSprite(
+            ctx: &ctx,
+            sprite: sprite,
+            nextSprite: nextSprite,
+            blend: blend,
+            center: CGPoint(x: cx, y: cy),
+            drawSide: drawSide,
+            scaleX: m.scaleX,
+            scaleY: m.scaleY,
+            tiltRad: m.tiltRad,
+            flipX: m.facing
+        )
 
         // Foreground warm-amber overlays per mood
         switch mood {
@@ -1660,8 +1904,8 @@ struct CompanionRendererView: View {
                 t: t,
                 poke: poke
             )
-            let finalMotion = computeCrispMascotMotion(t: t, s: s, mood: mood, extraLiftRatio: pick.liftRatio)
-            drawWhaleMaidSprite(ctx: &ctx, sprite: pick.sprite, motion: finalMotion, w: w, s: s, t: t, mood: mood, poke: poke)
+            let finalMotion = computeCrispMascotMotion(t: t, s: s, mood: mood, extraLiftRatio: pick.liftRatio, popPulse: pick.popPulse)
+            drawWhaleMaidSprite(ctx: &ctx, sprite: pick.sprite, nextSprite: pick.nextSprite, blend: pick.blend, motion: finalMotion, w: w, s: s, t: t, mood: mood, poke: poke)
             return
         }
         drawFallbackVectorWhale(ctx: &ctx, cx: w * 0.5, s: s, t: t, mood: mood, poke: poke)
@@ -1670,6 +1914,8 @@ struct CompanionRendererView: View {
     private func drawWhaleMaidSprite(
         ctx: inout GraphicsContext,
         sprite: NSImage,
+        nextSprite: NSImage? = nil,
+        blend: Double = 0,
         motion m: PetMotion,
         w: CGFloat,
         s: CGFloat,
@@ -1775,16 +2021,20 @@ struct CompanionRendererView: View {
             )
         }
 
-        // Draw animated pixel DeepSeek sprite (slightly larger fill for crisp pixel readability)
+        // Draw animated pixel DeepSeek sprite with 120Hz feet-anchored physics & optical crossfade
         let drawSide = s * (isCompactStage ? 1.06 : 1.04)
-        ctx.drawLayer { layerCtx in
-            layerCtx.translateBy(x: cx, y: cy)
-            layerCtx.rotate(by: Angle(radians: m.tiltRad))
-            layerCtx.scaleBy(x: m.scaleX * m.facing, y: m.scaleY)
-            let resolved = layerCtx.resolve(Image(nsImage: sprite))
-            let rect = CGRect(x: -drawSide * 0.5, y: -drawSide * 0.5, width: drawSide, height: drawSide)
-            layerCtx.draw(resolved, in: rect)
-        }
+        CompanionSpriteStore.drawFluidSprite(
+            ctx: &ctx,
+            sprite: sprite,
+            nextSprite: nextSprite,
+            blend: blend,
+            center: CGPoint(x: cx, y: cy),
+            drawSide: drawSide,
+            scaleX: m.scaleX,
+            scaleY: m.scaleY,
+            tiltRad: m.tiltRad,
+            flipX: m.facing
+        )
 
         // Foreground neon accent overlays per mood
         switch mood {

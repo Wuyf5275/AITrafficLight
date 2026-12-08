@@ -237,7 +237,8 @@ private struct AnimatableIslandExcursionCanvas: View, Animatable {
             if let staticTime {
                 renderCanvas(time: staticTime, pokeAge: 99)
             } else {
-                TimelineView(.animation(minimumInterval: 1.0 / 50.0, paused: false)) { timeline in
+                // Native ProMotion 120Hz VSync lock (eliminates 50fps 3:2 pulldown judder during island runs!)
+                TimelineView(.animation(paused: false)) { timeline in
                     let now = timeline.date.timeIntervalSinceReferenceDate
                     renderCanvas(time: now, pokeAge: now - lastPokeTime)
                 }
@@ -712,10 +713,15 @@ private func drawDuoduoExcursion(
     }
 
     var sprite: NSImage?
+    var nextSprite: NSImage?
+    var blend: Double = 0
     var scaleX: CGFloat = 1.0
     var scaleY: CGFloat = 1.0
     var tiltRad: Double = 0
     var flipX: CGFloat = 1.0
+    var nextFlipX: CGFloat? = nil
+    var echoOffset: CGPoint = .zero
+    var echoOpacity: Double = 0
 
     let pokeJump = CGFloat(sin(poke * .pi)) * 10.0
     if poke > 0.12 {
@@ -723,6 +729,8 @@ private func drawDuoduoExcursion(
         liftY = pokeJump
         scaleX = 1.0 + CGFloat(sin(poke * .pi)) * 0.08
         scaleY = 1.0 + CGFloat(sin(poke * .pi)) * 0.10
+        echoOffset = CGPoint(x: 0, y: 2.2)
+        echoOpacity = 0.14
     } else {
         switch behavior {
         case .hopPortal(let p, let isExit):
@@ -732,22 +740,38 @@ private func drawDuoduoExcursion(
             scaleX = 1.0 - s * 0.06
             scaleY = 1.0 + s * 0.10
             tiltRad = (isExit ? 1.0 : -1.0) * Double(cos(p * .pi)) * 0.18
+            echoOffset = CGPoint(x: -flipX * 2.2, y: 1.5)
+            echoOpacity = 0.13
 
         case .run(let facing, _, _, _):
-            let stridePhase = t * 6.8
+            let stridePhase = t * 7.4
             let beat = stridePhase.truncatingRemainder(dividingBy: 1.0)
-            if beat < 0.64 {
-                sprite = CompanionSpriteStore.duoduoActions[.run] ?? CompanionSpriteStore.duoduoSprites[.working]
+            let runImg = CompanionSpriteStore.duoduoActions[.run] ?? CompanionSpriteStore.duoduoSprites[.working]
+            let workImg = CompanionSpriteStore.duoduoSprites[.working] ?? runImg
+            if beat < 0.62 {
+                sprite = runImg
                 flipX = facing
+                if beat > 0.44 {
+                    nextSprite = workImg
+                    nextFlipX = -facing
+                    blend = (beat - 0.44) / 0.18
+                }
             } else {
-                sprite = CompanionSpriteStore.duoduoSprites[.working] ?? CompanionSpriteStore.duoduoActions[.run]
+                sprite = workImg
                 flipX = -facing
+                if beat > 0.82 {
+                    nextSprite = runImg
+                    nextFlipX = facing
+                    blend = (beat - 0.82) / 0.18
+                }
             }
-            let hop = CGFloat(abs(sin(stridePhase * .pi)))
-            liftY = hop * 4.2
-            scaleX = 1.0 + (1.0 - hop) * 0.07 - hop * 0.04
-            scaleY = 1.0 - (1.0 - hop) * 0.06 + hop * 0.07
-            tiltRad = Double(facing) * (0.04 + Double(sin(stridePhase * .pi * 2)) * 0.06)
+            let hop = CGFloat(pow(abs(sin(stridePhase * .pi)), 1.25))
+            liftY = hop * 4.4
+            scaleX = 1.0 + (1.0 - hop) * 0.065 - hop * 0.04
+            scaleY = 1.0 - (1.0 - hop) * 0.055 + hop * 0.068
+            tiltRad = Double(facing) * (0.045 + Double(sin(stridePhase * .pi * 2)) * 0.055)
+            echoOffset = CGPoint(x: -facing * 2.6, y: 0.4)
+            echoOpacity = 0.13
 
         case .jump(let jp, let facing, _, _, _):
             if jp < 0.18 {
@@ -825,16 +849,24 @@ private func drawDuoduoExcursion(
         drawDuoduoButterfly(ctx: &ctx, x: bx, y: groundY - 12 - bLift, t: t)
     }
 
-    // Render Duoduo sprite
+    // Render Duoduo sprite with 120Hz feet-anchored physics, optical crossfade & subtle motion echo
     let drawY = center.y - liftY
     if let img = sprite {
-        let resolved = ctx.resolve(Image(nsImage: img))
-        ctx.drawLayer { layer in
-            layer.translateBy(x: center.x, y: drawY)
-            layer.rotate(by: .radians(tiltRad))
-            layer.scaleBy(x: flipX * scaleX, y: scaleY)
-            layer.draw(resolved, in: CGRect(x: -spriteSize * 0.5, y: -spriteSize * 0.5, width: spriteSize, height: spriteSize))
-        }
+        CompanionSpriteStore.drawFluidSprite(
+            ctx: &ctx,
+            sprite: img,
+            nextSprite: nextSprite,
+            blend: blend,
+            center: CGPoint(x: center.x, y: drawY),
+            drawSide: spriteSize,
+            scaleX: scaleX,
+            scaleY: scaleY,
+            tiltRad: tiltRad,
+            flipX: flipX,
+            nextFlipX: nextFlipX,
+            echoOffset: echoOffset,
+            echoOpacity: echoOpacity
+        )
     }
 
     // Foreground action VFX (jump stars / cute hearts / lick sparkles)
@@ -1081,8 +1113,15 @@ private func drawFullBodyMascotExcursion(
     }
 
     var sprite: NSImage?
+    var nextSprite: NSImage?
+    var blend: Double = 0
     var flipX: CGFloat = 1
+    var scaleX: CGFloat = 1.0
+    var scaleY: CGFloat = 1.0
+    var tiltRad: Double = 0
     var liftY: CGFloat = CGFloat(sin(poke * .pi)) * 9.5
+    var echoOffset: CGPoint = .zero
+    var echoOpacity: Double = 0
     var isStarJumpBeat = false
 
     let fallback = fallbackSprites[.done] ?? fallbackSprites[.working]
@@ -1090,51 +1129,96 @@ private func drawFullBodyMascotExcursion(
     if poke > 0.12 {
         sprite = actions.dance.first ?? fallback
         isStarJumpBeat = true
+        let s = CGFloat(sin(poke * .pi))
+        scaleX = 1.0 - s * 0.05
+        scaleY = 1.0 + s * 0.08
+        echoOffset = CGPoint(x: 0, y: 2.4)
+        echoOpacity = 0.14
     } else {
         switch action {
-        case .hopPortal(_, let isExit):
+        case .hopPortal(let p, let isExit):
             sprite = actions.dance.first ?? fallback
             flipX = isExit ? 1 : -1
+            let arc = CGFloat(sin(p * .pi))
+            scaleX = 1.0 - arc * 0.05
+            scaleY = 1.0 + arc * 0.08
+            tiltRad = (isExit ? 1.0 : -1.0) * Double(cos(p * .pi)) * 0.14
+            echoOffset = CGPoint(x: -flipX * 2.4, y: 1.4)
+            echoOpacity = 0.14
 
         case .run(let facing):
-            // Crisp 4-frame running cycle (8 FPS), mirrored cleanly when running left, ZERO cardboard warping!
+            // 120Hz fluid running engine: 10.5 FPS 4-frame stride + 38% optical micro-crossfade
+            // + continuous sine flight arc + feet-anchored squash/stretch + momentum lean + sprint echo!
             flipX = facing
+            let stridePhase = t * 10.5
+            let gait = CGFloat(pow(abs(sin((stridePhase * 0.5) * .pi)), 1.25))
             if !actions.run.isEmpty {
-                let frameIdx = Int(floor(t * 8.0)) % actions.run.count
+                let count = actions.run.count
+                let frameIdx = Int(floor(stridePhase)) % count
+                let nextIdx = (frameIdx + 1) % count
+                let frac = stridePhase - floor(stridePhase)
                 sprite = actions.run[frameIdx]
-                // Natural vertical arc matching the mid-air skip frame (frame 1)
-                if frameIdx == 1 {
-                    liftY += 3.8
-                } else if frameIdx == 0 || frameIdx == 2 {
-                    liftY += 1.0
+                if frac > 0.62 {
+                    nextSprite = actions.run[nextIdx]
+                    blend = (frac - 0.62) / 0.38
                 }
+                liftY += gait * 4.4
             } else {
                 sprite = fallback
-                liftY += CGFloat(abs(sin(t * 8.0))) * 3.5
+                liftY += gait * 4.0
             }
+            scaleX = 1.0 + (1.0 - gait) * 0.048 - gait * 0.032
+            scaleY = 1.0 - (1.0 - gait) * 0.045 + gait * 0.042
+            tiltRad = Double(facing) * (0.055 + Double(sin(stridePhase * .pi)) * 0.032)
+            echoOffset = CGPoint(x: -facing * 2.8, y: 0.4)
+            echoOpacity = 0.14
 
         case .dance(let dp):
-            // Expressive 8-beat hand-waving & star-jumping ("手舞足蹈 / 蹦蹦跳跳") sequence!
+            // Expressive 120Hz hand-waving & star-jumping ("手舞足蹈 / 蹦蹦跳跳") with smooth beat crossfade & groove physics!
             flipX = 1
             if actions.dance.count >= 4 {
                 let sequence = [0, 1, 3, 2, 0, 1, 2, 3]
                 let stepPos = dp * Double(sequence.count)
                 let beatIdx = min(sequence.count - 1, max(0, Int(floor(stepPos))))
+                let nextBeatIdx = (beatIdx + 1) % sequence.count
                 let beatFrac = stepPos - floor(stepPos)
                 let spriteIdx = sequence[beatIdx]
+                let nextSpriteIdx = sequence[nextBeatIdx]
                 sprite = actions.dance[spriteIdx]
+                if beatFrac > 0.76 && nextSpriteIdx != spriteIdx {
+                    nextSprite = actions.dance[nextSpriteIdx]
+                    blend = (beatFrac - 0.76) / 0.24
+                }
+                let arrivalElastic = CGFloat(exp(-beatFrac * 7.5) * sin(beatFrac * .pi * 3.0))
                 if spriteIdx == 0 {
-                    // Genuine joyful star-jump arc on peace-sign jump beats!
-                    liftY += CGFloat(sin(beatFrac * .pi)) * 8.5
+                    // Genuine joyful star-jump arc with mid-air stretch + cushioned landing squash!
+                    let arc = CGFloat(sin(beatFrac * .pi))
+                    liftY += arc * 9.0
+                    scaleX = 1.0 - arc * 0.055 + (beatFrac > 0.80 ? CGFloat(sin((beatFrac - 0.80) / 0.20 * .pi)) * 0.075 : 0)
+                    scaleY = 1.0 + arc * 0.072 - (beatFrac > 0.80 ? CGFloat(sin((beatFrac - 0.80) / 0.20 * .pi)) * 0.068 : 0)
+                    tiltRad = sin(beatFrac * .pi * 2.0) * 0.055
+                    echoOffset = CGPoint(x: 0, y: arc * 2.6)
+                    echoOpacity = Double(arc) * 0.14
                     isStarJumpBeat = true
                 } else if spriteIdx == 1 || spriteIdx == 2 {
-                    liftY += CGFloat(sin(beatFrac * .pi)) * 2.4
+                    let waveArc = CGFloat(sin(beatFrac * .pi))
+                    liftY += waveArc * 2.8
+                    scaleX = 1.0 + arrivalElastic * 0.055
+                    scaleY = 1.0 - arrivalElastic * 0.050 + waveArc * 0.025
+                    tiltRad = (spriteIdx == 1 ? -1.0 : 1.0) * (0.045 + sin(beatFrac * .pi) * 0.042)
                 } else {
-                    liftY += CGFloat(abs(sin(beatFrac * .pi * 2.0))) * 1.8
+                    let bounce = CGFloat(abs(sin(beatFrac * .pi * 2.0)))
+                    liftY += bounce * 2.2
+                    scaleX = 1.0 + (1.0 - bounce) * 0.045
+                    scaleY = 1.0 - (1.0 - bounce) * 0.042
+                    tiltRad = sin(beatFrac * .pi * 2.0) * 0.070
                 }
             } else {
                 sprite = fallback
-                liftY += CGFloat(abs(sin(t * 6.0))) * 3.5
+                let b = CGFloat(abs(sin(t * 6.0)))
+                liftY += b * 3.5
+                scaleX = 1.0 + (1.0 - b) * 0.04
+                scaleY = 1.0 - (1.0 - b) * 0.04
             }
         }
     }
@@ -1201,15 +1285,23 @@ private func drawFullBodyMascotExcursion(
         )
     }
 
-    // Draw crisp pixel character sprite with ZERO artificial skew/squash distortion
+    // Draw fluid 120Hz character sprite with feet-anchored squash/stretch, crossfade & subtle speed echo
     let drawY = center.y - liftY
     if let img = sprite {
-        let resolved = ctx.resolve(Image(nsImage: img))
-        ctx.drawLayer { layer in
-            layer.translateBy(x: center.x, y: drawY)
-            layer.scaleBy(x: flipX, y: 1.0)
-            layer.draw(resolved, in: CGRect(x: -spriteSize * 0.5, y: -spriteSize * 0.5, width: spriteSize, height: spriteSize))
-        }
+        CompanionSpriteStore.drawFluidSprite(
+            ctx: &ctx,
+            sprite: img,
+            nextSprite: nextSprite,
+            blend: blend,
+            center: CGPoint(x: center.x, y: drawY),
+            drawSide: spriteSize,
+            scaleX: scaleX,
+            scaleY: scaleY,
+            tiltRad: tiltRad,
+            flipX: flipX,
+            echoOffset: echoOffset,
+            echoOpacity: echoOpacity
+        )
     }
 
     // Joyful floating ♪ ♫ music notes & hearts during dance / star-jump beats!

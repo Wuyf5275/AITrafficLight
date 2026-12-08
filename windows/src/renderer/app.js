@@ -1712,9 +1712,11 @@
     const t = nowMs / 1000;
     const pokeAge = t - lastPokeTime;
     const arrivalAge = t - lastArrivalTime;
-    const isDeepIdle = mood === 'idle' && !state.isDrawerOpen && pokeAge > 5 && arrivalAge > 5;
-    const minInterval = isDeepIdle ? 66 : (mood === 'idle' ? 42 : 20); // ~15fps deep idle, ~24fps idle, ~50fps active
-    if (nowMs - lastFrameMs >= minInterval) {
+    // Native VSync lock (0ms throttle) for active moods / drawer open (60/120/144/240Hz native!),
+    // and crisp 60Hz VSync cadence (14ms never drops to 30fps on 60Hz displays) during calm idle.
+    const isCalmIdle = mood === 'idle' && !state.isDrawerOpen && pokeAge > 3 && arrivalAge > 3;
+    const minInterval = isCalmIdle ? 14 : 0;
+    if (minInterval === 0 || (nowMs - lastFrameMs >= minInterval)) {
       lastFrameMs = nowMs;
 
       const dockMode = normalizedDockMode();
