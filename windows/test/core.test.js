@@ -1168,3 +1168,47 @@ test('computeAdaptiveFrameStride caps 240/360Hz at 120 FPS on AC and locks ~60 F
   assert.equal(computeAdaptiveFrameStride(240, { isOnBattery: true, isCalmIdle: false }), 4);
   assert.equal(computeAdaptiveFrameStride(360, { isOnBattery: false, isCalmIdle: true }), 6);
 });
+
+test('4-edge traffic-light dockLayout: top/bottom horizontal, left/right vertical, and bottom upward expansion', () => {
+  const {
+    DOCK_PRESETS,
+    computeDockBounds,
+    resolveSnapFromPoint,
+    getActiveDockPresetId,
+    presetToDockPatch,
+    isSideDockMode,
+    isHorizontalDockMode,
+  } = require('../src/core/dockLayout');
+
+  assert.equal(DOCK_PRESETS.length, 9);
+  assert.equal(isSideDockMode('leftEdge'), true);
+  assert.equal(isSideDockMode('rightEdge'), true);
+  assert.equal(isHorizontalDockMode('topEdge'), true);
+  assert.equal(isHorizontalDockMode('bottomEdge'), true);
+
+  const wa = { x: 0, y: 0, width: 1920, height: 1040 };
+
+  // Bottom edge snaps cleanly when dragged near taskbar and expands upward flush to bottom
+  const snapBottom = resolveSnapFromPoint({ centerX: 960, centerY: 1012, workArea: wa });
+  assert.equal(snapBottom.dockMode, 'bottomEdge');
+  assert.equal(snapBottom.topAnchorRatio, 0.5);
+  assert.equal(getActiveDockPresetId(snapBottom), 'bottomCenter');
+
+  const compactBottom = computeDockBounds({ dockMode: 'bottomEdge', expanded: false, workArea: wa, topAnchorRatio: 0.5 });
+  assert.equal(compactBottom.y + compactBottom.height, wa.y + wa.height);
+
+  const expandedBottom = computeDockBounds({ dockMode: 'bottomEdge', expanded: true, workArea: wa, topAnchorRatio: 0.5 });
+  assert.equal(expandedBottom.y + expandedBottom.height, wa.y + wa.height);
+  assert.ok(expandedBottom.y < compactBottom.y);
+
+  // Left & right edges snap into vertical beacon dimensions
+  const snapLeft = resolveSnapFromPoint({ centerX: 28, centerY: 500, workArea: wa });
+  assert.equal(snapLeft.dockMode, 'leftEdge');
+  const compactLeft = computeDockBounds({ dockMode: 'leftEdge', expanded: false, workArea: wa, sideAnchorRatio: 0.4 });
+  assert.ok(compactLeft.height > compactLeft.width);
+  assert.equal(compactLeft.x, wa.x);
+
+  const patchBottomRight = presetToDockPatch('bottomRight', wa);
+  assert.equal(patchBottomRight.dockMode, 'bottomEdge');
+  assert.equal(patchBottomRight.topAnchorRatio, 1.0);
+});

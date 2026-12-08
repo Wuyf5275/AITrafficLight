@@ -691,7 +691,7 @@ function setDockPreset(presetId) {
 
 function cycleDockMode() {
   const active = getActiveDockPresetId(prefsStore.getAll());
-  const order = ['topCenter', 'rightEdge', 'leftEdge', 'floating'];
+  const order = ['topCenter', 'rightEdge', 'bottomCenter', 'leftEdge', 'floating'];
   const idx = order.indexOf(active);
   const nextPreset = order[(idx + 1) % order.length];
   setDockPreset(nextPreset);

@@ -257,7 +257,7 @@
   function normalizedDockMode() {
     const m = state.dockMode;
     if (m === 'topIsland' || m === 'topEdge') return 'topEdge';
-    if (m === 'leftEdge' || m === 'rightEdge' || m === 'floating') return m;
+    if (m === 'bottomEdge' || m === 'leftEdge' || m === 'rightEdge' || m === 'floating') return m;
     return 'topEdge';
   }
 
@@ -268,19 +268,37 @@
     if (m === 'rightEdge') return 'rightEdge';
     if (m === 'floating') return 'floating';
     const r = typeof state.topAnchorRatio === 'number' ? state.topAnchorRatio : 0.5;
+    if (m === 'bottomEdge') {
+      if (r <= 0.25) return 'bottomLeft';
+      if (r >= 0.75) return 'bottomRight';
+      return 'bottomCenter';
+    }
     if (r <= 0.25) return 'topLeft';
     if (r >= 0.75) return 'topRight';
     return 'topCenter';
   }
 
   const DOCK_PRESET_UI = [
-    { id: 'topLeft', label: '顶左', glyph: '↖' },
-    { id: 'topCenter', label: '顶中', glyph: '↑' },
-    { id: 'topRight', label: '顶右', glyph: '↗' },
-    { id: 'leftEdge', label: '左侧边', glyph: '⇤' },
+    { id: 'topLeft', label: '顶左·横', glyph: '↖' },
+    { id: 'topCenter', label: '顶中·横', glyph: '↑' },
+    { id: 'topRight', label: '顶右·横', glyph: '↗' },
+    { id: 'leftEdge', label: '左侧·竖', glyph: '⇤' },
     { id: 'floating', label: '自由悬浮', glyph: '✦' },
-    { id: 'rightEdge', label: '右侧边', glyph: '⇥' },
+    { id: 'rightEdge', label: '右侧·竖', glyph: '⇥' },
+    { id: 'bottomLeft', label: '底左·横', glyph: '↙' },
+    { id: 'bottomCenter', label: '底中·横', glyph: '↓' },
+    { id: 'bottomRight', label: '底右·横', glyph: '↘' },
   ];
+
+  function isAtDockedScreenEdge(e) {
+    if (!e) return false;
+    const mode = normalizedDockMode();
+    if (mode === 'topEdge') return e.clientY <= 2;
+    if (mode === 'bottomEdge') return e.clientY >= (window.innerHeight - 3);
+    if (mode === 'leftEdge') return e.clientX <= 2;
+    if (mode === 'rightEdge') return e.clientX >= (window.innerWidth - 3);
+    return false;
+  }
 
   function finishDragIfNeeded() {
     if (!dragCandidate) return;
@@ -338,8 +356,7 @@
     updateHitTest(e.clientX, e.clientY);
     // If cursor entered fast (130ms fast-pass guard) and then braked inside the island, accelerate open immediately
     if (pendingFastSweepUpgrade && hoverOpenTimer && !state.isDrawerOpen && !dragCandidate && !didDragMove) {
-      const atTopEdge = normalizedDockMode() === 'topEdge' && e.clientY <= 2;
-      if (atTopEdge || speed < 190) {
+      if (isAtDockedScreenEdge(e) || speed < 190) {
         pendingFastSweepUpgrade = false;
         scheduleHoverOpen(30);
       }
@@ -412,8 +429,7 @@
         return;
       }
 
-      const atTopEdge = normalizedDockMode() === 'topEdge' && e && e.clientY <= 2;
-      if (atTopEdge || smoothedPointerSpeed < 260) {
+      if (isAtDockedScreenEdge(e) || smoothedPointerSpeed < 260) {
         pendingFastSweepUpgrade = false;
         scheduleHoverOpen(45);
       } else if (smoothedPointerSpeed < 620) {
@@ -1124,7 +1140,7 @@
 
     const title = document.createElement('span');
     title.className = 'dock-pop-title';
-    title.textContent = '停靠位置（支持贴顶 / 左右侧边）';
+    title.textContent = '停靠位置（上下横灯 · 左右竖灯）';
     header.appendChild(title);
 
     const closeBtn = document.createElement('button');
@@ -1163,7 +1179,7 @@
 
     const hint = document.createElement('div');
     hint.className = 'dock-pop-hint';
-    hint.textContent = '提示：收起状态下可直接按住灵动岛拖动，靠近屏幕顶部或左右边缘会自动吸附';
+    hint.textContent = '按住收起态拖到屏幕四边：上下变横灯，左右变竖灯';
     dockPopoverEl.appendChild(hint);
   }
 
@@ -1459,13 +1475,13 @@
     const dockMode = normalizedDockMode();
 
     // Stage root alignment classes
-    stageRootEl.classList.remove('dock-topEdge', 'dock-leftEdge', 'dock-rightEdge', 'dock-floating', 'stage-compact', 'stage-expanded');
+    stageRootEl.classList.remove('dock-topEdge', 'dock-bottomEdge', 'dock-leftEdge', 'dock-rightEdge', 'dock-floating', 'stage-compact', 'stage-expanded');
     stageRootEl.classList.add(`dock-${dockMode}`, state.isDrawerOpen ? 'stage-expanded' : 'stage-compact');
 
     // Shell classes
     shellEl.classList.toggle('compact', !state.isDrawerOpen);
     shellEl.classList.toggle('expanded', state.isDrawerOpen);
-    shellEl.classList.remove('mode-topIsland', 'mode-topEdge', 'mode-leftEdge', 'mode-rightEdge', 'mode-floating');
+    shellEl.classList.remove('mode-topIsland', 'mode-topEdge', 'mode-bottomEdge', 'mode-leftEdge', 'mode-rightEdge', 'mode-floating');
     shellEl.classList.add(`mode-${dockMode}`);
     shellEl.classList.remove('mood-idle', 'mood-working', 'mood-done', 'mood-attention');
     shellEl.classList.add(`mood-${mood}`);
@@ -1741,6 +1757,8 @@
           arrivalAge,
           wasUrgentRecall,
           allowExcursionHandoff: !isCompactSide,
+          isVerticalSide: isCompactSide,
+          dockMode,
           pokeNonce: state.pokeNonce,
         });
       } else {

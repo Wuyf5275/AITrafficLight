@@ -1,23 +1,27 @@
 'use strict';
 
-const COMPACT_H_WIN = Object.freeze({ width: 220, height: 104 });
-const COMPACT_SIDE_WIN = Object.freeze({ width: 72, height: 168 });
+const COMPACT_H_WIN = Object.freeze({ width: 228, height: 108 });
+const COMPACT_SIDE_WIN = Object.freeze({ width: 78, height: 186 });
 const EXPANDED_WIN = Object.freeze({ width: 484, height: 548 });
 
 const DOCK_MODES = Object.freeze({
   topEdge: 'topEdge',
+  bottomEdge: 'bottomEdge',
   leftEdge: 'leftEdge',
   rightEdge: 'rightEdge',
   floating: 'floating',
 });
 
 const DOCK_PRESETS = Object.freeze([
-  { id: 'topLeft', label: '顶部左侧', shortLabel: '顶左', dockMode: 'topEdge', topAnchorRatio: 0.0 },
-  { id: 'topCenter', label: '顶部居中', shortLabel: '顶中', dockMode: 'topEdge', topAnchorRatio: 0.5 },
-  { id: 'topRight', label: '顶部右侧', shortLabel: '顶右', dockMode: 'topEdge', topAnchorRatio: 1.0 },
-  { id: 'leftEdge', label: '左侧边停靠', shortLabel: '左侧边', dockMode: 'leftEdge', sideAnchorRatio: 0.32 },
-  { id: 'floating', label: '自由悬浮', shortLabel: '自由悬浮', dockMode: 'floating' },
-  { id: 'rightEdge', label: '右侧边停靠', shortLabel: '右侧边', dockMode: 'rightEdge', sideAnchorRatio: 0.32 },
+  { id: 'topLeft', label: '顶部左侧（横灯）', shortLabel: '顶左', dockMode: 'topEdge', topAnchorRatio: 0.0 },
+  { id: 'topCenter', label: '顶部居中（横灯）', shortLabel: '顶中', dockMode: 'topEdge', topAnchorRatio: 0.5 },
+  { id: 'topRight', label: '顶部右侧（横灯）', shortLabel: '顶右', dockMode: 'topEdge', topAnchorRatio: 1.0 },
+  { id: 'leftEdge', label: '左侧停靠（竖灯）', shortLabel: '左侧竖', dockMode: 'leftEdge', sideAnchorRatio: 0.36 },
+  { id: 'floating', label: '自由悬浮（横灯）', shortLabel: '悬浮', dockMode: 'floating' },
+  { id: 'rightEdge', label: '右侧停靠（竖灯）', shortLabel: '右侧竖', dockMode: 'rightEdge', sideAnchorRatio: 0.36 },
+  { id: 'bottomLeft', label: '底部左侧（横灯）', shortLabel: '底左', dockMode: 'bottomEdge', topAnchorRatio: 0.0 },
+  { id: 'bottomCenter', label: '底部居中（横灯）', shortLabel: '底中', dockMode: 'bottomEdge', topAnchorRatio: 0.5 },
+  { id: 'bottomRight', label: '底部右侧（横灯）', shortLabel: '底右', dockMode: 'bottomEdge', topAnchorRatio: 1.0 },
 ]);
 
 function clamp(val, min, max) {
@@ -27,6 +31,7 @@ function clamp(val, min, max) {
 
 function normalizeDockMode(mode) {
   if (mode === 'topIsland' || mode === 'topEdge') return DOCK_MODES.topEdge;
+  if (mode === 'bottomEdge') return DOCK_MODES.bottomEdge;
   if (mode === 'leftEdge') return DOCK_MODES.leftEdge;
   if (mode === 'rightEdge') return DOCK_MODES.rightEdge;
   if (mode === 'floating') return DOCK_MODES.floating;
@@ -38,6 +43,10 @@ function isSideDockMode(mode) {
   return m === DOCK_MODES.leftEdge || m === DOCK_MODES.rightEdge;
 }
 
+function isHorizontalDockMode(mode) {
+  return !isSideDockMode(mode);
+}
+
 function getWindowSizeForMode(dockMode, expanded) {
   if (expanded) return EXPANDED_WIN;
   return isSideDockMode(dockMode) ? COMPACT_SIDE_WIN : COMPACT_H_WIN;
@@ -47,15 +56,18 @@ function getCompactPillCenterOffset(dockMode, winSize) {
   const m = normalizeDockMode(dockMode);
   const sz = winSize || getWindowSizeForMode(m, false);
   if (m === DOCK_MODES.leftEdge) {
-    return { x: 24, y: Math.round(sz.height * 0.5) };
+    return { x: 26, y: Math.round(sz.height * 0.5) };
   }
   if (m === DOCK_MODES.rightEdge) {
-    return { x: sz.width - 24, y: Math.round(sz.height * 0.5) };
+    return { x: sz.width - 26, y: Math.round(sz.height * 0.5) };
+  }
+  if (m === DOCK_MODES.bottomEdge) {
+    return { x: Math.round(sz.width * 0.5), y: sz.height - 20 };
   }
   if (m === DOCK_MODES.floating) {
-    return { x: Math.round(sz.width * 0.5), y: 25 };
+    return { x: Math.round(sz.width * 0.5), y: 26 };
   }
-  return { x: Math.round(sz.width * 0.5), y: 19 };
+  return { x: Math.round(sz.width * 0.5), y: 20 };
 }
 
 function computeDockBounds({
@@ -63,21 +75,23 @@ function computeDockBounds({
   expanded = false,
   workArea,
   topAnchorRatio = 0.5,
-  sideAnchorRatio = 0.32,
+  sideAnchorRatio = 0.36,
   floatingTopCenter = null,
 }) {
   const mode = normalizeDockMode(dockMode);
   const wa = workArea || { x: 0, y: 0, width: 1920, height: 1040 };
   const size = getWindowSizeForMode(mode, expanded);
   const topRatio = clamp(Number.isFinite(topAnchorRatio) ? topAnchorRatio : 0.5, 0, 1);
-  const sideRatio = clamp(Number.isFinite(sideAnchorRatio) ? sideAnchorRatio : 0.32, 0.04, 0.96);
+  const sideRatio = clamp(Number.isFinite(sideAnchorRatio) ? sideAnchorRatio : 0.36, 0.04, 0.96);
 
-  if (mode === DOCK_MODES.topEdge) {
+  if (mode === DOCK_MODES.topEdge || mode === DOCK_MODES.bottomEdge) {
     const minCenterX = wa.x + COMPACT_H_WIN.width * 0.5;
     const maxCenterX = Math.max(minCenterX, wa.x + wa.width - COMPACT_H_WIN.width * 0.5);
     const anchorCenterX = minCenterX + topRatio * (maxCenterX - minCenterX);
     const x = Math.round(clamp(anchorCenterX - size.width * 0.5, wa.x, wa.x + wa.width - size.width));
-    const y = wa.y;
+    const y = mode === DOCK_MODES.bottomEdge
+      ? Math.round(Math.max(wa.y, wa.y + wa.height - size.height))
+      : wa.y;
     return { x, y, width: size.width, height: size.height };
   }
 
@@ -115,10 +129,12 @@ function clampDragPosition({ x, y, width, height, workArea }) {
 function resolveSnapFromPoint({ centerX, centerY, workArea }) {
   const wa = workArea || { x: 0, y: 0, width: 1920, height: 1040 };
   const distTop = Math.max(0, centerY - wa.y);
+  const distBottom = Math.max(0, (wa.y + wa.height) - centerY);
   const distLeft = Math.max(0, centerX - wa.x);
   const distRight = Math.max(0, (wa.x + wa.width) - centerX);
 
   const TOP_SNAP_THRESHOLD = 54;
+  const BOTTOM_SNAP_THRESHOLD = 54;
   const SIDE_SNAP_THRESHOLD = 68;
 
   const minCenterX = wa.x + COMPACT_H_WIN.width * 0.5;
@@ -126,39 +142,42 @@ function resolveSnapFromPoint({ centerX, centerY, workArea }) {
   const minCenterY = wa.y + COMPACT_SIDE_WIN.height * 0.5;
   const maxCenterY = Math.max(minCenterY, wa.y + wa.height - COMPACT_SIDE_WIN.height * 0.5);
 
-  const canTop = distTop <= TOP_SNAP_THRESHOLD;
-  const canLeft = distLeft <= SIDE_SNAP_THRESHOLD;
-  const canRight = distRight <= SIDE_SNAP_THRESHOLD;
+  const candidates = [];
+  if (distTop <= TOP_SNAP_THRESHOLD) candidates.push({ edge: 'top', dist: distTop });
+  if (distBottom <= BOTTOM_SNAP_THRESHOLD) candidates.push({ edge: 'bottom', dist: distBottom });
+  if (distLeft <= SIDE_SNAP_THRESHOLD) candidates.push({ edge: 'left', dist: distLeft });
+  if (distRight <= SIDE_SNAP_THRESHOLD) candidates.push({ edge: 'right', dist: distRight });
 
-  if (canTop && (!canLeft || distTop <= distLeft) && (!canRight || distTop <= distRight)) {
-    let ratio = maxCenterX > minCenterX
-      ? clamp((centerX - minCenterX) / (maxCenterX - minCenterX), 0, 1)
-      : 0.5;
-    if (Math.abs(ratio - 0.5) <= 0.035) ratio = 0.5;
-    else if (ratio <= 0.03) ratio = 0.0;
-    else if (ratio >= 0.97) ratio = 1.0;
-    return { dockMode: DOCK_MODES.topEdge, topAnchorRatio: Number(ratio.toFixed(4)) };
-  }
+  if (candidates.length > 0) {
+    candidates.sort((a, b) => a.dist - b.dist);
+    const nearest = candidates[0].edge;
+    if (nearest === 'top' || nearest === 'bottom') {
+      let ratio = maxCenterX > minCenterX
+        ? clamp((centerX - minCenterX) / (maxCenterX - minCenterX), 0, 1)
+        : 0.5;
+      if (Math.abs(ratio - 0.5) <= 0.035) ratio = 0.5;
+      else if (ratio <= 0.03) ratio = 0.0;
+      else if (ratio >= 0.97) ratio = 1.0;
+      return {
+        dockMode: nearest === 'bottom' ? DOCK_MODES.bottomEdge : DOCK_MODES.topEdge,
+        topAnchorRatio: Number(ratio.toFixed(4)),
+      };
+    }
 
-  if (canLeft && (!canRight || distLeft <= distRight)) {
     const ratio = maxCenterY > minCenterY
       ? clamp((centerY - minCenterY) / (maxCenterY - minCenterY), 0.04, 0.96)
-      : 0.32;
-    return { dockMode: DOCK_MODES.leftEdge, sideAnchorRatio: Number(ratio.toFixed(4)) };
-  }
-
-  if (canRight) {
-    const ratio = maxCenterY > minCenterY
-      ? clamp((centerY - minCenterY) / (maxCenterY - minCenterY), 0.04, 0.96)
-      : 0.32;
-    return { dockMode: DOCK_MODES.rightEdge, sideAnchorRatio: Number(ratio.toFixed(4)) };
+      : 0.36;
+    return {
+      dockMode: nearest === 'left' ? DOCK_MODES.leftEdge : DOCK_MODES.rightEdge,
+      sideAnchorRatio: Number(ratio.toFixed(4)),
+    };
   }
 
   return {
     dockMode: DOCK_MODES.floating,
     floatingTopCenter: {
-      x: Math.round(clamp(centerX, wa.x + 110, wa.x + wa.width - 110)),
-      y: Math.round(clamp(centerY - 25, wa.y + 6, wa.y + wa.height - COMPACT_H_WIN.height)),
+      x: Math.round(clamp(centerX, wa.x + 114, wa.x + wa.width - 114)),
+      y: Math.round(clamp(centerY - 26, wa.y + 6, wa.y + wa.height - COMPACT_H_WIN.height)),
     },
   };
 }
@@ -168,6 +187,11 @@ function getActiveDockPresetId({ dockMode, topAnchorRatio = 0.5 }) {
   if (mode === DOCK_MODES.leftEdge) return 'leftEdge';
   if (mode === DOCK_MODES.rightEdge) return 'rightEdge';
   if (mode === DOCK_MODES.floating) return 'floating';
+  if (mode === DOCK_MODES.bottomEdge) {
+    if (topAnchorRatio <= 0.25) return 'bottomLeft';
+    if (topAnchorRatio >= 0.75) return 'bottomRight';
+    return 'bottomCenter';
+  }
   if (topAnchorRatio <= 0.25) return 'topLeft';
   if (topAnchorRatio >= 0.75) return 'topRight';
   return 'topCenter';
@@ -181,11 +205,20 @@ function presetToDockPatch(presetId, workArea) {
   if (presetId === 'topRight') {
     return { dockMode: DOCK_MODES.topEdge, topAnchorRatio: 1.0 };
   }
+  if (presetId === 'bottomLeft') {
+    return { dockMode: DOCK_MODES.bottomEdge, topAnchorRatio: 0.0 };
+  }
+  if (presetId === 'bottomCenter') {
+    return { dockMode: DOCK_MODES.bottomEdge, topAnchorRatio: 0.5 };
+  }
+  if (presetId === 'bottomRight') {
+    return { dockMode: DOCK_MODES.bottomEdge, topAnchorRatio: 1.0 };
+  }
   if (presetId === 'leftEdge') {
-    return { dockMode: DOCK_MODES.leftEdge, sideAnchorRatio: 0.32 };
+    return { dockMode: DOCK_MODES.leftEdge, sideAnchorRatio: 0.36 };
   }
   if (presetId === 'rightEdge') {
-    return { dockMode: DOCK_MODES.rightEdge, sideAnchorRatio: 0.32 };
+    return { dockMode: DOCK_MODES.rightEdge, sideAnchorRatio: 0.36 };
   }
   if (presetId === 'floating') {
     return {
@@ -220,6 +253,7 @@ module.exports = {
   DOCK_PRESETS,
   normalizeDockMode,
   isSideDockMode,
+  isHorizontalDockMode,
   getWindowSizeForMode,
   getCompactPillCenterOffset,
   computeDockBounds,

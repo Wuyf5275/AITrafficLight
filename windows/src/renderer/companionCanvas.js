@@ -513,7 +513,7 @@
   function renderStageCanvas(canvas, opts) {
     const {
       themeId, mood, t, pokeAge, arrivalAge, wasUrgentRecall,
-      allowExcursionHandoff, pokeNonce,
+      allowExcursionHandoff, isVerticalSide = false, dockMode = 'topEdge', pokeNonce,
     } = opts;
     const dpr = window.devicePixelRatio || 1;
     const rect = canvas.getBoundingClientRect();
@@ -613,7 +613,10 @@
     }
 
     const cx = w * 0.5 + offsetX;
-    const cy = s * 0.53 + offsetY;
+    // In vertical side portrait showcase, ground the mascot cleanly inside the portrait window
+    const cy = (isVerticalSide ? rect.height * 0.56 : s * 0.53) + offsetY;
+    // Face inward toward the user's desktop when docked on the right edge!
+    const portraitFlipX = (isVerticalSide && dockMode === 'rightEdge') ? -1 : 1;
 
     const glowR = s * 0.52;
     const g = ctx.createRadialGradient(cx, cy, s * 0.04, cx, cy, glowR);
@@ -652,7 +655,15 @@
       scaleY *= (1 - jelly * 0.18);
     }
 
-    const drawSide = s * 0.98;
+    // Subtle soft floor pedestal shadow inside vertical portrait showcase window
+    if (isVerticalSide) {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
+      ctx.beginPath();
+      ctx.ellipse(w * 0.5, rect.height * 0.84, s * 0.28, 2.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const drawSide = s * (isVerticalSide ? 0.90 : 0.98);
     drawFluidSprite(ctx, {
       img: pick.img,
       nextImg: pick.nextImg,
@@ -662,8 +673,8 @@
       size: drawSide,
       scaleX,
       scaleY,
-      tiltRad,
-      flipX: 1,
+      tiltRad: tiltRad * portraitFlipX,
+      flipX: portraitFlipX,
     });
 
     if (mood === 'attention') {
@@ -721,11 +732,18 @@
     const xMax = islandRect.right - 12;
     const span = Math.max(40, xMax - xMin);
     const size = isExpanded ? 36 : 33;
-    const groundY = Math.min(winH - 6, islandRect.bottom + (isExpanded ? 32 : 30));
+    // On bottomEdge (above Windows taskbar), let the mascot hop & dance along the TOP roof of the traffic bar!
+    const isBottomRoof = dockMode === 'bottomEdge';
+    const groundY = isBottomRoof
+      ? Math.max(size * 0.68, islandRect.top + 3)
+      : Math.min(winH - 6, islandRect.bottom + (isExpanded ? 32 : 30));
+    const rimY = isBottomRoof ? islandRect.top : islandRect.bottom;
     const restY = groundY - size * 0.48;
     const leftHome = {
-      x: islandRect.left + (isExpanded ? 46 : 36),
-      y: isExpanded ? islandRect.bottom - 6 : islandRect.top + islandRect.height * 0.5,
+      x: islandRect.left + (isExpanded ? 46 : 38),
+      y: isBottomRoof
+        ? islandRect.top + 10
+        : (isExpanded ? islandRect.bottom - 6 : islandRect.top + islandRect.height * 0.5),
     };
     const homeFrac = Math.min(Math.max((leftHome.x - xMin) / span, 0.06), 0.22);
     const startPt = { x: xMin + homeFrac * span, y: restY };
@@ -790,19 +808,19 @@
       }
     }
 
-    // Bottom rim shimmer directly above character
+    // Rim shimmer along the active running edge (bottom edge on top/floating, top roof on bottomEdge)
     const rimStart = Math.max(xMin, cx - 42);
     const rimEnd = Math.min(xMax, cx + 42);
     if (rimEnd > rimStart) {
-      const rg = ctx.createLinearGradient(rimStart, islandRect.bottom, rimEnd, islandRect.bottom);
+      const rg = ctx.createLinearGradient(rimStart, rimY, rimEnd, rimY);
       rg.addColorStop(0, 'rgba(0,0,0,0)');
       rg.addColorStop(0.5, theme.primary);
       rg.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.strokeStyle = rg;
       ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.moveTo(rimStart, islandRect.bottom);
-      ctx.lineTo(rimEnd, islandRect.bottom);
+      ctx.moveTo(rimStart, rimY);
+      ctx.lineTo(rimEnd, rimY);
       ctx.stroke();
     }
 
