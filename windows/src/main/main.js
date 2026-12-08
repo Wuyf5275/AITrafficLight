@@ -1,7 +1,19 @@
 'use strict';
 
 const path = require('node:path');
-const { app, BrowserWindow, Tray, Menu, ipcMain, screen, shell, nativeImage, clipboard, powerMonitor } = require('electron');
+const {
+  app,
+  BrowserWindow,
+  Tray,
+  Menu,
+  ipcMain,
+  screen,
+  shell,
+  nativeImage,
+  clipboard,
+  powerMonitor,
+  globalShortcut,
+} = require('electron');
 const { AntigravityMonitor } = require('../core/antigravityMonitor');
 const { CodexMonitor } = require('../core/codexMonitor');
 const { ClaudeMonitor } = require('../core/claudeMonitor');
@@ -11,10 +23,11 @@ const { QwenWorkMonitor } = require('../core/qwenWorkMonitor');
 const { OpenCodeMonitor } = require('../core/openCodeMonitor');
 const { ClineMonitor } = require('../core/clineMonitor');
 const { LocalUsageMonitor, formatTokens } = require('../core/localUsageMonitor');
-const { RemotePushNotifier, PUSH_CHANNELS, sanitizePushConfig } = require('../core/remotePushNotifier');
+const { RemotePushNotifier, PUSH_CHANNELS, sanitizePushConfig, getActiveTargets } = require('../core/remotePushNotifier');
 const { ClaudeHookManager } = require('../core/claudeHookManager');
 const { StateStore } = require('../core/stateStore');
 const { jumpToTask } = require('../core/appJumper');
+const { sharedWin32Helper } = require('../core/win32Helper');
 const {
   classifyFrontmost,
   queryFrontmostWindowsInfo,
@@ -66,10 +79,16 @@ if (!gotSingleLock) {
 
 let mainWindow = null;
 let tray = null;
+let trayIcons = null;
+let lastTrayBadgeState = null;
+let lastTrayTooltip = '';
+let lastTrayMenuSignature = '';
 let pollTimer = null;
+let currentPollIntervalMs = 0;
 let shrinkTimer = null;
 let isTransitioningDrawer = false;
 let mouseInteractive = false;
+const GLOBAL_SHORTCUT_ACCEL = 'Alt+Shift+I';
 
 let prefsStore;
 let stateStore;
@@ -118,6 +137,10 @@ const runtime = {
   activeViewingStartedAt: null,
   floatingAnchorTopCenter: null,
   dragState: null,
+  isScreenLocked: false,
+  isSystemSuspended: false,
+  hiddenByFullscreen: false,
+  hasOpenPopover: false,
 };
 
 function getSupportDir() {
@@ -325,6 +348,10 @@ function buildStatePayload() {
     dockPresets: DOCK_PRESETS,
     hoverToExpand: prefs.hoverToExpand,
     autoReadGreen: prefs.autoReadGreen,
+    hideOnFullscreen: prefs.hideOnFullscreen !== false,
+    soundAlerts: Boolean(prefs.soundAlerts),
+    globalShortcutEnabled: prefs.globalShortcutEnabled !== false,
+    isAnimationPaused: runtime.isScreenLocked || runtime.isSystemSuspended || runtime.hiddenByFullscreen,
     disabledApps,
     supportedApps: SUPPORTED_APPS,
     usageSnapshot: runtime.usageSnapshot,
@@ -352,8 +379,13 @@ function setDrawerOpen(open, filter, pinned = false) {
   }
 
   if (open) {
+    if (runtime.hiddenByFullscreen) {
+      runtime.hiddenByFullscreen = false;
+    }
     if (!runtime.isIslandVisible) {
       runtime.isIslandVisible = true;
+      mainWindow.showInactive();
+    } else if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
       mainWindow.showInactive();
     }
     if (!runtime.isDrawerOpen) {
@@ -374,6 +406,7 @@ function setDrawerOpen(open, filter, pinned = false) {
       pushStateToRenderer();
     }
   } else {
+    runtime.hasOpenPopover = false;
     if (!runtime.isDrawerOpen) {
       pushStateToRenderer();
       return;
@@ -409,7 +442,7 @@ function tasksEqual(a, b) {
   return true;
 }
 
-async function evaluateAutoRead(now) {
+async function evaluateForegroundAndAutoRead(now) {
   const nowMs = now.getTime();
   const currentGreenKeys = new Set(runtime.tasks.filter((t) => t.state === 'green').map((t) => t.uniqueKey));
   for (const k of Array.from(runtime.greenFirstSeenAt.keys())) {
@@ -420,12 +453,49 @@ async function evaluateAutoRead(now) {
   }
 
   const prefs = prefsStore.getAll();
-  if (!prefs.autoReadGreen || runtime.previewMoodOverride || currentGreenKeys.size === 0) {
+  const wantsAutoRead = Boolean(prefs.autoReadGreen && !runtime.previewMoodOverride && currentGreenKeys.size > 0);
+  const wantsFullscreenGuard = Boolean(
+    process.platform === 'win32'
+    && prefs.hideOnFullscreen !== false
+    && runtime.isIslandVisible
+    && !runtime.isDrawerOpen
+    && !runtime.dragState
+    && !runtime.hasOpenPopover
+  );
+
+  if (runtime.isScreenLocked || runtime.isSystemSuspended || (!wantsAutoRead && !wantsFullscreenGuard)) {
+    if (!wantsFullscreenGuard && runtime.hiddenByFullscreen && !runtime.isScreenLocked && !runtime.isSystemSuspended) {
+      runtime.hiddenByFullscreen = false;
+      if (runtime.isIslandVisible && mainWindow && !mainWindow.isDestroyed()) {
+        applyWindowBounds(runtime.isDrawerOpen, true);
+        mainWindow.showInactive();
+      }
+      pushStateToRenderer();
+    }
     return;
   }
 
-  const fg = await queryFrontmostWindowsInfo();
+  const fg = await queryFrontmostWindowsInfo({ excludePid: process.pid });
   if (!fg) return;
+
+  if (wantsFullscreenGuard) {
+    if (fg.isFullscreen && !runtime.hiddenByFullscreen) {
+      runtime.hiddenByFullscreen = true;
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.hide();
+      }
+      pushStateToRenderer();
+    } else if (!fg.isFullscreen && runtime.hiddenByFullscreen) {
+      runtime.hiddenByFullscreen = false;
+      if (runtime.isIslandVisible && mainWindow && !mainWindow.isDestroyed()) {
+        applyWindowBounds(runtime.isDrawerOpen, true);
+        mainWindow.showInactive();
+      }
+      pushStateToRenderer();
+    }
+  }
+
+  if (!wantsAutoRead) return;
 
   const detected = classifyFrontmost(fg.processName, fg.windowTitle);
   const targetKey = detected ? detected.target : null;
@@ -551,11 +621,11 @@ async function refreshNow(forceUsage = false) {
       } catch {}
       const pending = remotePushNotifier.extractMessagesToPush(reconciled, pushCfg, idleSec);
       for (const msg of pending) {
-        remotePushNotifier.send(pushCfg, msg).catch(() => {});
+        remotePushNotifier.sendAll(pushCfg, msg).catch(() => {});
       }
     }
 
-    await evaluateAutoRead(now);
+    await evaluateForegroundAndAutoRead(now);
   } catch (err) {
     console.error('[AINotchIsland] Poll error:', err);
   } finally {
@@ -654,7 +724,98 @@ function toggleIslandVisibility() {
   pushStateToRenderer();
 }
 
-function rebuildTrayMenu() {
+function buildTrayIconVariants(iconPath) {
+  const base = nativeImage.createFromPath(iconPath).resize({ width: 20, height: 20 });
+  const size = base.getSize();
+  const baseBitmap = base.toBitmap();
+  const variants = { idle: base };
+
+  if (!baseBitmap || baseBitmap.length < size.width * size.height * 4) {
+    variants.yellow = base;
+    variants.green = base;
+    variants.red = base;
+    return variants;
+  }
+
+  const dotColors = {
+    red: [92, 84, 255], // BGRA: #ff545c
+    green: [143, 222, 56], // BGRA: #38de8f
+    yellow: [61, 194, 252], // BGRA: #fcc23d
+  };
+
+  for (const [key, [b, g, r]] of Object.entries(dotColors)) {
+    const buf = Buffer.from(baseBitmap);
+    const cx = size.width - 4.5;
+    const cy = size.height - 4.5;
+    const outerR = 4.2;
+    const innerR = 3.0;
+    for (let y = 0; y < size.height; y += 1) {
+      for (let x = 0; x < size.width; x += 1) {
+        const dist = Math.hypot(x - cx, y - cy);
+        if (dist <= outerR) {
+          const offset = (y * size.width + x) * 4;
+          if (dist <= innerR) {
+            buf[offset] = b;
+            buf[offset + 1] = g;
+            buf[offset + 2] = r;
+            buf[offset + 3] = 255;
+          } else {
+            buf[offset] = 18;
+            buf[offset + 1] = 18;
+            buf[offset + 2] = 24;
+            buf[offset + 3] = 240;
+          }
+        }
+      }
+    }
+    variants[key] = nativeImage.createFromBitmap(buf, { width: size.width, height: size.height });
+  }
+  return variants;
+}
+
+function serializeMenuSignature(items) {
+  return JSON.stringify(items.map((item) => ({
+    t: item.type || 'normal',
+    l: item.label || '',
+    c: Boolean(item.checked),
+    e: item.enabled !== false,
+    s: item.submenu ? serializeMenuSignature(item.submenu) : undefined,
+  })));
+}
+
+function syncGlobalShortcut() {
+  if (!prefsStore) return;
+  try {
+    globalShortcut.unregister(GLOBAL_SHORTCUT_ACCEL);
+  } catch {}
+  if (prefsStore.getAll().globalShortcutEnabled === false) return;
+  try {
+    globalShortcut.register(GLOBAL_SHORTCUT_ACCEL, () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      if (!runtime.isIslandVisible || runtime.hiddenByFullscreen) {
+        runtime.hiddenByFullscreen = false;
+        runtime.isIslandVisible = true;
+        setDrawerOpen(true, undefined, true);
+        return;
+      }
+      setDrawerOpen(!runtime.isDrawerOpen, undefined, !runtime.isDrawerOpen);
+    });
+  } catch {}
+}
+
+function schedulePollTimer() {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+    currentPollIntervalMs = 0;
+  }
+  if (runtime.isSystemSuspended) return;
+  const intervalMs = runtime.isScreenLocked ? 3500 : 1500;
+  currentPollIntervalMs = intervalMs;
+  pollTimer = setInterval(refreshNow, intervalMs);
+}
+
+function rebuildTrayMenu(force = false) {
   if (!tray) return;
   const prefs = prefsStore.getAll();
   const effective = getEffectiveTasks();
@@ -663,11 +824,19 @@ function rebuildTrayMenu() {
   const yellowCount = effective.filter((t) => t.state === 'yellow').length;
   const alertCount = redCount + greenCount;
 
-  tray.setToolTip(
-    alertCount > 0
-      ? `AI 灵动岛 · ${redCount} 待处理 / ${greenCount} 已完成 / ${yellowCount} 进行中`
-      : (yellowCount > 0 ? `AI 灵动岛 · ${yellowCount} 个任务进行中` : 'AI 灵动岛 · 空闲守护中')
-  );
+  const badgeState = redCount > 0 ? 'red' : (greenCount > 0 ? 'green' : (yellowCount > 0 ? 'yellow' : 'idle'));
+  if (trayIcons && (force || badgeState !== lastTrayBadgeState)) {
+    lastTrayBadgeState = badgeState;
+    tray.setImage(trayIcons[badgeState] || trayIcons.idle);
+  }
+
+  const nextTooltip = alertCount > 0
+    ? `AI 灵动岛 · ${redCount} 待处理 / ${greenCount} 已完成 / ${yellowCount} 进行中`
+    : (yellowCount > 0 ? `AI 灵动岛 · ${yellowCount} 个任务进行中` : 'AI 灵动岛 · 空闲守护中');
+  if (force || nextTooltip !== lastTrayTooltip) {
+    lastTrayTooltip = nextTooltip;
+    tray.setToolTip(nextTooltip);
+  }
 
   const loginEnabled = (() => {
     try {
@@ -758,10 +927,15 @@ function rebuildTrayMenu() {
     {
       label: (() => {
         const pushCfg = sanitizePushConfig(prefs.remotePush);
-        const ch = PUSH_CHANNELS.find((c) => c.id === pushCfg.channel);
-        return pushCfg.enabled && pushCfg.endpointURL
-          ? `手机/手表推送：已开启（${ch ? ch.shortName : pushCfg.channel}）`
-          : '手机/手表推送联动（Bark / 钉钉 / 飞书 / 企微）...';
+        const targets = getActiveTargets(pushCfg);
+        if (pushCfg.enabled && targets.length > 0) {
+          const names = targets.map((t) => {
+            const ch = PUSH_CHANNELS.find((c) => c.id === t.channel);
+            return ch ? ch.shortName : t.channel;
+          });
+          return `手机/手表推送：已开启（${names.join(' + ')}）`;
+        }
+        return '手机/手表推送联动（Bark / 钉钉 / 飞书 / 企微）...';
       })(),
       click: () => {
         setDrawerOpen(true, undefined, true);
@@ -836,6 +1010,43 @@ function rebuildTrayMenu() {
         pushStateToRenderer();
       },
     },
+    {
+      label: '全屏应用时自动隐藏',
+      type: 'checkbox',
+      checked: prefs.hideOnFullscreen !== false,
+      click: () => {
+        const nextVal = !(prefs.hideOnFullscreen !== false);
+        prefsStore.update({ hideOnFullscreen: nextVal });
+        if (!nextVal && runtime.hiddenByFullscreen) {
+          runtime.hiddenByFullscreen = false;
+          if (runtime.isIslandVisible && mainWindow && !mainWindow.isDestroyed()) {
+            applyWindowBounds(runtime.isDrawerOpen, true);
+            mainWindow.showInactive();
+          }
+        }
+        pushStateToRenderer();
+      },
+    },
+    {
+      label: '提示音提醒（审批 / 完成）',
+      type: 'checkbox',
+      checked: Boolean(prefs.soundAlerts),
+      click: () => {
+        prefsStore.update({ soundAlerts: !prefs.soundAlerts });
+        pushStateToRenderer();
+      },
+    },
+    {
+      label: `全局快捷键 (${GLOBAL_SHORTCUT_ACCEL})`,
+      type: 'checkbox',
+      checked: prefs.globalShortcutEnabled !== false,
+      click: () => {
+        const nextVal = !(prefs.globalShortcutEnabled !== false);
+        prefsStore.update({ globalShortcutEnabled: nextVal });
+        syncGlobalShortcut();
+        pushStateToRenderer();
+      },
+    },
     { type: 'separator' },
     {
       label: greenCount > 0 ? `全部已完成标为已读 (${greenCount})` : '全部已完成标为已读',
@@ -865,7 +1076,15 @@ function rebuildTrayMenu() {
         try {
           app.setLoginItemSettings({ openAtLogin: !loginEnabled });
         } catch {}
-        rebuildTrayMenu();
+        rebuildTrayMenu(true);
+      },
+    },
+    {
+      label: '打开配置与数据目录',
+      click: () => {
+        try {
+          shell.openPath(getSupportDir());
+        } catch {}
       },
     },
     { type: 'separator' },
@@ -875,7 +1094,11 @@ function rebuildTrayMenu() {
     },
   ];
 
-  tray.setContextMenu(Menu.buildFromTemplate(template));
+  const sig = serializeMenuSignature(template);
+  if (force || sig !== lastTrayMenuSignature) {
+    lastTrayMenuSignature = sig;
+    tray.setContextMenu(Menu.buildFromTemplate(template));
+  }
 }
 
 function createWindow() {
@@ -920,7 +1143,7 @@ function createWindow() {
   });
 
   mainWindow.on('blur', () => {
-    if (runtime.isDrawerOpen) {
+    if (runtime.isDrawerOpen && !runtime.hasOpenPopover) {
       setDrawerOpen(false);
     }
   });
@@ -932,16 +1155,18 @@ function createWindow() {
 
 function createTray() {
   const iconPath = path.join(__dirname, '..', '..', 'assets', 'tray-icon.png');
-  const icon = nativeImage.createFromPath(iconPath).resize({ width: 20, height: 20 });
-  tray = new Tray(icon);
+  trayIcons = buildTrayIconVariants(iconPath);
+  tray = new Tray(trayIcons.idle);
   tray.on('click', () => {
-    if (!runtime.isIslandVisible) {
-      toggleIslandVisibility();
+    if (!runtime.isIslandVisible || runtime.hiddenByFullscreen) {
+      runtime.hiddenByFullscreen = false;
+      runtime.isIslandVisible = true;
+      setDrawerOpen(true, undefined, true);
     } else {
       setDrawerOpen(!runtime.isDrawerOpen, undefined, true);
     }
   });
-  rebuildTrayMenu();
+  rebuildTrayMenu(true);
 }
 
 function registerIPC() {
@@ -960,6 +1185,10 @@ function registerIPC() {
 
   ipcMain.on('island:set-drawer-open', (_ev, { open, filter, pinned }) => {
     setDrawerOpen(open, filter, Boolean(pinned));
+  });
+
+  ipcMain.on('island:set-popover-open', (_ev, open) => {
+    runtime.hasOpenPopover = Boolean(open);
   });
 
   ipcMain.on('island:select-theme', (_ev, theme) => {
@@ -1093,6 +1322,25 @@ function registerIPC() {
     pushStateToRenderer();
   });
 
+  ipcMain.on('island:toggle-sound-alerts', () => {
+    const current = Boolean(prefsStore.getAll().soundAlerts);
+    prefsStore.update({ soundAlerts: !current });
+    pushStateToRenderer();
+  });
+
+  ipcMain.on('island:toggle-hide-on-fullscreen', () => {
+    const current = prefsStore.getAll().hideOnFullscreen !== false;
+    prefsStore.update({ hideOnFullscreen: !current });
+    if (current && runtime.hiddenByFullscreen) {
+      runtime.hiddenByFullscreen = false;
+      if (runtime.isIslandVisible && mainWindow && !mainWindow.isDestroyed()) {
+        applyWindowBounds(runtime.isDrawerOpen, true);
+        mainWindow.showInactive();
+      }
+    }
+    pushStateToRenderer();
+  });
+
   ipcMain.on('island:reset-floating-position', () => {
     resetFloatingPosition();
   });
@@ -1182,18 +1430,47 @@ app.whenReady().then(() => {
   registerIPC();
   createWindow();
   createTray();
+  syncGlobalShortcut();
 
   screen.on('display-metrics-changed', () => applyWindowBounds(runtime.isDrawerOpen, true));
   screen.on('display-added', () => applyWindowBounds(runtime.isDrawerOpen, true));
   screen.on('display-removed', () => applyWindowBounds(runtime.isDrawerOpen, true));
 
+  powerMonitor.on('lock-screen', () => {
+    runtime.isScreenLocked = true;
+    schedulePollTimer();
+    pushStateToRenderer();
+  });
+
+  powerMonitor.on('unlock-screen', () => {
+    runtime.isScreenLocked = false;
+    schedulePollTimer();
+    pushStateToRenderer();
+    refreshNow();
+  });
+
+  powerMonitor.on('suspend', () => {
+    runtime.isSystemSuspended = true;
+    schedulePollTimer();
+    pushStateToRenderer();
+  });
+
+  powerMonitor.on('resume', () => {
+    runtime.isSystemSuspended = false;
+    schedulePollTimer();
+    pushStateToRenderer();
+    refreshNow(true);
+  });
+
   refreshNow();
-  pollTimer = setInterval(refreshNow, 1500);
+  schedulePollTimer();
 });
 
 app.on('second-instance', () => {
-  if (!runtime.isIslandVisible) {
-    toggleIslandVisibility();
+  if (!runtime.isIslandVisible || runtime.hiddenByFullscreen) {
+    runtime.hiddenByFullscreen = false;
+    runtime.isIslandVisible = true;
+    setDrawerOpen(true, undefined, true);
   } else {
     setDrawerOpen(true);
   }
@@ -1203,7 +1480,12 @@ app.on('window-all-closed', (e) => {
   e.preventDefault();
 });
 
+app.on('will-quit', () => {
+  try { globalShortcut.unregisterAll(); } catch {}
+});
+
 app.on('before-quit', () => {
   if (pollTimer) clearInterval(pollTimer);
   if (shrinkTimer) clearTimeout(shrinkTimer);
+  try { sharedWin32Helper.dispose(); } catch {}
 });

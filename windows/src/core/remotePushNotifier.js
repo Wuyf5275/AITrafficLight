@@ -10,7 +10,7 @@ const PUSH_CHANNELS = Object.freeze([
     shortName: 'Bark',
     urlPlaceholder: 'https://api.day.app/你的Key/',
     supportsSecret: false,
-    hint: 'iPhone / Apple Watch 推荐：安装免费开源 Bark App，复制推送链接粘贴即可',
+    hint: 'iPhone / Apple Watch 推荐：安装免费开源 Bark App，复制 GET 推送链接粘贴即可',
   },
   {
     id: 'dingtalk',
@@ -18,7 +18,7 @@ const PUSH_CHANNELS = Object.freeze([
     shortName: '钉钉',
     urlPlaceholder: 'https://oapi.dingtalk.com/robot/send?access_token=...',
     supportsSecret: true,
-    hint: '全品牌手机/手表通用：建单人钉钉群 → 添加自定义机器人（关键词含「AI」或选填加签密钥）',
+    hint: '全品牌手机/手表通用：电脑端钉钉群设置 → 机器人 → 自定义（关键词填「灵动岛」或大写「AI」）',
   },
   {
     id: 'feishu',
@@ -54,25 +54,62 @@ const PUSH_CHANNELS = Object.freeze([
   },
 ]);
 
+const VALID_CHANNEL_IDS = new Set(PUSH_CHANNELS.map((c) => c.id));
+
 const DEFAULT_PUSH_CONFIG = Object.freeze({
   enabled: false,
   channel: 'bark',
   endpointURL: '',
   secret: '',
+  channelConfigs: {},
   notifyRed: true,
   notifyGreen: true,
   onlyWhenIdle: false,
   idleThresholdSeconds: 60,
 });
 
+function sanitizeChannelConfigs(rawMap, primaryChannel, primaryURL, primarySecret) {
+  const out = {};
+  const srcMap = (rawMap && typeof rawMap === 'object' && !Array.isArray(rawMap)) ? rawMap : {};
+  for (const ch of PUSH_CHANNELS) {
+    const entry = srcMap[ch.id];
+    if (entry && typeof entry === 'object') {
+      const url = typeof entry.endpointURL === 'string' ? entry.endpointURL.trim() : '';
+      const sec = typeof entry.secret === 'string' ? entry.secret.trim() : '';
+      const en = entry.enabled !== undefined ? Boolean(entry.enabled) : Boolean(url);
+      if (url || sec) {
+        out[ch.id] = { endpointURL: url, secret: sec, enabled: en };
+      }
+    }
+  }
+  // Keep primary channel synced with top-level endpointURL / secret for full backward compatibility
+  if (primaryURL) {
+    const existing = out[primaryChannel];
+    out[primaryChannel] = {
+      endpointURL: primaryURL,
+      secret: primarySecret,
+      enabled: existing ? Boolean(existing.enabled) : true,
+    };
+  } else if (out[primaryChannel] && !primaryURL && rawMap === undefined) {
+    // Legacy single-field caller cleared endpointURL
+    delete out[primaryChannel];
+  }
+  return out;
+}
+
 function sanitizePushConfig(raw) {
   const src = (raw && typeof raw === 'object') ? raw : {};
-  const validChannels = new Set(PUSH_CHANNELS.map((c) => c.id));
+  const channel = VALID_CHANNEL_IDS.has(src.channel) ? src.channel : 'bark';
+  const rawPrimaryURL = typeof src.endpointURL === 'string' ? src.endpointURL.trim() : '';
+  const rawPrimarySecret = typeof src.secret === 'string' ? src.secret.trim() : '';
+  const channelConfigs = sanitizeChannelConfigs(src.channelConfigs, channel, rawPrimaryURL, rawPrimarySecret);
+  const primaryEntry = channelConfigs[channel];
   return {
     enabled: Boolean(src.enabled),
-    channel: validChannels.has(src.channel) ? src.channel : 'bark',
-    endpointURL: typeof src.endpointURL === 'string' ? src.endpointURL.trim() : '',
-    secret: typeof src.secret === 'string' ? src.secret.trim() : '',
+    channel,
+    endpointURL: primaryEntry ? primaryEntry.endpointURL : rawPrimaryURL,
+    secret: primaryEntry ? primaryEntry.secret : rawPrimarySecret,
+    channelConfigs,
     notifyRed: src.notifyRed !== undefined ? Boolean(src.notifyRed) : true,
     notifyGreen: src.notifyGreen !== undefined ? Boolean(src.notifyGreen) : true,
     onlyWhenIdle: Boolean(src.onlyWhenIdle),
@@ -80,6 +117,34 @@ function sanitizePushConfig(raw) {
       ? Math.round(Number(src.idleThresholdSeconds))
       : 60,
   };
+}
+
+/**
+ * Returns every enabled target (channel + URL + secret) that should receive pushes.
+ * Supports simultaneous multi-channel push (e.g. Bark + DingTalk) while staying 100%
+ * compatible with legacy single-channel configs.
+ */
+function getActiveTargets(rawConfig) {
+  const config = sanitizePushConfig(rawConfig);
+  const targets = [];
+  for (const ch of PUSH_CHANNELS) {
+    const entry = config.channelConfigs[ch.id];
+    if (entry && entry.enabled && entry.endpointURL) {
+      targets.push({
+        channel: ch.id,
+        endpointURL: entry.endpointURL,
+        secret: entry.secret || '',
+      });
+    }
+  }
+  if (targets.length === 0 && config.endpointURL) {
+    targets.push({
+      channel: config.channel,
+      endpointURL: config.endpointURL,
+      secret: config.secret || '',
+    });
+  }
+  return targets;
 }
 
 function normalizeBarkURL(rawURL) {
@@ -274,7 +339,8 @@ class RemotePushNotifier {
       return [];
     }
 
-    if (!config.enabled || !config.endpointURL) {
+    const activeTargets = getActiveTargets(config);
+    if (!config.enabled || activeTargets.length === 0) {
       for (const t of tasks) {
         if (t.state === 'red' || t.state === 'green') {
           this.pushedSignatures.set(t.uniqueKey, { state: t.state, stamp: t.stateTimestamp || 0 });
@@ -349,12 +415,34 @@ class RemotePushNotifier {
       return { ok: false, message: `网络错误：${err.message || String(err)}` };
     }
   }
+
+  async sendAll(rawConfig, message) {
+    const targets = getActiveTargets(rawConfig);
+    if (targets.length === 0) {
+      return [{ channel: 'none', ok: false, message: '未配置任何启用中的推送渠道' }];
+    }
+    return Promise.all(
+      targets.map(async (target) => {
+        const result = await this.send(
+          {
+            enabled: true,
+            channel: target.channel,
+            endpointURL: target.endpointURL,
+            secret: target.secret,
+          },
+          message
+        );
+        return { channel: target.channel, ...result };
+      })
+    );
+  }
 }
 
 module.exports = {
   PUSH_CHANNELS,
   DEFAULT_PUSH_CONFIG,
   sanitizePushConfig,
+  getActiveTargets,
   normalizeBarkURL,
   dingTalkSign,
   feishuSign,

@@ -24,8 +24,11 @@ const {
   dingTalkSign,
   feishuSign,
   prepareRequest,
+  getActiveTargets,
+  sanitizePushConfig,
   RemotePushNotifier,
 } = require('../src/core/remotePushNotifier');
+const { shouldTreatAsFullscreen } = require('../src/core/win32Helper');
 const { ClaudeHookManager } = require('../src/core/claudeHookManager');
 const {
   COMPACT_H_WIN,
@@ -904,4 +907,99 @@ test('RemotePushNotifier prepares Bark/DingTalk/Feishu/WeCom/ntfy/Webhook payloa
   const res = await notifier.send(cfg, msgs[0]);
   assert.equal(res.ok, true);
   assert.equal(sentCount, 1);
+});
+
+test('RemotePushNotifier supports per-channel remembered URLs and simultaneous multi-channel push', async () => {
+  const pushedURLs = [];
+  const notifier = new RemotePushNotifier({
+    fetchImpl: async (url) => {
+      pushedURLs.push(String(url));
+      return { ok: true, status: 200, text: async () => '{"errcode":0,"errmsg":"ok"}' };
+    },
+  });
+
+  const multiCfg = sanitizePushConfig({
+    enabled: true,
+    channel: 'dingtalk',
+    endpointURL: 'https://oapi.dingtalk.com/robot/send?access_token=dt_tok',
+    channelConfigs: {
+      bark: { endpointURL: 'https://api.day.app/MyBarkKey/示例', secret: '', enabled: true },
+      dingtalk: { endpointURL: 'https://oapi.dingtalk.com/robot/send?access_token=dt_tok', secret: '', enabled: true },
+      feishu: { endpointURL: 'https://open.feishu.cn/open-apis/bot/v2/hook/fs1', secret: '', enabled: false },
+    },
+    notifyRed: true,
+    notifyGreen: true,
+  });
+
+  const targets = getActiveTargets(multiCfg);
+  assert.equal(targets.length, 2);
+  assert.deepEqual(targets.map((t) => t.channel), ['bark', 'dingtalk']);
+
+  const results = await notifier.sendAll(multiCfg, {
+    event: 'needs_input',
+    app: 'claude',
+    appLabel: 'Claude Code',
+    title: '双渠道测试',
+    subtitle: '等待审批',
+    isUrgent: true,
+    timestamp: 1796660500,
+  });
+  assert.equal(results.length, 2);
+  assert.ok(results.every((r) => r.ok));
+  assert.ok(pushedURLs.includes('https://api.day.app/MyBarkKey'));
+  assert.ok(pushedURLs.includes('https://oapi.dingtalk.com/robot/send?access_token=dt_tok'));
+});
+
+test('SQLiteReader caches unchanged DB queries, invalidates on write, and guards oversized temp copies', () => {
+  const dir = makeTempDir();
+  try {
+    const dbPath = path.join(dir, 'cached.db');
+    const db = new DatabaseSync(dbPath);
+    db.exec(`CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO items VALUES (1, 'alpha');`);
+    db.close();
+
+    const reader = new SQLiteReader({ enableCache: true, maxTempCopyBytes: 1024 });
+    const sql = 'SELECT id, name FROM items ORDER BY id';
+
+    const r1 = reader.queryOptional(dbPath, sql);
+    assert.equal(r1.length, 1);
+    assert.equal(r1[0].name, 'alpha');
+    assert.equal(reader.stats.diskReads, 1);
+    assert.equal(reader.stats.cacheHits, 0);
+
+    // Second identical query with unchanged DB hits signature cache (0 extra disk reads)
+    const r2 = reader.queryOptional(dbPath, sql);
+    assert.equal(r2.length, 1);
+    assert.equal(reader.stats.diskReads, 1);
+    assert.equal(reader.stats.cacheHits, 1);
+
+    // Writing to DB invalidates signature cache immediately
+    const db2 = new DatabaseSync(dbPath);
+    db2.exec(`INSERT INTO items VALUES (2, 'beta');`);
+    db2.close();
+
+    const r3 = reader.queryOptional(dbPath, sql);
+    assert.equal(r3.length, 2);
+    assert.equal(r3[1].name, 'beta');
+    assert.equal(reader.stats.diskReads, 2);
+
+    // Oversized DB refuses temp snapshot copy (SSD guard)
+    const skipped = reader._queryViaTempSnapshot(dbPath, sql, { dbSize: 64 * 1024 * 1024, walSize: 0 });
+    assert.equal(skipped, null);
+    assert.equal(reader.stats.skippedLargeCopies, 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('shouldTreatAsFullscreen distinguishes real fullscreen apps from desktop/taskbar/self', () => {
+  const mon = { left: 0, top: 0, right: 1920, bottom: 1080 };
+  const full = { left: 0, top: 0, right: 1920, bottom: 1080 };
+  const partial = { left: 100, top: 80, right: 1700, bottom: 980 };
+
+  assert.equal(shouldTreatAsFullscreen({ winRect: full, monRect: mon, className: 'Chrome_WidgetWin_1', processName: 'chrome', pid: 500, excludePid: 100 }), true);
+  assert.equal(shouldTreatAsFullscreen({ winRect: partial, monRect: mon, className: 'Chrome_WidgetWin_1', processName: 'chrome', pid: 500, excludePid: 100 }), false);
+  assert.equal(shouldTreatAsFullscreen({ winRect: full, monRect: mon, className: 'WorkerW', processName: 'explorer', pid: 200, excludePid: 100 }), false);
+  assert.equal(shouldTreatAsFullscreen({ winRect: full, monRect: mon, className: 'Progman', processName: 'explorer', pid: 200, excludePid: 100 }), false);
+  assert.equal(shouldTreatAsFullscreen({ winRect: full, monRect: mon, className: 'Chrome_WidgetWin_1', processName: 'AINotchIsland', pid: 100, excludePid: 100 }), false);
 });

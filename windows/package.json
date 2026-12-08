@@ -21,6 +21,10 @@
     "productName": "AINotchIsland",
     "executableName": "AINotchIsland",
     "copyright": "Copyright © 2026 AINotchIsland",
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ],
     "directories": {
       "output": "dist",
       "buildResources": "assets"

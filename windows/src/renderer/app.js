@@ -61,6 +61,10 @@
     activeDockPreset: 'topCenter',
     hoverToExpand: true,
     autoReadGreen: true,
+    hideOnFullscreen: true,
+    soundAlerts: false,
+    globalShortcutEnabled: true,
+    isAnimationPaused: false,
     disabledApps: [],
     dailyTokenBudget: 0,
     remotePush: {
@@ -68,6 +72,7 @@
       channel: 'bark',
       endpointURL: '',
       secret: '',
+      channelConfigs: {},
       notifyRed: true,
       notifyGreen: true,
       onlyWhenIdle: false,
@@ -125,6 +130,97 @@
   let pokeToastTimer = null;
   let rafId = null;
   let lastFrameMs = 0;
+  let lastPopoverLockSent = false;
+  let audioCtx = null;
+  let didSeedAlertSounds = false;
+  const seenAlertTaskStamps = new Map();
+
+  function playAlertChime(kind) {
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      if (!audioCtx) audioCtx = new Ctx();
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+      const now = audioCtx.currentTime;
+      const notes = kind === 'red'
+        ? [{ freq: 587.33, start: 0, dur: 0.14 }, { freq: 880.0, start: 0.13, dur: 0.22 }]
+        : [{ freq: 659.25, start: 0, dur: 0.11 }, { freq: 783.99, start: 0.10, dur: 0.12 }, { freq: 987.77, start: 0.20, dur: 0.24 }];
+
+      for (const n of notes) {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(n.freq, now + n.start);
+        gain.gain.setValueAtTime(0.0001, now + n.start);
+        gain.gain.exponentialRampToValueAtTime(kind === 'red' ? 0.11 : 0.08, now + n.start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + n.start + n.dur);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now + n.start);
+        osc.stop(now + n.start + n.dur + 0.02);
+      }
+    } catch {}
+  }
+
+  function cloneDraftPushConfig(src) {
+    const base = src && typeof src === 'object' ? src : {};
+    const channel = base.channel || 'bark';
+    const map = {};
+    if (base.channelConfigs && typeof base.channelConfigs === 'object') {
+      for (const [k, v] of Object.entries(base.channelConfigs)) {
+        if (v && typeof v === 'object') {
+          map[k] = {
+            endpointURL: String(v.endpointURL || ''),
+            secret: String(v.secret || ''),
+            enabled: v.enabled !== undefined ? Boolean(v.enabled) : Boolean(v.endpointURL),
+          };
+        }
+      }
+    }
+    if (base.endpointURL && !map[channel]) {
+      map[channel] = {
+        endpointURL: String(base.endpointURL || ''),
+        secret: String(base.secret || ''),
+        enabled: true,
+      };
+    }
+    const cur = map[channel] || { endpointURL: '', secret: '', enabled: true };
+    return {
+      enabled: Boolean(base.enabled),
+      channel,
+      endpointURL: cur.endpointURL,
+      secret: cur.secret,
+      channelConfigs: map,
+      notifyRed: base.notifyRed !== undefined ? Boolean(base.notifyRed) : true,
+      notifyGreen: base.notifyGreen !== undefined ? Boolean(base.notifyGreen) : true,
+      onlyWhenIdle: Boolean(base.onlyWhenIdle),
+      idleThresholdSeconds: Number(base.idleThresholdSeconds) || 60,
+    };
+  }
+
+  function ensureDraftChannelEntry(draft, chId) {
+    if (!draft.channelConfigs || typeof draft.channelConfigs !== 'object') {
+      draft.channelConfigs = {};
+    }
+    if (!draft.channelConfigs[chId]) {
+      draft.channelConfigs[chId] = { endpointURL: '', secret: '', enabled: true };
+    }
+    return draft.channelConfigs[chId];
+  }
+
+  function countActiveDraftChannels(draft) {
+    const channels = getPushChannels();
+    const active = [];
+    for (const ch of channels) {
+      const e = draft.channelConfigs && draft.channelConfigs[ch.id];
+      if (e && e.enabled && String(e.endpointURL || '').trim()) {
+        active.push(ch.shortName);
+      }
+    }
+    return active;
+  }
 
   // Drag tracking for floating mode
   let dragCandidate = null;
@@ -436,8 +532,13 @@
 
   function syncPickerOpenHeight() {
     const anyPickerOpen = state.isDrawerOpen && (isPlatformPickerOpen || isDockPickerOpen || isUsagePopoverOpen);
+    const anyModal = state.isDrawerOpen && (isPlatformPickerOpen || isDockPickerOpen || isUsagePopoverOpen || isPushSettingsOpen);
     expandedContentEl.classList.toggle('picker-open', anyPickerOpen);
     expandedContentEl.classList.toggle('push-open', state.isDrawerOpen && isPushSettingsOpen);
+    if (anyModal !== lastPopoverLockSent) {
+      lastPopoverLockSent = anyModal;
+      if (api.setPopoverOpen) api.setPopoverOpen(anyModal);
+    }
   }
 
   function getPushChannels() {
@@ -454,10 +555,13 @@
     }
     pushBackdropEl.classList.remove('hidden');
     if (!draftPushConfig) {
-      draftPushConfig = { ...(state.remotePush || { enabled: false, channel: 'bark', endpointURL: '', secret: '', notifyRed: true, notifyGreen: true, onlyWhenIdle: false, idleThresholdSeconds: 60 }) };
+      draftPushConfig = cloneDraftPushConfig(state.remotePush);
     }
     const channels = getPushChannels();
     const activeCh = channels.find((c) => c.id === draftPushConfig.channel) || channels[0];
+    const activeEntry = activeCh ? ensureDraftChannelEntry(draftPushConfig, activeCh.id) : { endpointURL: '', secret: '', enabled: true };
+    draftPushConfig.endpointURL = activeEntry.endpointURL;
+    draftPushConfig.secret = activeEntry.secret;
 
     pushPopoverEl.innerHTML = '';
 
@@ -497,16 +601,21 @@
     div1.className = 'platform-pop-divider';
     pushPopoverEl.appendChild(div1);
 
-    // 6-channel grid
+    // 6-channel grid (each channel remembers its own URL/secret + shows green dot when enabled)
     const grid = document.createElement('div');
     grid.className = 'push-channel-grid';
     for (const ch of channels) {
+      const chCfg = draftPushConfig.channelConfigs && draftPushConfig.channelConfigs[ch.id];
+      const chReady = Boolean(chCfg && chCfg.enabled && String(chCfg.endpointURL || '').trim());
       const btn = document.createElement('button');
-      btn.className = `push-ch-btn${draftPushConfig.channel === ch.id ? ' active' : ''}`;
-      btn.textContent = ch.displayName;
+      btn.className = `push-ch-btn${draftPushConfig.channel === ch.id ? ' active' : ''}${chReady ? ' configured' : ''}`;
+      btn.innerHTML = `${chReady ? '<span class="push-ch-dot"></span>' : ''}<span>${ch.displayName}</span>`;
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         draftPushConfig.channel = ch.id;
+        const nextEntry = ensureDraftChannelEntry(draftPushConfig, ch.id);
+        draftPushConfig.endpointURL = nextEntry.endpointURL;
+        draftPushConfig.secret = nextEntry.secret;
         pushTestStatus = null;
         renderPushPopover();
       });
@@ -521,9 +630,14 @@
     urlInput.type = 'text';
     urlInput.className = 'push-input';
     urlInput.placeholder = activeCh ? activeCh.urlPlaceholder : 'https://...';
-    urlInput.value = draftPushConfig.endpointURL || '';
+    urlInput.value = activeEntry.endpointURL || '';
     urlInput.addEventListener('input', (e) => {
-      draftPushConfig.endpointURL = e.target.value;
+      const val = e.target.value;
+      activeEntry.endpointURL = val;
+      if (val.trim() && activeEntry.enabled === false) {
+        activeEntry.enabled = true;
+      }
+      draftPushConfig.endpointURL = val;
     });
     urlRow.appendChild(urlInput);
 
@@ -537,8 +651,11 @@
         text = await api.readClipboardText();
       }
       if (text) {
+        activeEntry.endpointURL = text;
+        activeEntry.enabled = true;
         draftPushConfig.endpointURL = text;
         urlInput.value = text;
+        renderPushPopover();
       }
     });
     urlRow.appendChild(pasteBtn);
@@ -550,12 +667,38 @@
       secInput.type = 'text';
       secInput.className = 'push-input';
       secInput.placeholder = '选填：加签密钥（如钉钉 SEC... 或飞书签名密钥）';
-      secInput.value = draftPushConfig.secret || '';
+      secInput.value = activeEntry.secret || '';
       secInput.addEventListener('input', (e) => {
+        activeEntry.secret = e.target.value;
         draftPushConfig.secret = e.target.value;
       });
       pushPopoverEl.appendChild(secInput);
     }
+
+    // Per-channel simultaneous push toggle + active channel summary
+    const subRow = document.createElement('div');
+    subRow.className = 'push-ch-subrow';
+    const chToggle = document.createElement('button');
+    const chOn = Boolean(activeEntry.enabled);
+    chToggle.className = `push-check-chip${chOn ? ' checked' : ''}`;
+    chToggle.textContent = `${chOn ? '☑' : '☐'} 启用${activeCh ? activeCh.shortName : '此渠道'}推送`;
+    chToggle.addEventListener('click', (e) => {
+      e.stopPropagation();
+      activeEntry.enabled = !activeEntry.enabled;
+      renderPushPopover();
+    });
+    subRow.appendChild(chToggle);
+
+    const activeNames = countActiveDraftChannels(draftPushConfig);
+    if (activeNames.length > 0) {
+      const sum = document.createElement('span');
+      sum.className = 'push-ch-active-summary';
+      sum.textContent = activeNames.length > 1
+        ? `多渠道并推：${activeNames.join(' + ')}`
+        : `已配好：${activeNames[0]}`;
+      subRow.appendChild(sum);
+    }
+    pushPopoverEl.appendChild(subRow);
 
     // Trigger toggles
     const triggers = document.createElement('div');
@@ -631,9 +774,10 @@
     saveBtn.textContent = '✓ 保存生效';
     saveBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      const prevConfigured = Boolean(state.remotePush && state.remotePush.endpointURL);
-      const next = { ...draftPushConfig };
-      if ((next.endpointURL || '').trim() && !prevConfigured) {
+      const prevActive = countActiveDraftChannels(cloneDraftPushConfig(state.remotePush)).length > 0;
+      const next = cloneDraftPushConfig(draftPushConfig);
+      const nextActiveCount = countActiveDraftChannels(next).length;
+      if (nextActiveCount > 0 && !prevActive) {
         next.enabled = true;
       }
       isPinnedOpen = true;
@@ -1233,8 +1377,13 @@
     autoreadDot.style.background = state.autoReadGreen ? '#38de8f' : 'rgba(255,255,255,0.35)';
     autoreadBtn.classList.toggle('active', state.autoReadGreen);
 
-    const pushActive = Boolean(state.remotePush && state.remotePush.enabled && state.remotePush.endpointURL);
-    pushBtn.classList.toggle('push-on', pushActive);
+    const hasAnyPushChannel = (() => {
+      if (!state.remotePush || !state.remotePush.enabled) return false;
+      if (state.remotePush.endpointURL) return true;
+      const cc = state.remotePush.channelConfigs || {};
+      return Object.values(cc).some((v) => v && v.enabled && String(v.endpointURL || '').trim());
+    })();
+    pushBtn.classList.toggle('push-on', hasAnyPushChannel);
     pushBtn.classList.toggle('active', isPushSettingsOpen);
 
     const activePresetObj = DOCK_PRESET_UI.find((p) => p.id === activeDockPresetId()) || DOCK_PRESET_UI[1];
@@ -1319,7 +1468,7 @@
     isDockPickerOpen = false;
     isUsagePopoverOpen = false;
     if (!isPushSettingsOpen) {
-      draftPushConfig = { ...(state.remotePush || {}) };
+      draftPushConfig = cloneDraftPushConfig(state.remotePush);
       pushTestStatus = null;
     }
     isPushSettingsOpen = !isPushSettingsOpen;
@@ -1341,7 +1490,7 @@
       isPlatformPickerOpen = false;
       isDockPickerOpen = false;
       isUsagePopoverOpen = false;
-      draftPushConfig = { ...(state.remotePush || {}) };
+      draftPushConfig = cloneDraftPushConfig(state.remotePush);
       pushTestStatus = null;
       isPushSettingsOpen = true;
       renderUI();
@@ -1395,20 +1544,21 @@
     showToast('已刷新状态 ✓', 1200);
   });
 
-  // Animation loop — pauses automatically when island is hidden (0% CPU/GPU)
+  // Animation loop — pauses automatically when island is hidden / locked / fullscreen-hidden (0% CPU/GPU)
   function tick(nowMs) {
-    if (!state.isIslandVisible) {
+    if (!state.isIslandVisible || state.isAnimationPaused) {
       rafId = null;
       return;
     }
 
     const mood = getActiveMood();
-    const minInterval = mood === 'idle' ? 42 : 20; // ~24fps idle, ~50fps active
+    const t = nowMs / 1000;
+    const pokeAge = t - lastPokeTime;
+    const arrivalAge = t - lastArrivalTime;
+    const isDeepIdle = mood === 'idle' && !state.isDrawerOpen && pokeAge > 5 && arrivalAge > 5;
+    const minInterval = isDeepIdle ? 66 : (mood === 'idle' ? 42 : 20); // ~15fps deep idle, ~24fps idle, ~50fps active
     if (nowMs - lastFrameMs >= minInterval) {
       lastFrameMs = nowMs;
-      const t = nowMs / 1000;
-      const pokeAge = t - lastPokeTime;
-      const arrivalAge = t - lastArrivalTime;
 
       const dockMode = normalizedDockMode();
       const isCompactSide = !state.isDrawerOpen && (dockMode === 'leftEdge' || dockMode === 'rightEdge');
@@ -1452,11 +1602,45 @@
   }
 
   function ensureAnimationLoop() {
-    if (state.isIslandVisible && rafId === null) {
+    const shouldRun = Boolean(state.isIslandVisible && !state.isAnimationPaused);
+    if (shouldRun && rafId === null) {
       rafId = requestAnimationFrame(tick);
-    } else if (!state.isIslandVisible && rafId !== null) {
+    } else if (!shouldRun && rafId !== null) {
       cancelAnimationFrame(rafId);
       rafId = null;
+    }
+  }
+
+  function evaluateSoundAlerts() {
+    if (state.previewMoodOverride) return;
+    if (!didSeedAlertSounds) {
+      didSeedAlertSounds = true;
+      for (const task of state.tasks) {
+        if (task.state === 'red' || task.state === 'green') {
+          seenAlertTaskStamps.set(task.uniqueKey, `${task.state}:${Math.floor(task.stateTimestamp || 0)}`);
+        }
+      }
+      return;
+    }
+
+    let chimeKind = null;
+    for (const task of state.tasks) {
+      if (task.state !== 'red' && task.state !== 'green') continue;
+      const sig = `${task.state}:${Math.floor(task.stateTimestamp || 0)}`;
+      if (seenAlertTaskStamps.get(task.uniqueKey) !== sig) {
+        seenAlertTaskStamps.set(task.uniqueKey, sig);
+        if (task.state === 'red') chimeKind = 'red';
+        else if (!chimeKind) chimeKind = 'green';
+      }
+    }
+    if (seenAlertTaskStamps.size > 200) {
+      const activeKeys = new Set(state.tasks.map((t) => t.uniqueKey));
+      for (const k of Array.from(seenAlertTaskStamps.keys())) {
+        if (!activeKeys.has(k)) seenAlertTaskStamps.delete(k);
+      }
+    }
+    if (chimeKind && state.soundAlerts) {
+      playAlertChime(chimeKind);
     }
   }
 
@@ -1479,6 +1663,7 @@
     if (!state.isDrawerOpen) {
       isPinnedOpen = false;
     }
+    evaluateSoundAlerts();
     const budget = Math.max(0, Number(state.dailyTokenBudget) || 0);
     const snap = getUsageSnapshot();
     if (budget > 0 && snap.todayTotalTokens > 0) {

@@ -11,6 +11,9 @@ const DEFAULT_PREFS = Object.freeze({
   dockDisplayId: null, // remembered display id for multi-monitor setups
   hoverToExpand: true,
   autoReadGreen: true,
+  hideOnFullscreen: true, // auto-hide compact island during fullscreen video/games/presentations
+  soundAlerts: false, // subtle local chime on new red/green task
+  globalShortcutEnabled: true, // Alt+Shift+I quick toggle
   disabledApps: [], // empty = all supported platforms enabled (全量)
   dailyTokenBudget: 0, // 0 = display usage only (no budget alert)
   remotePush: {
@@ -18,6 +21,7 @@ const DEFAULT_PREFS = Object.freeze({
     channel: 'bark',
     endpointURL: '',
     secret: '',
+    channelConfigs: {},
     notifyRed: true,
     notifyGreen: true,
     onlyWhenIdle: false,

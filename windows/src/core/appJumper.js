@@ -2,6 +2,7 @@
 
 const { execFile } = require('node:child_process');
 const { AIApp } = require('./models');
+const { sharedWin32Helper } = require('./win32Helper');
 
 function deepLinkURL(task) {
   const id = String(task.conversationId || '').trim();
@@ -35,41 +36,7 @@ function deepLinkURL(task) {
 
 function focusWindowsProcess(processCandidates, titleHint = '') {
   if (process.platform !== 'win32') return;
-  const namesLiteral = processCandidates.map((n) => `'${n.replace(/'/g, "''")}'`).join(',');
-  const hintEscaped = String(titleHint || '').replace(/'/g, "''").slice(0, 48);
-
-  const ps = `
-Add-Type @"
-using System;
-using System.Runtime.InteropServices;
-public class WinFocus {
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
-  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
-}
-"@
-$names = @(${namesLiteral})
-$hint = '${hintEscaped}'
-$procs = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and ($names -contains $_.ProcessName.ToLower()) }
-$target = $null
-if ($hint.Length -ge 3) {
-  $target = $procs | Where-Object { $_.MainWindowTitle -like "*$hint*" } | Select-Object -First 1
-}
-if (-not $target) {
-  $target = $procs | Select-Object -First 1
-}
-if ($target) {
-  $h = $target.MainWindowHandle
-  if ([WinFocus]::IsIconic($h)) { [WinFocus]::ShowWindowAsync($h, 9) | Out-Null }
-  [WinFocus]::SetForegroundWindow($h) | Out-Null
-}
-`;
-  execFile(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', ps],
-    { timeout: 3000, windowsHide: true },
-    () => {}
-  );
+  sharedWin32Helper.focusProcess(processCandidates, titleHint).catch(() => {});
 }
 
 function focusMacApp(appNames) {

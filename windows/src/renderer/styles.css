@@ -1023,14 +1023,27 @@ html, body {
   border: 1px solid rgba(255, 255, 255, 0.11);
   background: rgba(255, 255, 255, 0.06);
   color: rgba(255, 255, 255, 0.74);
-  font-size: 9.8px;
+  font-size: 9.6px;
   font-weight: 600;
-  padding: 5.5px 4px;
+  padding: 5.5px 5px;
   border-radius: 7px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.push-ch-dot {
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 50%;
+  background: #38de8f;
+  box-shadow: 0 0 6px rgba(56, 222, 143, 0.75);
+  flex-shrink: 0;
 }
 
 .push-ch-btn:hover {
@@ -1042,6 +1055,25 @@ html, body {
   background: rgba(72, 144, 255, 0.30);
   border-color: rgba(115, 190, 255, 0.72);
   color: #fff;
+}
+
+.push-ch-btn.configured {
+  border-color: rgba(56, 222, 143, 0.34);
+}
+
+.push-ch-subrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.push-ch-active-summary {
+  font-size: 9.4px;
+  color: rgba(111, 242, 178, 0.88);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .push-input-row {
@@ -1404,7 +1436,7 @@ html, body {
 }
 
 .expanded-content.push-open .task-viewport {
-  min-height: 196px;
+  min-height: 218px;
 }
 
 .task-viewport.scrollable {

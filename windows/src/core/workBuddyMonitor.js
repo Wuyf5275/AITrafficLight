@@ -25,7 +25,9 @@ class WorkBuddyMonitor {
     if (!fs.existsSync(this.databasePath)) return [];
 
     const nowMs = now.getTime();
-    const oldestInFlight = nowMs - MAX_IN_FLIGHT_AGE_MS;
+    // Bucket SQL cutoff to 60s so SQLiteReader's (db, sql) signature cache hits between polls;
+    // exact MAX_IN_FLIGHT_AGE_MS filtering still runs in JS below.
+    const oldestInFlightBucket = Math.floor((nowMs - MAX_IN_FLIGHT_AGE_MS) / 60_000) * 60_000;
     const sql = `
       SELECT id, cwd, title, custom_title, status, created_at, updated_at, last_activity_at
       FROM sessions
@@ -34,7 +36,7 @@ class WorkBuddyMonitor {
         AND COALESCE(transport, 'local') = 'local'
         AND lower(status) IN ('pending', 'planning', 'working', 'completed')
         AND (lower(status) <> 'pending' OR last_activity_at > created_at)
-        AND (lower(status) NOT IN ('planning', 'working') OR updated_at >= ${oldestInFlight})
+        AND (lower(status) NOT IN ('planning', 'working') OR updated_at >= ${oldestInFlightBucket})
       ORDER BY lower(status) = 'completed', COALESCE(last_activity_at, updated_at) DESC
       LIMIT 50
     `;
