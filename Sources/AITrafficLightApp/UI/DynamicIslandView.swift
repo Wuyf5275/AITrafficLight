@@ -50,7 +50,7 @@ enum IslandMetrics {
         let baseListHeight = expandedListHeight(for: coordinator.filteredTasks.count)
         // Ensure enough vertical room so popovers never clip even with 0 tasks
         let minPopoverHeight: CGFloat = coordinator.isPushSettingsOpen
-            ? 234
+            ? 262
             : ((coordinator.isPlatformPickerOpen || coordinator.isUsagePopoverOpen) ? 126 : 0)
         let listHeight = max(baseListHeight, minPopoverHeight)
         // Exact sum of expandedContent chrome:
@@ -1024,7 +1024,7 @@ struct DynamicIslandView: View {
         let items = coordinator.filteredTasks
         let baseHeight = IslandMetrics.expandedListHeight(for: items.count)
         let minPopoverHeight: CGFloat = coordinator.isPushSettingsOpen
-            ? 234
+            ? 262
             : ((coordinator.isPlatformPickerOpen || coordinator.isUsagePopoverOpen) ? 126 : 0)
         let viewportHeight = max(baseHeight, minPopoverHeight)
         let isScrollable = items.count >= 3
@@ -1175,7 +1175,7 @@ struct DynamicIslandView: View {
                     coordinator.isPushSettingsOpen.toggle()
                 }
             } label: {
-                let active = coordinator.pushConfig.enabled && coordinator.pushConfig.isConfigured
+                let active = coordinator.pushConfig.enabled && coordinator.pushConfig.hasAnyEnabledTarget
                 Image(systemName: active ? "bell.badge.fill" : "bell")
                     .font(.system(size: 11))
                     .foregroundStyle(active ? IslandMood.done.accentColor : .white.opacity(0.70))
@@ -1517,11 +1517,12 @@ struct DynamicIslandView: View {
     // MARK: - Mobile & Watch Remote Push Popover
 
     private var pushSettingsPopover: some View {
-        VStack(alignment: .leading, spacing: 6.5) {
+        VStack(alignment: .leading, spacing: 6) {
             pushSettingsHeader
             Rectangle().fill(Color.white.opacity(0.12)).frame(height: 0.65)
             pushChannelGrid
             pushEndpointInputs
+            pushChannelToggleRow
             pushTriggerToggles
             pushTimeFilterRows
             pushHintAndStatus
@@ -1584,26 +1585,40 @@ struct DynamicIslandView: View {
         return LazyVGrid(columns: cols, spacing: 5) {
             ForEach(PushChannel.allCases) { ch in
                 let selected = draftPushConfig.channel == ch
+                let ready = draftPushConfig.isChannelReady(ch)
                 Button {
-                    draftPushConfig.channel = ch
+                    draftPushConfig.selectChannel(ch)
                     coordinator.clearPushTestStatus()
                 } label: {
-                    Text(ch.displayName)
-                        .font(.system(size: 9.6, weight: selected ? .semibold : .medium, design: .rounded))
-                        .foregroundStyle(selected ? .white : .white.opacity(0.72))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 5)
-                        .padding(.horizontal, 4)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(selected ? Color(red: 0.28, green: 0.56, blue: 1.0).opacity(0.32) : Color.white.opacity(0.06))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .strokeBorder(selected ? Color(red: 0.45, green: 0.76, blue: 1.0).opacity(0.70) : Color.white.opacity(0.10), lineWidth: 0.7)
-                        )
+                    HStack(spacing: 4) {
+                        if ready {
+                            Circle()
+                                .fill(IslandMood.done.accentColor)
+                                .frame(width: 5.5, height: 5.5)
+                                .shadow(color: IslandMood.done.accentColor.opacity(0.75), radius: 3)
+                        }
+                        Text(ch.displayName)
+                            .font(.system(size: 9.5, weight: selected ? .semibold : .medium, design: .rounded))
+                            .foregroundStyle(selected ? .white : .white.opacity(ready ? 0.88 : 0.68))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 5)
+                    .padding(.horizontal, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(selected ? Color(red: 0.28, green: 0.56, blue: 1.0).opacity(0.32) : Color.white.opacity(0.06))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(
+                                selected
+                                    ? Color(red: 0.45, green: 0.76, blue: 1.0).opacity(0.75)
+                                    : (ready ? IslandMood.done.accentColor.opacity(0.42) : Color.white.opacity(0.10)),
+                                lineWidth: 0.75
+                            )
+                    )
                 }
                 .buttonStyle(.plain)
             }
@@ -1611,9 +1626,31 @@ struct DynamicIslandView: View {
     }
 
     private var pushEndpointInputs: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        let currentChannel = draftPushConfig.channel
+        let urlBinding = Binding<String>(
+            get: { draftPushConfig.entry(for: currentChannel).endpointURL },
+            set: { newValue in
+                var e = draftPushConfig.entry(for: currentChannel)
+                let wasEmpty = e.endpointURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                e.endpointURL = newValue
+                if wasEmpty && !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    e.enabled = true
+                }
+                draftPushConfig.setEntry(e, for: currentChannel)
+            }
+        )
+        let secretBinding = Binding<String>(
+            get: { draftPushConfig.entry(for: currentChannel).secret },
+            set: { newValue in
+                var e = draftPushConfig.entry(for: currentChannel)
+                e.secret = newValue
+                draftPushConfig.setEntry(e, for: currentChannel)
+            }
+        )
+
+        return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 5) {
-                TextField(draftPushConfig.channel.urlPlaceholder, text: $draftPushConfig.endpointURL)
+                TextField(currentChannel.urlPlaceholder, text: urlBinding)
                     .textFieldStyle(.plain)
                     .font(.system(size: 10.4, design: .monospaced))
                     .foregroundStyle(.white)
@@ -1624,7 +1661,10 @@ struct DynamicIslandView: View {
 
                 Button {
                     if let clip = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !clip.isEmpty {
-                        draftPushConfig.endpointURL = clip
+                        var e = draftPushConfig.entry(for: currentChannel)
+                        e.endpointURL = clip
+                        e.enabled = true
+                        draftPushConfig.setEntry(e, for: currentChannel)
                     }
                 } label: {
                     Text("粘贴")
@@ -1638,8 +1678,8 @@ struct DynamicIslandView: View {
                 .help("从剪贴板一键粘贴推送地址")
             }
 
-            if draftPushConfig.channel.supportsSecret {
-                TextField("选填：加签密钥（如钉钉 SEC... 或飞书签名密钥）", text: $draftPushConfig.secret)
+            if currentChannel.supportsSecret {
+                TextField("选填：加签密钥（如钉钉 SEC... 或飞书签名密钥）", text: secretBinding)
                     .textFieldStyle(.plain)
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(.white)
@@ -1648,6 +1688,49 @@ struct DynamicIslandView: View {
                     .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.6))
             }
+        }
+    }
+
+    private var pushChannelToggleRow: some View {
+        let currentChannel = draftPushConfig.channel
+        let currentEntry = draftPushConfig.entry(for: currentChannel)
+        let activeNames = draftPushConfig.activeTargets.map { $0.channel.shortName }
+        return HStack(spacing: 6) {
+            Button {
+                var e = draftPushConfig.entry(for: currentChannel)
+                e.enabled.toggle()
+                draftPushConfig.setEntry(e, for: currentChannel)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: currentEntry.enabled ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(currentEntry.enabled ? IslandMood.done.accentColor : .white.opacity(0.45))
+                    Text(currentEntry.enabled ? "已开启 \(currentChannel.shortName) 推送" : "已关闭 \(currentChannel.shortName) 推送")
+                        .font(.system(size: 9.8, weight: .semibold, design: .rounded))
+                        .foregroundStyle(currentEntry.enabled ? .white.opacity(0.95) : .white.opacity(0.55))
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3.5)
+                .background(
+                    Capsule().fill(currentEntry.enabled ? IslandMood.done.accentColor.opacity(0.18) : Color.white.opacity(0.06))
+                )
+                .overlay(
+                    Capsule().strokeBorder(currentEntry.enabled ? IslandMood.done.accentColor.opacity(0.55) : Color.white.opacity(0.12), lineWidth: 0.65)
+                )
+            }
+            .buttonStyle(.plain)
+
+            Spacer(minLength: 4)
+
+            Text(
+                activeNames.isEmpty
+                    ? "暂无开启渠道"
+                    : (activeNames.count > 1 ? "同时推：\(activeNames.joined(separator: " + "))" : "当前开启：\(activeNames[0])")
+            )
+            .font(.system(size: 9.4, weight: .medium, design: .rounded))
+            .foregroundStyle(activeNames.isEmpty ? Color(red: 1.0, green: 0.72, blue: 0.42) : IslandMood.done.accentColor.opacity(0.92))
+            .lineLimit(1)
         }
     }
 
@@ -1790,7 +1873,7 @@ struct DynamicIslandView: View {
 
             Button {
                 var toSave = draftPushConfig
-                if !toSave.endpointURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !coordinator.pushConfig.isConfigured {
+                if toSave.hasAnyEnabledTarget && !coordinator.pushConfig.hasAnyEnabledTarget {
                     toSave.enabled = true
                 }
                 coordinator.updatePushConfig(toSave)

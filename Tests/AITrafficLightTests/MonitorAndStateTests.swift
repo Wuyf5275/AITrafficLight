@@ -1273,5 +1273,21 @@ struct MonitorAndStateTests {
         let redPush = delayedNotifier.extractMessagesToPush(tasks: [redTask], config: filteredCfg, systemIdleSeconds: 0, now: base.addingTimeInterval(801))
         #expect(redPush.count == 1)
         #expect(redPush[0].subtitle.contains("已挂起 5 分钟未处理"))
+
+        // Per-channel independent toggle: Bark off, DingTalk on -> only DingTalk in activeTargets
+        var dualCfg = RemotePushConfig(
+            enabled: true,
+            channel: .dingtalk,
+            channelConfigs: [
+                PushChannel.bark.rawValue: PushChannelEntry(endpointURL: "https://api.day.app/BarkKey", enabled: false),
+                PushChannel.dingtalk.rawValue: PushChannelEntry(endpointURL: "https://oapi.dingtalk.com/robot/send?access_token=abc", enabled: true)
+            ]
+        )
+        #expect(dualCfg.activeTargets.map(\.channel) == [.dingtalk])
+        // Turn Bark on as well -> both active simultaneously
+        var barkEntry = dualCfg.entry(for: .bark)
+        barkEntry.enabled = true
+        dualCfg.setEntry(barkEntry, for: .bark)
+        #expect(dualCfg.activeTargets.map(\.channel) == [.bark, .dingtalk])
     }
 }

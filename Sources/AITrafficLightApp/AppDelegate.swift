@@ -299,8 +299,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         usageMenuItem.submenu = usageSubmenu
         menu.addItem(usageMenuItem)
 
-        let pushTitle = coordinator.pushConfig.enabled && coordinator.pushConfig.isConfigured
-            ? "手机/手表推送：已开启（\(coordinator.pushConfig.channel.shortName)）"
+        let activeTargetNames = coordinator.pushConfig.activeTargets.map { $0.channel.shortName }
+        let pushTitle = coordinator.pushConfig.enabled && !activeTargetNames.isEmpty
+            ? "手机/手表推送：已开启（\(activeTargetNames.joined(separator: " + "))）"
             : "手机/手表推送联动（Bark / 钉钉 / 飞书 / 企微）..."
         let pushMenuItem = NSMenuItem(title: pushTitle, action: #selector(openPushSettingsMenuAction), keyEquivalent: "")
         pushMenuItem.target = self

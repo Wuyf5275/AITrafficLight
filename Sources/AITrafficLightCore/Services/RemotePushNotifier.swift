@@ -66,11 +66,25 @@ public enum PushChannel: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
+public struct PushChannelEntry: Codable, Equatable, Sendable {
+    public var endpointURL: String
+    public var secret: String
+    public var enabled: Bool
+
+    public init(endpointURL: String = "", secret: String = "", enabled: Bool = true) {
+        self.endpointURL = endpointURL
+        self.secret = secret
+        self.enabled = enabled
+    }
+}
+
 public struct RemotePushConfig: Codable, Equatable, Sendable {
     public var enabled: Bool
     public var channel: PushChannel
     public var endpointURL: String
     public var secret: String
+    /// Per-channel saved URL, secret, and independent enable switch (e.g. Bark on/off, DingTalk on/off independently).
+    public var channelConfigs: [String: PushChannelEntry]
     public var notifyRed: Bool
     public var notifyGreen: Bool
     public var onlyWhenIdle: Bool
@@ -85,6 +99,7 @@ public struct RemotePushConfig: Codable, Equatable, Sendable {
         channel: PushChannel = .bark,
         endpointURL: String = "",
         secret: String = "",
+        channelConfigs: [String: PushChannelEntry] = [:],
         notifyRed: Bool = true,
         notifyGreen: Bool = true,
         onlyWhenIdle: Bool = false,
@@ -96,6 +111,12 @@ public struct RemotePushConfig: Codable, Equatable, Sendable {
         self.channel = channel
         self.endpointURL = endpointURL
         self.secret = secret
+        var merged = channelConfigs
+        let trimmedPrimary = endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedPrimary.isEmpty && merged[channel.rawValue] == nil {
+            merged[channel.rawValue] = PushChannelEntry(endpointURL: trimmedPrimary, secret: secret, enabled: true)
+        }
+        self.channelConfigs = merged
         self.notifyRed = notifyRed
         self.notifyGreen = notifyGreen
         self.onlyWhenIdle = onlyWhenIdle
@@ -109,6 +130,7 @@ public struct RemotePushConfig: Codable, Equatable, Sendable {
         case channel
         case endpointURL
         case secret
+        case channelConfigs
         case notifyRed
         case notifyGreen
         case onlyWhenIdle
@@ -119,10 +141,20 @@ public struct RemotePushConfig: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
-        self.channel = try c.decodeIfPresent(PushChannel.self, forKey: .channel) ?? .bark
-        self.endpointURL = try c.decodeIfPresent(String.self, forKey: .endpointURL) ?? ""
-        self.secret = try c.decodeIfPresent(String.self, forKey: .secret) ?? ""
+        let enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        let channel = try c.decodeIfPresent(PushChannel.self, forKey: .channel) ?? .bark
+        let endpointURL = try c.decodeIfPresent(String.self, forKey: .endpointURL) ?? ""
+        let secret = try c.decodeIfPresent(String.self, forKey: .secret) ?? ""
+        var configs = try c.decodeIfPresent([String: PushChannelEntry].self, forKey: .channelConfigs) ?? [:]
+        let trimmedPrimary = endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedPrimary.isEmpty && configs[channel.rawValue] == nil {
+            configs[channel.rawValue] = PushChannelEntry(endpointURL: trimmedPrimary, secret: secret, enabled: true)
+        }
+        self.enabled = enabled
+        self.channel = channel
+        self.endpointURL = configs[channel.rawValue]?.endpointURL ?? endpointURL
+        self.secret = configs[channel.rawValue]?.secret ?? secret
+        self.channelConfigs = configs
         self.notifyRed = try c.decodeIfPresent(Bool.self, forKey: .notifyRed) ?? true
         self.notifyGreen = try c.decodeIfPresent(Bool.self, forKey: .notifyGreen) ?? true
         self.onlyWhenIdle = try c.decodeIfPresent(Bool.self, forKey: .onlyWhenIdle) ?? false
@@ -131,8 +163,60 @@ public struct RemotePushConfig: Codable, Equatable, Sendable {
         self.minDurationForGreenSeconds = max(0, try c.decodeIfPresent(Int.self, forKey: .minDurationForGreenSeconds) ?? 0)
     }
 
+    public func entry(for ch: PushChannel) -> PushChannelEntry {
+        if let existing = channelConfigs[ch.rawValue] {
+            return existing
+        }
+        if ch == channel && !endpointURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return PushChannelEntry(endpointURL: endpointURL, secret: secret, enabled: true)
+        }
+        return PushChannelEntry(endpointURL: "", secret: "", enabled: false)
+    }
+
+    public mutating func setEntry(_ entry: PushChannelEntry, for ch: PushChannel) {
+        channelConfigs[ch.rawValue] = entry
+        if ch == channel {
+            endpointURL = entry.endpointURL
+            secret = entry.secret
+        }
+    }
+
+    public mutating func selectChannel(_ ch: PushChannel) {
+        channel = ch
+        let current = entry(for: ch)
+        endpointURL = current.endpointURL
+        secret = current.secret
+    }
+
+    public var activeTargets: [(channel: PushChannel, entry: PushChannelEntry)] {
+        var out: [(PushChannel, PushChannelEntry)] = []
+        for ch in PushChannel.allCases {
+            if let e = channelConfigs[ch.rawValue],
+               e.enabled,
+               !e.endpointURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                out.append((ch, e))
+            }
+        }
+        if out.isEmpty && channelConfigs.isEmpty {
+            let trimmed = endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                out.append((channel, PushChannelEntry(endpointURL: trimmed, secret: secret, enabled: true)))
+            }
+        }
+        return out
+    }
+
+    public func isChannelReady(_ ch: PushChannel) -> Bool {
+        let e = entry(for: ch)
+        return e.enabled && !e.endpointURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    public var hasAnyEnabledTarget: Bool {
+        !activeTargets.isEmpty
+    }
+
     public var isConfigured: Bool {
-        !endpointURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        hasAnyEnabledTarget || !endpointURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }
 
@@ -270,7 +354,7 @@ public final class RemotePushNotifier: @unchecked Sendable {
             return []
         }
 
-        guard config.enabled && config.isConfigured else {
+        guard config.enabled && config.hasAnyEnabledTarget else {
             // Still track running start & alert signatures so enabling push doesn't flood historical tasks
             for task in tasks {
                 if task.state == .yellow {
@@ -617,6 +701,22 @@ public final class RemotePushNotifier: @unchecked Sendable {
                 completion?(.success("推送成功，请查看手机/手表！"))
             }
             task.resume()
+        }
+    }
+
+    /// Fans out a push message to every independently enabled channel (e.g. Bark only, DingTalk only, or Bark + DingTalk simultaneously).
+    public func sendAll(
+        config: RemotePushConfig,
+        message: PushMessage
+    ) {
+        for target in config.activeTargets {
+            let single = RemotePushConfig(
+                enabled: true,
+                channel: target.channel,
+                endpointURL: target.entry.endpointURL,
+                secret: target.entry.secret
+            )
+            send(config: single, message: message)
         }
     }
 }

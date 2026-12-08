@@ -200,9 +200,16 @@ public final class MonitorCoordinator: ObservableObject {
     }
 
     public func sendTestPush(using draftConfig: RemotePushConfig? = nil) {
-        let cfg = draftConfig ?? pushConfig
+        let base = draftConfig ?? pushConfig
+        let selectedEntry = base.entry(for: base.channel)
+        let cfg = RemotePushConfig(
+            enabled: true,
+            channel: base.channel,
+            endpointURL: selectedEntry.endpointURL,
+            secret: selectedEntry.secret
+        )
         isSendingTestPush = true
-        pushTestStatusText = "正在发送测试..."
+        pushTestStatusText = "正在发送测试（\(base.channel.shortName)）..."
         pushTestIsError = false
 
         let msg = PushMessage(
@@ -513,7 +520,7 @@ public final class MonitorCoordinator: ObservableObject {
                         systemIdleSeconds: idleSec
                     )
                     for msg in pendingMessages {
-                        self.remotePushNotifier.send(config: self.pushConfig, message: msg)
+                        self.remotePushNotifier.sendAll(config: self.pushConfig, message: msg)
                     }
                 }
                 if self.isAccessibilityTrusted != trusted {
