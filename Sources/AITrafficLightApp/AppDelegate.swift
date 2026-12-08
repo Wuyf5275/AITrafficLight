@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var drawerPanel: DrawerPanel!
     private var statusItem: NSStatusItem!
     private var globalClickMonitor: Any?
+    private var hoverTransition: Task<Void, Never>?
     private var cancellables = Set<AnyCancellable>()
 
     private let positionDefaultsKey = "AITrafficLight.CapsuleOrigin"
@@ -19,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let floatingCapsuleHeight: CGFloat = 36
     private let notchOverlap: CGFloat = 14
     private let drawerWidth: CGFloat = 424
+    private let summaryWidth: CGFloat = 320
 
     private var notchScreenLevel: NSWindow.Level {
         NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 3)
@@ -42,6 +44,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         applyCapsuleLayout()
         coordinator.start()
         capsulePanel.orderFrontRegardless()
+        if CommandLine.arguments.contains("--preview") {
+            togglePreview()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -78,9 +83,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let rect = NSRect(origin: defaultTopLeftOrigin(), size: NSSize(width: 128, height: floatingCapsuleHeight))
         capsulePanel = FloatingCapsulePanel(contentRect: rect)
 
-        let capsuleView = TrafficLightCapsuleView(coordinator: coordinator) { [weak self] filter in
-            self?.handleLightTapped(filter: filter)
-        }
+        let capsuleView = TrafficLightCapsuleView(
+            coordinator: coordinator,
+            onTapLight: { [weak self] in self?.handleLightTapped(filter: $0) },
+            onRedHover: { [weak self] in self?.handleRedHover($0) }
+        )
         let hosting = NSHostingView(rootView: capsuleView)
         hosting.frame = NSRect(origin: .zero, size: rect.size)
         hosting.autoresizingMask = [.width, .height]
@@ -101,6 +108,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let drawerView = TaskDrawerView(
             coordinator: coordinator,
+            onSummaryHover: { [weak self] in self?.handleRedHover($0) },
+            onEndPreview: { [weak self] in self?.togglePreview() },
             onToggleDockMode: { [weak self] in
                 self?.toggleDockModeAction()
             },
@@ -135,6 +144,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let toggleItem = NSMenuItem(title: toggleTitle, action: #selector(toggleCapsuleVisibility), keyEquivalent: "")
         toggleItem.target = self
         menu.addItem(toggleItem)
+
+        let previewItem = NSMenuItem(title: coordinator.isPreviewing ? "退出红绿灯预览" : "预览红绿灯",
+                                     action: #selector(togglePreview), keyEquivalent: "")
+        previewItem.target = self
+        menu.addItem(previewItem)
 
         menu.addItem(.separator())
 
@@ -207,7 +221,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func bindCoordinator() {
-        coordinator.$tasks
+        coordinator.$liveTasks.combineLatest(coordinator.$previewTasks)
+            .map { live, preview in preview ?? live }
+            .removeDuplicates()
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 guard let self else { return }
@@ -305,23 +321,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func handleLightTapped(filter: DrawerFilter) {
-        if coordinator.isDrawerOpen && coordinator.selectedFilter == filter {
+        if coordinator.drawerPresentation == .taskList && coordinator.selectedFilter == filter {
             closeDrawer()
             return
         }
         coordinator.selectedFilter = filter
-        openDrawer()
+        openDrawer(.taskList)
     }
 
-    private func openDrawer() {
-        coordinator.isDrawerOpen = true
+    private func handleRedHover(_ hovering: Bool) {
+        hoverTransition?.cancel()
+        guard coordinator.drawerPresentation != .taskList else { return }
+        // Allow the pointer to cross the gap between the light and its summary.
+        hoverTransition = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(hovering ? 220 : 300))
+            guard !Task.isCancelled, let self, self.capsulePanel.isVisible else { return }
+            if hovering && self.coordinator.drawerPresentation == .closed {
+                self.openDrawer(.redSummary)
+            } else if !hovering && self.coordinator.drawerPresentation == .redSummary {
+                self.closeDrawer()
+            }
+        }
+    }
+
+    private func openDrawer(_ presentation: DrawerPresentation) {
+        hoverTransition?.cancel()
+        coordinator.drawerPresentation = presentation
         positionDrawerRelativeToCapsule()
         drawerPanel.orderFrontRegardless()
         installGlobalClickMonitor()
     }
 
     private func closeDrawer() {
-        coordinator.isDrawerOpen = false
+        hoverTransition?.cancel()
+        coordinator.drawerPresentation = .closed
         drawerPanel.orderOut(nil)
         if let globalClickMonitor {
             NSEvent.removeMonitor(globalClickMonitor)
@@ -346,8 +379,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func positionDrawerRelativeToCapsule() {
         let count = coordinator.filteredTasks.count
+        let isSummary = coordinator.drawerPresentation == .redSummary
+        let width = isSummary ? summaryWidth : drawerWidth
         let desiredHeight: CGFloat
-        if count == 0 {
+        if isSummary {
+            desiredHeight = coordinator.redCount == 0 ? 52 : 86
+        } else if count == 0 {
             desiredHeight = 228
         } else {
             desiredHeight = min(460, max(196, 98 + CGFloat(count) * 62))
@@ -362,13 +399,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
            let auxLeft = notchScreen.auxiliaryTopLeftArea,
            let auxRight = notchScreen.auxiliaryTopRightArea {
             let notchCenterX = (auxLeft.maxX + auxRight.minX) * 0.5
-            x = notchCenterX - drawerWidth * 0.5 + 36
+            x = isSummary ? capsuleFrame.minX : notchCenterX - width * 0.5 + 36
         } else {
             x = capsuleFrame.minX
         }
 
-        if x + drawerWidth > visible.maxX - 8 {
-            x = visible.maxX - drawerWidth - 8
+        if x + width > visible.maxX - 8 {
+            x = visible.maxX - width - 8
         }
         if x < visible.minX + 8 {
             x = visible.minX + 8
@@ -380,7 +417,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             y = min(visible.maxY - desiredHeight - 8, capsuleFrame.maxY + gap)
         }
 
-        drawerPanel.setFrame(NSRect(x: x, y: y, width: drawerWidth, height: desiredHeight), display: true)
+        drawerPanel.setFrame(NSRect(x: x, y: y, width: width, height: desiredHeight), display: true)
     }
 
     private func updateStatusBarIcon() {
@@ -391,7 +428,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         button.image = image
 
         let alertCount = coordinator.redCount + coordinator.greenCount
-        button.title = alertCount > 0 ? " \(alertCount)" : ""
+        button.title = coordinator.isPreviewing ? " 预览" : (alertCount > 0 ? " \(alertCount)" : "")
     }
 
     private func defaultTopLeftOrigin() -> NSPoint {
@@ -435,6 +472,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             applyCapsuleLayout()
             capsulePanel.orderFrontRegardless()
         }
+    }
+
+    @objc private func togglePreview() {
+        coordinator.togglePreview()
+        coordinator.selectedFilter = .all
+        applyCapsuleLayout()
+        updateStatusBarIcon()
+        capsulePanel.orderFrontRegardless()
+        openDrawer(.taskList)
     }
 
     @objc private func selectNotchModeAction() {

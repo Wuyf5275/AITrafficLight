@@ -4,6 +4,7 @@ import SwiftUI
 struct TrafficLightCapsuleView: View {
     @ObservedObject var coordinator: MonitorCoordinator
     let onTapLight: (DrawerFilter) -> Void
+    let onRedHover: (Bool) -> Void
 
     @State private var redPulse = false
     @State private var yellowBreathe = false
@@ -110,12 +111,16 @@ struct TrafficLightCapsuleView: View {
                 count: coordinator.redCount,
                 isActive: coordinator.redCount > 0,
                 isAnimating: redPulse && coordinator.redCount > 0,
-                isSelected: coordinator.isDrawerOpen && coordinator.selectedFilter == .red,
+                isSelected: coordinator.drawerPresentation == .redSummary ||
+                    (coordinator.drawerPresentation == .taskList && coordinator.selectedFilter == .red),
                 compact: compact,
-                helpText: "待处理（待审批 / 待选择 / 待输入）"
+                helpText: ""
             ) {
                 onTapLight(.red)
             }
+            .accessibilityLabel("待处理")
+            .accessibilityValue("\(coordinator.redCount) 项")
+            .onHover(perform: onRedHover)
 
             LightPillButton(
                 color: Color(red: 1.0, green: 0.84, blue: 0.04),
@@ -123,7 +128,7 @@ struct TrafficLightCapsuleView: View {
                 count: coordinator.yellowCount,
                 isActive: coordinator.yellowCount > 0,
                 isAnimating: yellowBreathe && coordinator.yellowCount > 0,
-                isSelected: coordinator.isDrawerOpen && coordinator.selectedFilter == .yellow,
+                isSelected: coordinator.drawerPresentation == .taskList && coordinator.selectedFilter == .yellow,
                 compact: compact,
                 helpText: "进行中"
             ) {
@@ -136,7 +141,7 @@ struct TrafficLightCapsuleView: View {
                 count: coordinator.greenCount,
                 isActive: coordinator.greenCount > 0,
                 isAnimating: greenPulse && coordinator.greenCount > 0,
-                isSelected: coordinator.isDrawerOpen && coordinator.selectedFilter == .green,
+                isSelected: coordinator.drawerPresentation == .taskList && coordinator.selectedFilter == .green,
                 compact: compact,
                 helpText: "已完成 · 未读"
             ) {

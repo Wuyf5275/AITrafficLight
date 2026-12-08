@@ -3,24 +3,38 @@ import SwiftUI
 
 struct TaskDrawerView: View {
     @ObservedObject var coordinator: MonitorCoordinator
+    let onSummaryHover: (Bool) -> Void
+    let onEndPreview: () -> Void
     let onToggleDockMode: () -> Void
     let onResetPosition: () -> Void
     let onClose: () -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            headerBar
-            Divider().overlay(Color.white.opacity(0.14))
-            taskListArea
-            Divider().overlay(Color.white.opacity(0.14))
-            if let hookError = coordinator.claudeHookErrorMessage, !hookError.isEmpty {
-                hookErrorBanner(hookError)
-                Divider().overlay(Color.white.opacity(0.14))
+        Group {
+            if coordinator.drawerPresentation == .redSummary {
+                redSummary
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onHover(perform: onSummaryHover)
+            } else {
+                VStack(spacing: 0) {
+                    headerBar
+                    Divider().overlay(Color.white.opacity(0.14))
+                    taskListArea
+                    Divider().overlay(Color.white.opacity(0.14))
+                    if coordinator.isPreviewing {
+                        previewFooter
+                    } else {
+                        if let hookError = coordinator.claudeHookErrorMessage, !hookError.isEmpty {
+                            hookErrorBanner(hookError)
+                            Divider().overlay(Color.white.opacity(0.14))
+                        }
+                        footerBar
+                    }
+                }
             }
-            footerBar
         }
-        .frame(width: 424)
-        .frame(maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
             ZStack {
                 VisualEffectView(material: .hudWindow, blendingMode: .behindWindow, emphasized: true)
@@ -33,6 +47,57 @@ struct TaskDrawerView: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.20), lineWidth: 1)
         )
+    }
+
+    @ViewBuilder
+    private var redSummary: some View {
+        if let task = coordinator.tasks.first(where: { $0.state == .red }) {
+            Button {
+                coordinator.jump(to: task)
+                onClose()
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Circle().fill(Color.red).frame(width: 7, height: 7)
+                        Text(coordinator.isPreviewing ? "示例预览" : "待处理 \(coordinator.redCount)")
+                        Text(task.app.displayName)
+                        if let project = task.projectName, !project.isEmpty {
+                            Text("· \(project)").truncationMode(.middle)
+                        }
+                        Spacer(minLength: 0)
+                        if !coordinator.isPreviewing {
+                            Image(systemName: "arrow.up.forward")
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    Text(task.title).font(.headline)
+                    Text(task.subtitle).font(.callout)
+                }
+                .lineLimit(1)
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(coordinator.isPreviewing)
+        } else {
+            Text("当前没有待处理的任务")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 14)
+        }
+    }
+
+    private var previewFooter: some View {
+        HStack {
+            Label("示例预览", systemImage: "eye")
+            Spacer()
+            Button("返回实时监控", action: onEndPreview)
+        }
+        .font(.caption)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
     }
 
     private var headerBar: some View {
@@ -96,6 +161,7 @@ struct TaskDrawerView: View {
                     ForEach(items) { task in
                         TaskRowView(
                             task: task,
+                            canJump: !coordinator.isPreviewing,
                             justJumped: coordinator.jumpedTaskKey == task.uniqueKey,
                             onJump: {
                                 coordinator.jump(to: task)
@@ -282,6 +348,7 @@ private struct FilterPill: View {
 
 private struct TaskRowView: View {
     let task: TaskItem
+    let canJump: Bool
     let justJumped: Bool
     let onJump: () -> Void
     let onMarkRead: () -> Void
@@ -336,6 +403,7 @@ private struct TaskRowView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .disabled(!canJump)
 
             if task.state == .green {
                 Button(action: onMarkRead) {

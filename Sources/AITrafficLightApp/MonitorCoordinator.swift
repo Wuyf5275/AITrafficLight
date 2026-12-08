@@ -7,6 +7,10 @@ public enum DockMode: String, Codable, CaseIterable {
     case floating
 }
 
+enum DrawerPresentation {
+    case closed, redSummary, taskList
+}
+
 public enum DrawerFilter: String, CaseIterable, Identifiable {
     case all
     case red
@@ -27,9 +31,13 @@ public enum DrawerFilter: String, CaseIterable, Identifiable {
 
 @MainActor
 public final class MonitorCoordinator: ObservableObject {
-    @Published public private(set) var tasks: [TaskItem] = []
+    @Published private(set) var liveTasks: [TaskItem] = []
+    @Published private(set) var previewTasks: [TaskItem]?
+    public var tasks: [TaskItem] { previewTasks ?? liveTasks }
+    var isPreviewing: Bool { previewTasks != nil }
     @Published public var selectedFilter: DrawerFilter = .all
-    @Published public var isDrawerOpen: Bool = false
+    @Published var drawerPresentation: DrawerPresentation = .closed
+    public var isDrawerOpen: Bool { drawerPresentation != .closed }
     @Published public var isClaudeHookInstalled: Bool = false
     @Published public var isAccessibilityTrusted: Bool = CodexAccessibilityMonitor.isTrusted()
     @Published public var dockMode: DockMode = .notch
@@ -73,6 +81,26 @@ public final class MonitorCoordinator: ObservableObject {
     public var redCount: Int { tasks.filter { $0.state == .red }.count }
     public var greenCount: Int { tasks.filter { $0.state == .green }.count }
     public var yellowCount: Int { tasks.filter { $0.state == .yellow }.count }
+
+    func togglePreview() {
+        if isPreviewing {
+            previewTasks = nil
+            return
+        }
+
+        let now = Date()
+        func sample(_ state: TaskLightState, _ app: AIApp, _ title: String, _ reason: String) -> TaskItem {
+            let id = "preview-\(state.rawValue)"
+            return TaskItem(uniqueKey: id, app: app, conversationId: id, title: title, subtitle: reason,
+                            state: state, stateTimestamp: now.timeIntervalSince1970, updatedAt: now,
+                            projectName: "AITrafficLight")
+        }
+        previewTasks = [
+            sample(.red, .codex, "运行界面测试", "等待你批准执行 swift test"),
+            sample(.yellow, .claude, "调整刘海灯的间距", "正在编译界面"),
+            sample(.green, .workBuddy, "检查深色模式", "已完成，等你查看结果")
+        ]
+    }
 
     public var isNotchActive: Bool {
         dockMode == .notch && hasNotchScreen
@@ -145,7 +173,7 @@ public final class MonitorCoordinator: ObservableObject {
 
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.tasks = reconciled
+                self.liveTasks = reconciled
                 self.isAccessibilityTrusted = trusted
                 self.lastUpdated = now
                 self.isPolling = false
@@ -154,6 +182,7 @@ public final class MonitorCoordinator: ObservableObject {
     }
 
     public func jump(to task: TaskItem) {
+        guard !isPreviewing, liveTasks.contains(where: { $0.id == task.id }) else { return }
         AppJumper.jump(to: task)
         jumpedTaskKey = task.uniqueKey
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
@@ -164,14 +193,23 @@ public final class MonitorCoordinator: ObservableObject {
     }
 
     public func markRead(_ task: TaskItem) {
+        if isPreviewing {
+            previewTasks?.removeAll { $0.uniqueKey == task.uniqueKey }
+            return
+        }
+        guard liveTasks.contains(where: { $0.id == task.id }) else { return }
         stateStore.markRead(task: task)
-        tasks.removeAll { $0.uniqueKey == task.uniqueKey }
+        liveTasks.removeAll { $0.uniqueKey == task.uniqueKey }
         refreshNow()
     }
 
     public func markAllGreenRead() {
-        stateStore.markAllGreenRead(currentTasks: tasks)
-        tasks.removeAll { $0.state == .green }
+        if isPreviewing {
+            previewTasks?.removeAll { $0.state == .green }
+            return
+        }
+        stateStore.markAllGreenRead(currentTasks: liveTasks)
+        liveTasks.removeAll { $0.state == .green }
         refreshNow()
     }
 
