@@ -1,6 +1,9 @@
 'use strict';
 
 const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
 const SHELL_CLASSES = new Set([
   'progman',
@@ -283,10 +286,12 @@ class Win32Helper {
 
       let child;
       try {
-        const encoded = Buffer.from(POWERSHELL_WORKER_SCRIPT, 'utf16le').toString('base64');
+        const scriptPath = path.join(os.tmpdir(), 'ainotchisland-win32-worker.ps1');
+        // Write clean readable UTF-8 BOM script instead of 17KB -EncodedCommand (avoids CLI limits & EDR false positives)
+        fs.writeFileSync(scriptPath, `\uFEFF${POWERSHELL_WORKER_SCRIPT}`, 'utf8');
         child = this.spawnImpl(
           'powershell.exe',
-          ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded],
+          ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
           { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true }
         );
       } catch {

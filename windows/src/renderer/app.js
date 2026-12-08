@@ -181,14 +181,14 @@
         }
       }
     }
-    if (base.endpointURL && !map[channel]) {
+    if (base.endpointURL && Object.keys(map).length === 0) {
       map[channel] = {
         endpointURL: String(base.endpointURL || ''),
         secret: String(base.secret || ''),
         enabled: true,
       };
     }
-    const cur = map[channel] || { endpointURL: '', secret: '', enabled: true };
+    const cur = map[channel] || { endpointURL: '', secret: '', enabled: false };
     return {
       enabled: Boolean(base.enabled),
       channel,
@@ -209,7 +209,7 @@
       draft.channelConfigs = {};
     }
     if (!draft.channelConfigs[chId]) {
-      draft.channelConfigs[chId] = { endpointURL: '', secret: '', enabled: true };
+      draft.channelConfigs[chId] = { endpointURL: '', secret: '', enabled: false };
     }
     return draft.channelConfigs[chId];
   }
@@ -637,11 +637,23 @@
     urlInput.value = activeEntry.endpointURL || '';
     urlInput.addEventListener('input', (e) => {
       const val = e.target.value;
+      const hadURL = Boolean(String(activeEntry.endpointURL || '').trim());
+      const hasURL = Boolean(val.trim());
       activeEntry.endpointURL = val;
-      if (val.trim() && activeEntry.enabled === false) {
+      if (!hadURL && hasURL) {
         activeEntry.enabled = true;
       }
       draftPushConfig.endpointURL = val;
+      if (hadURL !== hasURL) {
+        const selStart = urlInput.selectionStart;
+        const selEnd = urlInput.selectionEnd;
+        renderPushPopover();
+        const nextInput = pushPopoverEl.querySelector('.push-input');
+        if (nextInput) {
+          nextInput.focus();
+          try { nextInput.setSelectionRange(selStart, selEnd); } catch {}
+        }
+      }
     });
     urlRow.appendChild(urlInput);
 
@@ -684,8 +696,11 @@
     subRow.className = 'push-ch-subrow';
     const chToggle = document.createElement('button');
     const chOn = Boolean(activeEntry.enabled);
-    chToggle.className = `push-check-chip${chOn ? ' checked' : ''}`;
-    chToggle.textContent = `${chOn ? '☑' : '☐'} 启用${activeCh ? activeCh.shortName : '此渠道'}推送`;
+    const chHasURL = Boolean(String(activeEntry.endpointURL || '').trim());
+    chToggle.className = `push-check-chip${chOn && chHasURL ? ' checked' : ''}`;
+    chToggle.textContent = chOn
+      ? (chHasURL ? `☑ 已开启 ${activeCh ? activeCh.shortName : '此渠道'} 推送` : `☑ 待填 ${activeCh ? activeCh.shortName : ''} 地址`)
+      : `☐ 已关闭 ${activeCh ? activeCh.shortName : '此渠道'} 推送`;
     chToggle.addEventListener('click', (e) => {
       e.stopPropagation();
       activeEntry.enabled = !activeEntry.enabled;
@@ -694,14 +709,17 @@
     subRow.appendChild(chToggle);
 
     const activeNames = countActiveDraftChannels(draftPushConfig);
+    const sum = document.createElement('span');
+    sum.className = 'push-ch-active-summary';
     if (activeNames.length > 0) {
-      const sum = document.createElement('span');
-      sum.className = 'push-ch-active-summary';
       sum.textContent = activeNames.length > 1
-        ? `多渠道并推：${activeNames.join(' + ')}`
-        : `已配好：${activeNames[0]}`;
-      subRow.appendChild(sum);
+        ? `同时推：${activeNames.join(' + ')}`
+        : `当前开启：${activeNames[0]}`;
+    } else {
+      sum.textContent = '暂无开启渠道';
+      sum.style.color = '#ffb86c';
     }
+    subRow.appendChild(sum);
     pushPopoverEl.appendChild(subRow);
 
     // Trigger toggles
@@ -1425,9 +1443,11 @@
 
     const hasAnyPushChannel = (() => {
       if (!state.remotePush || !state.remotePush.enabled) return false;
-      if (state.remotePush.endpointURL) return true;
-      const cc = state.remotePush.channelConfigs || {};
-      return Object.values(cc).some((v) => v && v.enabled && String(v.endpointURL || '').trim());
+      const cc = state.remotePush.channelConfigs;
+      if (cc && typeof cc === 'object' && Object.keys(cc).length > 0) {
+        return Object.values(cc).some((v) => v && v.enabled && String(v.endpointURL || '').trim());
+      }
+      return Boolean(String(state.remotePush.endpointURL || '').trim());
     })();
     pushBtn.classList.toggle('push-on', hasAnyPushChannel);
     pushBtn.classList.toggle('active', isPushSettingsOpen);

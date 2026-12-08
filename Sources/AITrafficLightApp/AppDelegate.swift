@@ -757,6 +757,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.coordinator.isDrawerOpen else { return }
+                // Keep drawer open while configuring push settings so user can click DingTalk/Bark/Browser to copy Webhook URLs
+                if self.coordinator.isPushSettingsOpen { return }
                 let mouse = NSEvent.mouseLocation
                 if !self.islandPanel.frame.contains(mouse) {
                     self.closeIsland()

@@ -80,7 +80,9 @@ class SQLiteReader {
     }
 
     const cacheKey = `${databasePath}\0${sql}`;
-    if (this.enableCache) {
+    // Only serve signature cache when there is no active non-empty WAL file:
+    // on Windows NTFS, an active SQLite writer holding an open WAL handle may not flush directory mtime immediately.
+    if (this.enableCache && !stamp.hasNonEmptyWal) {
       const cached = this.queryCache.get(cacheKey);
       if (cached && cached.signature === stamp.signature) {
         // Refresh LRU position

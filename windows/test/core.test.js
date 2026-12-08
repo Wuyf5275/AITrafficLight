@@ -1046,3 +1046,45 @@ test('RemotePushNotifier enforces 5-minute unhandled delay and 5-minute long-tas
   assert.equal(redMsgs.length, 1);
   assert.ok(redMsgs[0].subtitle.includes('已挂起 5 分钟未处理'));
 });
+
+test('Regression: disabled channels do not resurrect, 1-poll flicker preserves run duration, and delayed+idle waits cleanly', () => {
+  // 1. Turning ALL configured channels OFF must yield 0 activeTargets (no legacy fallback resurrection!)
+  const allOff = sanitizePushConfig({
+    enabled: true,
+    channel: 'dingtalk',
+    endpointURL: 'https://oapi.dingtalk.com/robot/send?access_token=dt_tok',
+    channelConfigs: {
+      bark: { endpointURL: 'https://api.day.app/BarkKey', secret: '', enabled: false },
+      dingtalk: { endpointURL: 'https://oapi.dingtalk.com/robot/send?access_token=dt_tok', secret: '', enabled: false },
+    },
+  });
+  assert.equal(getActiveTargets(allOff).length, 0);
+
+  // 2. Brief 1-poll disappearance during a 6-min task must NOT wipe runningStartedAt
+  const notifier = new RemotePushNotifier();
+  const cfg = sanitizePushConfig({
+    enabled: true,
+    channel: 'dingtalk',
+    endpointURL: 'https://oapi.dingtalk.com/robot/send?access_token=dt_tok',
+    pendingDelaySeconds: 300,
+    minDurationForGreenSeconds: 300,
+    onlyWhenIdle: true,
+    idleThresholdSeconds: 60,
+  });
+  const baseMs = 1796680000 * 1000;
+  notifier.extractMessagesToPush([], cfg, 0, new Date(baseMs));
+  const running = { uniqueKey: 'claude:flicker', app: 'claude', title: 'Big Refactor', subtitle: '运行中', state: 'yellow', stateTimestamp: 1 };
+  notifier.extractMessagesToPush([running], cfg, 0, new Date(baseMs));
+  notifier.extractMessagesToPush([running], cfg, 0, new Date(baseMs + 350_000));
+  // 1-poll flicker: task momentarily missing at t=355s
+  notifier.extractMessagesToPush([], cfg, 0, new Date(baseMs + 355_000));
+  // Reappears as completed at t=360s -> duration MUST still be 360s (>= 300s)
+  const done = { uniqueKey: 'claude:flicker', app: 'claude', title: 'Big Refactor', subtitle: '已完成', state: 'green', stateTimestamp: 360 };
+  assert.equal(notifier.extractMessagesToPush([done], cfg, 0, new Date(baseMs + 360_000)).length, 0);
+  // At t=661s (5m unhandled), user is briefly active (idle=10s) -> waits instead of permanently swallowing!
+  assert.equal(notifier.extractMessagesToPush([done], cfg, 10, new Date(baseMs + 661_000)).length, 0);
+  // At t=730s, user stepped away (idle=70s >= 60s) -> pushes now!
+  const pushed = notifier.extractMessagesToPush([done], cfg, 70, new Date(baseMs + 730_000));
+  assert.equal(pushed.length, 1);
+  assert.ok(pushed[0].subtitle.includes('耗时 6 分钟'));
+});

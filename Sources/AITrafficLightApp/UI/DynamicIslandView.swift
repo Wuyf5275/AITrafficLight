@@ -1694,6 +1694,8 @@ struct DynamicIslandView: View {
     private var pushChannelToggleRow: some View {
         let currentChannel = draftPushConfig.channel
         let currentEntry = draftPushConfig.entry(for: currentChannel)
+        let hasURL = !currentEntry.endpointURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let isEffectivelyOn = currentEntry.enabled && hasURL
         let activeNames = draftPushConfig.activeTargets.map { $0.channel.shortName }
         return HStack(spacing: 6) {
             Button {
@@ -1704,19 +1706,23 @@ struct DynamicIslandView: View {
                 HStack(spacing: 4) {
                     Image(systemName: currentEntry.enabled ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 10.5))
-                        .foregroundStyle(currentEntry.enabled ? IslandMood.done.accentColor : .white.opacity(0.45))
-                    Text(currentEntry.enabled ? "已开启 \(currentChannel.shortName) 推送" : "已关闭 \(currentChannel.shortName) 推送")
-                        .font(.system(size: 9.8, weight: .semibold, design: .rounded))
-                        .foregroundStyle(currentEntry.enabled ? .white.opacity(0.95) : .white.opacity(0.55))
-                        .lineLimit(1)
+                        .foregroundStyle(isEffectivelyOn ? IslandMood.done.accentColor : (currentEntry.enabled ? Color(red: 1.0, green: 0.72, blue: 0.42) : .white.opacity(0.45)))
+                    Text(
+                        currentEntry.enabled
+                            ? (hasURL ? "已开启 \(currentChannel.shortName) 推送" : "待填 \(currentChannel.shortName) 地址")
+                            : "已关闭 \(currentChannel.shortName) 推送"
+                    )
+                    .font(.system(size: 9.8, weight: .semibold, design: .rounded))
+                    .foregroundStyle(isEffectivelyOn ? .white.opacity(0.95) : .white.opacity(0.58))
+                    .lineLimit(1)
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3.5)
                 .background(
-                    Capsule().fill(currentEntry.enabled ? IslandMood.done.accentColor.opacity(0.18) : Color.white.opacity(0.06))
+                    Capsule().fill(isEffectivelyOn ? IslandMood.done.accentColor.opacity(0.18) : Color.white.opacity(0.06))
                 )
                 .overlay(
-                    Capsule().strokeBorder(currentEntry.enabled ? IslandMood.done.accentColor.opacity(0.55) : Color.white.opacity(0.12), lineWidth: 0.65)
+                    Capsule().strokeBorder(isEffectivelyOn ? IslandMood.done.accentColor.opacity(0.55) : Color.white.opacity(0.12), lineWidth: 0.65)
                 )
             }
             .buttonStyle(.plain)

@@ -290,10 +290,15 @@ public final class RemotePushNotifier: @unchecked Sendable {
         let runDurationAtEntry: TimeInterval
     }
 
+    private struct RunTrackState {
+        let startedAt: TimeInterval
+        var lastSeenAt: TimeInterval
+    }
+
     private let lock = NSLock()
     private var didSeedInitial = false
     private var pushedSignatures: [String: (state: TaskLightState, stamp: TimeInterval)] = [:]
-    private var runningStartedAt: [String: TimeInterval] = [:]
+    private var runningStartedAt: [String: RunTrackState] = [:]
     private var pendingAlerts: [String: PendingAlertState] = [:]
     private let session: URLSession
 
@@ -340,13 +345,17 @@ public final class RemotePushNotifier: @unchecked Sendable {
             pushedSignatures = pushedSignatures.filter { currentKeys.contains($0.key) }
         }
         pendingAlerts = pendingAlerts.filter { currentKeys.contains($0.key) }
-        runningStartedAt = runningStartedAt.filter { currentKeys.contains($0.key) }
+        // Keep runningStartedAt for a 90s grace window so brief 1-poll monitor flickers never reset 5-min run duration
+        runningStartedAt = runningStartedAt.filter { currentKeys.contains($0.key) || (nowSec - $0.value.lastSeenAt <= 90) }
+        if runningStartedAt.count > 200 {
+            runningStartedAt = runningStartedAt.filter { currentKeys.contains($0.key) }
+        }
 
         if !didSeedInitial {
             didSeedInitial = true
             for task in tasks {
                 if task.state == .yellow {
-                    runningStartedAt[task.uniqueKey] = nowSec
+                    runningStartedAt[task.uniqueKey] = RunTrackState(startedAt: nowSec, lastSeenAt: nowSec)
                 } else if task.state == .red || task.state == .green {
                     pushedSignatures[task.uniqueKey] = (task.state, task.stateTimestamp)
                 }
@@ -358,8 +367,11 @@ public final class RemotePushNotifier: @unchecked Sendable {
             // Still track running start & alert signatures so enabling push doesn't flood historical tasks
             for task in tasks {
                 if task.state == .yellow {
-                    if runningStartedAt[task.uniqueKey] == nil {
-                        runningStartedAt[task.uniqueKey] = nowSec
+                    if var existing = runningStartedAt[task.uniqueKey] {
+                        existing.lastSeenAt = nowSec
+                        runningStartedAt[task.uniqueKey] = existing
+                    } else {
+                        runningStartedAt[task.uniqueKey] = RunTrackState(startedAt: nowSec, lastSeenAt: nowSec)
                     }
                     pendingAlerts.removeValue(forKey: task.uniqueKey)
                 } else if task.state == .red || task.state == .green {
@@ -382,8 +394,11 @@ public final class RemotePushNotifier: @unchecked Sendable {
             if task.state == .yellow {
                 // Task is actively running (or resumed after user handled red approval)
                 pendingAlerts.removeValue(forKey: task.uniqueKey)
-                if runningStartedAt[task.uniqueKey] == nil {
-                    runningStartedAt[task.uniqueKey] = nowSec
+                if var existing = runningStartedAt[task.uniqueKey] {
+                    existing.lastSeenAt = nowSec
+                    runningStartedAt[task.uniqueKey] = existing
+                } else {
+                    runningStartedAt[task.uniqueKey] = RunTrackState(startedAt: nowSec, lastSeenAt: nowSec)
                 }
                 continue
             }
@@ -412,10 +427,14 @@ public final class RemotePushNotifier: @unchecked Sendable {
                existing.state == task.state,
                task.stateTimestamp <= existing.stamp + 2.0 {
                 entry = existing
+                if task.state == .red, var runState = runningStartedAt[task.uniqueKey] {
+                    runState.lastSeenAt = nowSec
+                    runningStartedAt[task.uniqueKey] = runState
+                }
             } else {
                 let runDur: TimeInterval
-                if let started = runningStartedAt[task.uniqueKey] {
-                    runDur = max(0, nowSec - started)
+                if let runState = runningStartedAt[task.uniqueKey] {
+                    runDur = max(0, nowSec - runState.startedAt)
                 } else {
                     runDur = 0
                 }
@@ -447,6 +466,10 @@ public final class RemotePushNotifier: @unchecked Sendable {
 
             // Gate 3: Optional desk-idle filter
             guard idleGatePassed else {
+                if delayThreshold > 0 {
+                    // Keep waiting while pending-delay mode is active: if user steps away later without handling, still notify
+                    continue
+                }
                 pushedSignatures[task.uniqueKey] = (task.state, task.stateTimestamp)
                 pendingAlerts.removeValue(forKey: task.uniqueKey)
                 continue

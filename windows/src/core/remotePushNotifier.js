@@ -145,7 +145,7 @@ function getActiveTargets(rawConfig) {
       });
     }
   }
-  if (targets.length === 0 && config.endpointURL) {
+  if (targets.length === 0 && Object.keys(config.channelConfigs).length === 0 && config.endpointURL) {
     targets.push({
       channel: config.channel,
       endpointURL: config.endpointURL,
@@ -350,15 +350,23 @@ class RemotePushNotifier {
     for (const k of Array.from(this.pendingAlerts.keys())) {
       if (!currentKeys.has(k)) this.pendingAlerts.delete(k);
     }
-    for (const k of Array.from(this.runningStartedAt.keys())) {
-      if (!currentKeys.has(k)) this.runningStartedAt.delete(k);
+    // Keep runningStartedAt for a 90s grace window so brief 1-poll monitor flickers never reset 5-min run duration
+    for (const [k, info] of Array.from(this.runningStartedAt.entries())) {
+      if (!currentKeys.has(k) && (nowSec - info.lastSeenAt > 90)) {
+        this.runningStartedAt.delete(k);
+      }
+    }
+    if (this.runningStartedAt.size > 200) {
+      for (const k of Array.from(this.runningStartedAt.keys())) {
+        if (!currentKeys.has(k)) this.runningStartedAt.delete(k);
+      }
     }
 
     if (!this.didSeedInitial) {
       this.didSeedInitial = true;
       for (const t of tasks) {
         if (t.state === 'yellow') {
-          this.runningStartedAt.set(t.uniqueKey, nowSec);
+          this.runningStartedAt.set(t.uniqueKey, { startedAt: nowSec, lastSeenAt: nowSec });
         } else if (t.state === 'red' || t.state === 'green') {
           this.pushedSignatures.set(t.uniqueKey, { state: t.state, stamp: t.stateTimestamp || 0 });
         }
@@ -370,9 +378,11 @@ class RemotePushNotifier {
     if (!config.enabled || activeTargets.length === 0) {
       for (const t of tasks) {
         if (t.state === 'yellow') {
-          if (!this.runningStartedAt.has(t.uniqueKey)) {
-            this.runningStartedAt.set(t.uniqueKey, nowSec);
-          }
+          const existingRun = this.runningStartedAt.get(t.uniqueKey);
+          this.runningStartedAt.set(t.uniqueKey, {
+            startedAt: existingRun ? existingRun.startedAt : nowSec,
+            lastSeenAt: nowSec,
+          });
           this.pendingAlerts.delete(t.uniqueKey);
         } else if (t.state === 'red' || t.state === 'green') {
           this.pushedSignatures.set(t.uniqueKey, { state: t.state, stamp: t.stateTimestamp || 0 });
@@ -391,9 +401,11 @@ class RemotePushNotifier {
     for (const task of tasks) {
       if (task.state === 'yellow') {
         this.pendingAlerts.delete(task.uniqueKey);
-        if (!this.runningStartedAt.has(task.uniqueKey)) {
-          this.runningStartedAt.set(task.uniqueKey, nowSec);
-        }
+        const existingRun = this.runningStartedAt.get(task.uniqueKey);
+        this.runningStartedAt.set(task.uniqueKey, {
+          startedAt: existingRun ? existingRun.startedAt : nowSec,
+          lastSeenAt: nowSec,
+        });
         continue;
       }
 
@@ -414,7 +426,7 @@ class RemotePushNotifier {
       let entry = this.pendingAlerts.get(task.uniqueKey);
       if (!entry || entry.state !== task.state || stamp > entry.stamp + 2.0) {
         const started = this.runningStartedAt.get(task.uniqueKey);
-        const runDur = started != null ? Math.max(0, nowSec - started) : 0;
+        const runDur = started != null ? Math.max(0, nowSec - started.startedAt) : 0;
         if (task.state === 'green') this.runningStartedAt.delete(task.uniqueKey);
         entry = {
           state: task.state,
@@ -423,6 +435,9 @@ class RemotePushNotifier {
           runDurationAtEntry: runDur,
         };
         this.pendingAlerts.set(task.uniqueKey, entry);
+      } else if (task.state === 'red') {
+        const existingRun = this.runningStartedAt.get(task.uniqueKey);
+        if (existingRun) existingRun.lastSeenAt = nowSec;
       }
 
       // Gate 1: Long-task filter for completed (green) alerts
@@ -440,6 +455,10 @@ class RemotePushNotifier {
 
       // Gate 3: Optional desk-idle filter
       if (!idlePassed) {
+        if (delayThreshold > 0) {
+          // Keep waiting while pending-delay mode is active: if user steps away later without handling, still notify
+          continue;
+        }
         this.pushedSignatures.set(task.uniqueKey, { state: task.state, stamp });
         this.pendingAlerts.delete(task.uniqueKey);
         continue;

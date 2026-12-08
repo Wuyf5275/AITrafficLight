@@ -1289,5 +1289,13 @@ struct MonitorAndStateTests {
         barkEntry.enabled = true
         dualCfg.setEntry(barkEntry, for: .bark)
         #expect(dualCfg.activeTargets.map(\.channel) == [.bark, .dingtalk])
+
+        // Regression: turning both channels OFF must leave activeTargets empty (no legacy resurrection)
+        var dtEntry = dualCfg.entry(for: .dingtalk)
+        dtEntry.enabled = false
+        dualCfg.setEntry(dtEntry, for: .dingtalk)
+        barkEntry.enabled = false
+        dualCfg.setEntry(barkEntry, for: .bark)
+        #expect(dualCfg.activeTargets.isEmpty)
     }
 }
