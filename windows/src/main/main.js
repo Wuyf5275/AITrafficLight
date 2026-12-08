@@ -54,6 +54,7 @@ const THEMES = [
   { id: 'mochiGhost', menuTitle: '星狐娘（Gemini 灵感皮肤）' },
   { id: 'appleAura', menuTitle: '焦糖妹（Claude 灵感皮肤）' },
   { id: 'deepseekWhale', menuTitle: '鲸鱼娘（DeepSeek 灵感皮肤）' },
+  { id: 'lxjFarmer', menuTitle: '抱鸡场长（老乡鸡品牌皮肤）' },
 ];
 
 const SUPPORTED_APPS = [
@@ -195,6 +196,69 @@ function computeWindowBounds(expanded) {
 }
 
 let glideTimer = null;
+let dragTrackTimer = null;
+
+function setWindowBoundsSafe(target) {
+  if (!mainWindow || mainWindow.isDestroyed() || !target) return;
+  const cur = mainWindow.getBounds();
+  const sizeChanged = Math.abs(cur.width - target.width) > 0 || Math.abs(cur.height - target.height) > 0;
+  if (sizeChanged) {
+    // Temporarily allow programmatic resize so Electron never clamps vertical <-> horizontal morphs
+    try { mainWindow.setResizable(true); } catch {}
+    mainWindow.setBounds(target, false);
+    try { mainWindow.setResizable(false); } catch {}
+  } else if (cur.x !== target.x || cur.y !== target.y) {
+    mainWindow.setPosition(target.x, target.y, false);
+  }
+}
+
+function stopDragTracker() {
+  if (dragTrackTimer) {
+    clearInterval(dragTrackTimer);
+    dragTrackTimer = null;
+  }
+}
+
+function stepLiveDrag() {
+  if (!mainWindow || mainWindow.isDestroyed() || !runtime.dragState) {
+    stopDragTracker();
+    return;
+  }
+  const d = runtime.dragState;
+  const cursor = screen.getCursorScreenPoint();
+  const display = screen.getDisplayNearestPoint(cursor) || screen.getPrimaryDisplay();
+  const live = evaluateLiveDragMagneticState({
+    cursorX: cursor.x,
+    cursorY: cursor.y,
+    workArea: display.workArea,
+    currentPreviewMode: d.previewMode,
+  });
+
+  setWindowBoundsSafe(live.targetBounds);
+
+  const bucket = Math.round((live.magnetStrength || 0) * 10);
+  const previewChanged = live.previewMode !== d.previewMode
+    || live.snappedEdge !== d.lastSnappedEdge
+    || live.approachingEdge !== d.lastApproachingEdge
+    || bucket !== d.lastMagnetBucket;
+
+  d.previewMode = live.previewMode;
+  d.lastSnappedEdge = live.snappedEdge;
+  d.lastApproachingEdge = live.approachingEdge;
+  d.lastMagnetBucket = bucket;
+  d.lastDockPatch = live.dockPatch;
+  d.lastDisplayId = display.id;
+
+  if (previewChanged && mainWindow.webContents) {
+    mainWindow.webContents.send('island:drag-preview', {
+      active: true,
+      previewMode: live.previewMode,
+      snappedEdge: live.snappedEdge,
+      approachingEdge: live.approachingEdge,
+      magnetStrength: live.magnetStrength,
+    });
+  }
+}
 
 function cancelWindowGlide() {
   if (glideTimer) {
@@ -210,7 +274,7 @@ function glideWindowToBounds(target, onDone) {
   const dist = Math.hypot(current.x - target.x, current.y - target.y);
   const sizeChanged = Math.abs(current.width - target.width) > 1 || Math.abs(current.height - target.height) > 1;
   if (dist <= 3 && !sizeChanged) {
-    mainWindow.setBounds(target, false);
+    setWindowBoundsSafe(target);
     if (onDone) onDone();
     return;
   }
@@ -219,7 +283,7 @@ function glideWindowToBounds(target, onDone) {
   let idx = 0;
   // Apply final dimensions on frame 0 so horizontal <-> vertical morph starts cleanly with zero frame-size wobble
   const first = frames[0];
-  mainWindow.setBounds(first, false);
+  setWindowBoundsSafe(first);
   idx = 1;
   if (idx >= frames.length) {
     if (onDone) onDone();
@@ -237,7 +301,7 @@ function glideWindowToBounds(target, onDone) {
     }
     if (idx >= frames.length) {
       cancelWindowGlide();
-      mainWindow.setBounds(target, false);
+      setWindowBoundsSafe(target);
       if (onDone) onDone();
     }
   }, 14);
@@ -256,7 +320,7 @@ function applyWindowBounds(expanded, immediate = false) {
     || Math.abs(current.width - target.width) > 1
     || Math.abs(current.height - target.height) > 1
   ) {
-    mainWindow.setBounds(target, false);
+    setWindowBoundsSafe(target);
   }
 }
 
@@ -1189,13 +1253,14 @@ function createWindow() {
     backgroundColor: '#00000000',
     hasShadow: false,
     resizable: false,
-    movable: false,
+    movable: true,
     minimizable: false,
     maximizable: false,
     fullscreenable: false,
     skipTaskbar: true,
     alwaysOnTop: true,
     focusable: true,
+    acceptFirstMouse: true,
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -1207,7 +1272,14 @@ function createWindow() {
 
   mainWindow.setAlwaysOnTop(true, 'screen-saver');
   mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-  mainWindow.setIgnoreMouseEvents(true, { forward: true });
+  const initialMode = normalizeDockMode(prefsStore.getAll().dockMode);
+  if (initialMode === 'leftEdge' || initialMode === 'rightEdge') {
+    mouseInteractive = true;
+    mainWindow.setIgnoreMouseEvents(false);
+  } else {
+    mouseInteractive = false;
+    mainWindow.setIgnoreMouseEvents(true, { forward: true });
+  }
 
   mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
 
@@ -1250,9 +1322,11 @@ function registerIPC() {
 
   ipcMain.on('island:set-mouse-interactive', (_ev, interactive) => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
-    if (mouseInteractive === interactive) return;
-    mouseInteractive = interactive;
-    if (interactive) {
+    // Never turn click-through back on mid-drag
+    const desired = runtime.dragState ? true : Boolean(interactive);
+    if (mouseInteractive === desired) return;
+    mouseInteractive = desired;
+    if (desired) {
       mainWindow.setIgnoreMouseEvents(false);
     } else {
       mainWindow.setIgnoreMouseEvents(true, { forward: true });
@@ -1443,6 +1517,10 @@ function registerIPC() {
   ipcMain.on('island:drag-start', () => {
     if (!mainWindow || mainWindow.isDestroyed() || runtime.isDrawerOpen) return;
     cancelWindowGlide();
+    stopDragTracker();
+    mouseInteractive = true;
+    mainWindow.setIgnoreMouseEvents(false);
+    try { mainWindow.focus(); } catch {}
     const bounds = mainWindow.getBounds();
     const cursor = screen.getCursorScreenPoint();
     const prefs = prefsStore.getAll();
@@ -1463,53 +1541,16 @@ function registerIPC() {
       lastDockPatch: null,
       lastDisplayId: prefs.dockDisplayId || null,
     };
+    stepLiveDrag();
+    dragTrackTimer = setInterval(stepLiveDrag, 8);
   });
 
   ipcMain.on('island:drag-move', () => {
-    if (!mainWindow || mainWindow.isDestroyed() || !runtime.dragState) return;
-    const d = runtime.dragState;
-    const cursor = screen.getCursorScreenPoint();
-    const display = screen.getDisplayNearestPoint(cursor) || screen.getPrimaryDisplay();
-    const live = evaluateLiveDragMagneticState({
-      cursorX: cursor.x,
-      cursorY: cursor.y,
-      workArea: display.workArea,
-      currentPreviewMode: d.previewMode,
-    });
-
-    const curBounds = mainWindow.getBounds();
-    const sizeChanged = curBounds.width !== live.targetBounds.width || curBounds.height !== live.targetBounds.height;
-    if (sizeChanged) {
-      mainWindow.setBounds(live.targetBounds, false);
-    } else if (curBounds.x !== live.targetBounds.x || curBounds.y !== live.targetBounds.y) {
-      mainWindow.setPosition(live.targetBounds.x, live.targetBounds.y, false);
-    }
-
-    const bucket = Math.round((live.magnetStrength || 0) * 10);
-    const previewChanged = live.previewMode !== d.previewMode
-      || live.snappedEdge !== d.lastSnappedEdge
-      || live.approachingEdge !== d.lastApproachingEdge
-      || bucket !== d.lastMagnetBucket;
-
-    d.previewMode = live.previewMode;
-    d.lastSnappedEdge = live.snappedEdge;
-    d.lastApproachingEdge = live.approachingEdge;
-    d.lastMagnetBucket = bucket;
-    d.lastDockPatch = live.dockPatch;
-    d.lastDisplayId = display.id;
-
-    if (previewChanged && mainWindow.webContents) {
-      mainWindow.webContents.send('island:drag-preview', {
-        active: true,
-        previewMode: live.previewMode,
-        snappedEdge: live.snappedEdge,
-        approachingEdge: live.approachingEdge,
-        magnetStrength: live.magnetStrength,
-      });
-    }
+    stepLiveDrag();
   });
 
   ipcMain.on('island:drag-end', () => {
+    stopDragTracker();
     if (!mainWindow || mainWindow.isDestroyed() || !runtime.dragState) return;
     const d = runtime.dragState;
     const bounds = mainWindow.getBounds();

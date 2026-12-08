@@ -9,7 +9,7 @@ const DEFAULT_PREFS = Object.freeze({
   topAnchorRatio: 0.5, // 0 = top-left, 0.5 = top-center, 1 = top-right
   sideAnchorRatio: 0.32, // vertical anchor along left/right screen edge
   dockDisplayId: null, // remembered display id for multi-monitor setups
-  hoverToExpand: true,
+  hoverToExpand: false, // Windows default: click to open, press & drag to dock (avoids fighting 4-edge drag)
   autoReadGreen: true,
   hideOnFullscreen: true, // auto-hide compact island during fullscreen video/games/presentations
   soundAlerts: false, // subtle local chime on new red/green task

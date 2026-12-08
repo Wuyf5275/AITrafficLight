@@ -59,7 +59,7 @@
     topAnchorRatio: 0.5,
     sideAnchorRatio: 0.32,
     activeDockPreset: 'topCenter',
-    hoverToExpand: true,
+    hoverToExpand: false,
     autoReadGreen: true,
     hideOnFullscreen: true,
     soundAlerts: false,
@@ -247,7 +247,7 @@
       return;
     }
     const r = shellEl.getBoundingClientRect();
-    const pad = 4;
+    const pad = 12;
     const inside = clientX >= r.left - pad && clientX <= r.right + pad
       && clientY >= r.top - pad && clientY <= r.bottom + pad;
     if (inside !== lastInteractive) {
@@ -316,12 +316,12 @@
           shellEl.releasePointerCapture(pointerId);
         }
       } catch {}
-      setTimeout(() => { didDragMove = false; }, 60);
+      setTimeout(() => { didDragMove = false; }, 120);
     }
     dragCandidate = null;
   }
 
-  // Velocity-aware hover intent state (Apple-style 0ms magnetic wake + fast-sweep guard)
+  // Velocity-aware hover intent state (optional opt-in on Windows; default is click-to-open + press-to-drag)
   let lastPointerSample = null;
   let smoothedPointerSpeed = 0;
   let pendingFastSweepUpgrade = false;
@@ -348,7 +348,7 @@
     hoverOpenTimer = setTimeout(() => {
       hoverOpenTimer = null;
       pendingFastSweepUpgrade = false;
-      if (!state.isDrawerOpen && !dragCandidate && !didDragMove) {
+      if (state.hoverToExpand && !state.isDrawerOpen && !dragCandidate && !didDragMove) {
         shellEl.classList.remove('hover-wake');
         isPinnedOpen = false;
         api.setDrawerOpen(true);
@@ -359,17 +359,26 @@
   window.addEventListener('mousemove', (e) => {
     const speed = samplePointerSpeed(e.clientX, e.clientY);
     updateHitTest(e.clientX, e.clientY);
-    // If cursor entered fast (130ms fast-pass guard) and then braked inside the island, accelerate open immediately
-    if (pendingFastSweepUpgrade && hoverOpenTimer && !state.isDrawerOpen && !dragCandidate && !didDragMove) {
+    if (state.hoverToExpand && pendingFastSweepUpgrade && hoverOpenTimer && !state.isDrawerOpen && !dragCandidate && !didDragMove) {
       if (isAtDockedScreenEdge(e) || speed < 190) {
         pendingFastSweepUpgrade = false;
-        scheduleHoverOpen(30);
+        scheduleHoverOpen(220);
       }
     }
   });
 
+  compactBarEl.addEventListener('dragstart', (e) => {
+    e.preventDefault();
+  });
+
   shellEl.addEventListener('pointerdown', (e) => {
     if (!state.isDrawerOpen && e.button === 0) {
+      clearTimeout(hoverOpenTimer);
+      hoverOpenTimer = null;
+      pendingFastSweepUpgrade = false;
+      shellEl.classList.remove('hover-wake');
+      lastInteractive = true;
+      api.setMouseInteractive(true);
       dragCandidate = {
         pointerId: e.pointerId,
         startScreenX: e.screenX,
@@ -379,11 +388,15 @@
     }
   });
 
-  shellEl.addEventListener('pointermove', (e) => {
+  window.addEventListener('pointermove', (e) => {
     if (!dragCandidate || dragCandidate.pointerId !== e.pointerId) return;
+    if (didDragMove && e.buttons === 0) {
+      finishDragIfNeeded();
+      return;
+    }
     const dx = e.screenX - dragCandidate.startScreenX;
     const dy = e.screenY - dragCandidate.startScreenY;
-    if (!didDragMove && Math.hypot(dx, dy) > 5) {
+    if (!didDragMove && Math.hypot(dx, dy) > 4) {
       didDragMove = true;
       clearTimeout(hoverOpenTimer);
       hoverOpenTimer = null;
@@ -398,51 +411,46 @@
     }
   });
 
-  shellEl.addEventListener('pointerup', (e) => {
+  window.addEventListener('pointerup', (e) => {
     if (dragCandidate && dragCandidate.pointerId === e.pointerId) {
       finishDragIfNeeded();
     }
   });
 
-  shellEl.addEventListener('pointercancel', (e) => {
+  window.addEventListener('pointercancel', (e) => {
     if (dragCandidate && dragCandidate.pointerId === e.pointerId) {
       finishDragIfNeeded();
     }
   });
 
   window.addEventListener('mouseup', () => {
-    if (dragCandidate && !didDragMove) {
-      dragCandidate = null;
+    if (dragCandidate) {
+      finishDragIfNeeded();
+    }
+  });
+
+  window.addEventListener('blur', () => {
+    if (dragCandidate) {
+      finishDragIfNeeded();
     }
   });
 
   shellEl.addEventListener('mouseenter', (e) => {
     clearTimeout(hoverCloseTimer);
     hoverCloseTimer = null;
+    if (!lastInteractive) {
+      lastInteractive = true;
+      api.setMouseInteractive(true);
+    }
     if (state.hoverToExpand && !state.isDrawerOpen && !dragCandidate && !didDragMove) {
-      // 0ms immediate visual magnetic wake cue
+      // Subtle visual magnetic wake cue + calm 280ms dwell so press-and-drag is never interrupted
       shellEl.classList.add('hover-wake');
-
-      // Interruptible mid-collapse re-entry: reverse open immediately (0ms)
-      if (Date.now() - lastCollapseAtMs < 320) {
-        clearTimeout(hoverOpenTimer);
-        hoverOpenTimer = null;
-        pendingFastSweepUpgrade = false;
-        shellEl.classList.remove('hover-wake');
-        isPinnedOpen = false;
-        api.setDrawerOpen(true);
-        return;
-      }
-
       if (isAtDockedScreenEdge(e) || smoothedPointerSpeed < 260) {
         pendingFastSweepUpgrade = false;
-        scheduleHoverOpen(45);
-      } else if (smoothedPointerSpeed < 620) {
-        pendingFastSweepUpgrade = false;
-        scheduleHoverOpen(80);
+        scheduleHoverOpen(280);
       } else {
         pendingFastSweepUpgrade = true;
-        scheduleHoverOpen(130);
+        scheduleHoverOpen(340);
       }
     }
   });
@@ -1184,7 +1192,7 @@
 
     const hint = document.createElement('div');
     hint.className = 'dock-pop-hint';
-    hint.textContent = '按住收起态拖到屏幕四边：上下变横灯，左右变竖灯';
+    hint.textContent = '单击红绿灯展开 · 按住拖动到屏幕四边：上下横灯 / 左右竖灯';
     dockPopoverEl.appendChild(hint);
   }
 
@@ -1490,6 +1498,11 @@
     shellEl.classList.add(`mode-${dockMode}`);
     shellEl.classList.remove('mood-idle', 'mood-working', 'mood-done', 'mood-attention');
     shellEl.classList.add(`mood-${mood}`);
+    if (mood === 'idle' && theme.chipAccent) {
+      shellEl.style.setProperty('--glass-mood-glow', `${theme.chipAccent}38`);
+    } else {
+      shellEl.style.removeProperty('--glass-mood-glow');
+    }
 
     // Live magnetic edge pull & lock-in classes during drag
     shellEl.classList.remove('magnet-locked', 'magnet-pull-top', 'magnet-pull-bottom', 'magnet-pull-left', 'magnet-pull-right');
@@ -1584,8 +1597,16 @@
     ensureAnimationLoop();
   }
 
-  // Click bindings
-  compactPetBtn.addEventListener('click', () => {
+  // Click bindings (short click opens drawer; dragging >= 4px never triggers click)
+  compactBarEl.addEventListener('click', (e) => {
+    if (didDragMove) return;
+    if (e.target && e.target.closest && e.target.closest('.traffic-dot')) return;
+    isPinnedOpen = true;
+    api.setDrawerOpen(true, 'all', true);
+  });
+
+  compactPetBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
     if (didDragMove) return;
     isPinnedOpen = true;
     api.setDrawerOpen(true, 'all', true);

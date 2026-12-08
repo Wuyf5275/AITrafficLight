@@ -116,9 +116,32 @@ window.ISLAND_THEMES = {
       '鲸鱼娘随时待命陪你写代码！✨',
     ],
   },
+  lxjFarmer: {
+    id: 'lxjFarmer',
+    displayName: '场长',
+    menuTitle: '抱鸡场长（老乡鸡品牌皮肤）',
+    avatarFile: 'lxj_done.png',
+    skinTooltip: '切换桌宠皮肤：抱鸡场长（老乡鸡品牌皮肤，仅换外观不影响消息列表）',
+    chipAccent: '#0eb860',
+    primary: '#14d16e',
+    secondary: '#008f44',
+    sparkleAlt: '#ffd65c',
+    headline(mood, r, y, g) {
+      if (mood === 'attention') return r > 0 ? `场长发消息催单：${r} 条等你拍板 🐔` : '场长举着气泡等你确认啦 🐔';
+      if (mood === 'working') return y > 0 ? `场长拿放大镜盯着 ${y} 个任务 🔍` : '场长戴斗笠巡店盯进度中 🔍';
+      if (mood === 'done') return g > 0 ? `鸡汤炖好啦！${g} 个任务快验收 🍲` : '任务搞定，场长请你喝热鸡汤 🍲';
+      return '场长捧着热鸡汤悠闲小憩中 🍲';
+    },
+    idleSub: '点我喝口热鸡汤 · 老乡鸡抱鸡场长限定皮肤',
+    pokes: [
+      '来碗肥西老母鸡汤，干活更有劲！🍲',
+      '场长拿放大镜帮你把关每一个细节 🔍',
+      '小鸡出巡啦，门店和代码都要稳稳的 🐔',
+    ],
+  },
 };
 
-window.THEME_ORDER = ['minimalCat', 'pixelPet', 'mochiGhost', 'appleAura', 'deepseekWhale'];
+window.THEME_ORDER = ['minimalCat', 'pixelPet', 'mochiGhost', 'appleAura', 'deepseekWhale', 'lxjFarmer'];
 
 window.MOOD_COLORS = {
   idle: 'rgba(255, 255, 255, 0.55)',

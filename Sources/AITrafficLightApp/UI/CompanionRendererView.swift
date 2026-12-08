@@ -28,11 +28,13 @@ enum CompanionSpriteStore {
     static let geminiSprites: [IslandMood: NSImage] = loadSet(prefix: "gemini")
     static let claudeSprites: [IslandMood: NSImage] = loadSet(prefix: "claude")
     static let whaleSprites: [IslandMood: NSImage] = loadSet(prefix: "whale")
+    static let lxjSprites: [IslandMood: NSImage] = loadSet(prefix: "lxj")
 
     static let gptActions: MascotActionSprites = loadActionSet(prefix: "gpt")
     static let geminiActions: MascotActionSprites = loadActionSet(prefix: "gemini")
     static let claudeActions: MascotActionSprites = loadActionSet(prefix: "claude")
     static let whaleActions: MascotActionSprites = loadActionSet(prefix: "whale")
+    static let lxjActions: MascotActionSprites = loadActionSet(prefix: "lxj")
 
     static func avatarImage(for theme: IslandTheme) -> NSImage? {
         switch theme {
@@ -46,10 +48,12 @@ enum CompanionSpriteStore {
             return claudeSprites[.done] ?? claudeSprites[.working]
         case .deepseekWhale:
             return whaleSprites[.done] ?? whaleSprites[.working]
+        case .lxjFarmer:
+            return lxjSprites[.done] ?? lxjSprites[.working]
         }
     }
 
-    /// Pre-loads all 5 skins' base AND excursion action sprite sets on a background queue after launch
+    /// Pre-loads all 6 skins' base AND excursion action sprite sets on a background queue after launch
     /// so neither hover expansion nor the very first working excursion ever stalls the main thread.
     static func prewarmAll() {
         for theme in IslandTheme.allCases {
@@ -60,6 +64,7 @@ enum CompanionSpriteStore {
         _ = geminiActions
         _ = claudeActions
         _ = whaleActions
+        _ = lxjActions
     }
 
     static func prewarmAvatars() {
@@ -293,6 +298,8 @@ struct CompanionRendererView: View {
             drawAppleAura(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: t, mood: mood, poke: poke)
         case .deepseekWhale:
             drawDeepSeekWhale(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: t, mood: mood, poke: poke)
+        case .lxjFarmer:
+            drawLxjFarmer(ctx: &ctx, w: w, s: s, patrolSpan: patrolSpan, t: t, mood: mood, poke: poke)
         }
     }
 
@@ -306,6 +313,7 @@ struct CompanionRendererView: View {
         case .mochiGhost: return (Color(red: 0.36, green: 0.58, blue: 1.0), Color(red: 0.74, green: 0.48, blue: 1.0))
         case .appleAura: return (Color(red: 0.98, green: 0.62, blue: 0.34), Color(red: 1.0, green: 0.84, blue: 0.52))
         case .deepseekWhale: return (Color(red: 0.26, green: 0.86, blue: 1.0), Color(red: 0.34, green: 0.54, blue: 1.0))
+        case .lxjFarmer: return (Color(red: 0.08, green: 0.82, blue: 0.44), Color(red: 1.0, green: 0.84, blue: 0.36))
         }
     }
 
@@ -648,6 +656,46 @@ struct CompanionRendererView: View {
                 Path(ellipseIn: CGRect(x: cx + 2.5 - 1.1, y: cy - 5.5 - dropP * 4.5, width: 2.2, height: 2.2)),
                 with: .color(Color(red: 0.52, green: 0.90, blue: 1.0).opacity(dropAlpha))
             )
+
+        case .lxjFarmer:
+            // Authentic LaoXiangJi VI A-44 #13 steaming soup bowl emblem while the paper-cut hen roams!
+            let cx = w * 0.5
+            let cy = s * 0.56 + CGFloat(sin(t * 2.4)) * 0.9
+            let glowR: CGFloat = 13.0
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.8, width: glowR * 2, height: glowR * 1.6)),
+                with: .radialGradient(
+                    Gradient(colors: [Color(red: 0.06, green: 0.78, blue: 0.42).opacity(0.40), Color(red: 1.0, green: 0.84, blue: 0.38).opacity(0.14), .clear]),
+                    center: CGPoint(x: cx, y: cy),
+                    startRadius: 1,
+                    endRadius: glowR
+                )
+            )
+            // Geometric paper-cut soup bowl (A-44 #13)
+            var bowl = Path()
+            bowl.move(to: CGPoint(x: cx - 7.8, y: cy + 0.5))
+            bowl.addLine(to: CGPoint(x: cx + 7.8, y: cy + 0.5))
+            bowl.addLine(to: CGPoint(x: cx + 5.6, y: cy + 5.2))
+            bowl.addLine(to: CGPoint(x: cx + 2.8, y: cy + 6.6))
+            bowl.addLine(to: CGPoint(x: cx - 2.8, y: cy + 6.6))
+            bowl.addLine(to: CGPoint(x: cx - 5.6, y: cy + 5.2))
+            bowl.closeSubpath()
+            ctx.fill(bowl, with: .color(Color(red: 0.07, green: 0.74, blue: 0.39)))
+            ctx.stroke(bowl, with: .color(Color.white.opacity(0.82)), lineWidth: 0.9)
+            // 3 live waving soup steam lines rising above the bowl
+            for idx in 0..<3 {
+                let sx = cx + CGFloat(idx - 1) * 3.8
+                let phase = t * 3.2 + Double(idx) * 0.9
+                var steam = Path()
+                steam.move(to: CGPoint(x: sx, y: cy - 1.2))
+                steam.addCurve(
+                    to: CGPoint(x: sx + CGFloat(sin(phase)) * 1.2, y: cy - 7.6),
+                    control1: CGPoint(x: sx - 1.4, y: cy - 3.4),
+                    control2: CGPoint(x: sx + 1.4, y: cy - 5.4)
+                )
+                let sa = 0.55 + 0.38 * sin(phase)
+                ctx.stroke(steam, with: .color(Color(red: 0.78, green: 1.0, blue: 0.86).opacity(sa)), style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
+            }
         }
     }
 
@@ -2077,6 +2125,167 @@ struct CompanionRendererView: View {
         }
     }
 
+    // MARK: - 6. 老乡鸡抱鸡场长 (Authentic VI Paper-Cut Farmer + Chicken Excursion)
+
+    private func drawLxjFarmer(ctx: inout GraphicsContext, w: CGFloat, s: CGFloat, patrolSpan: CGFloat, t: Double, mood: IslandMood, poke: Double) {
+        guard let baseSprite = CompanionSpriteStore.lxjSprites[mood] ?? CompanionSpriteStore.lxjSprites[.done] else { return }
+        let pick = selectFullBodyMascotFrame(
+            base: baseSprite,
+            actions: CompanionSpriteStore.lxjActions,
+            mood: mood,
+            t: t,
+            poke: poke
+        )
+        let m = computeCrispMascotMotion(t: t, s: s, mood: mood, extraLiftRatio: pick.liftRatio, popPulse: pick.popPulse)
+        let cx = w * 0.5 + m.offsetX
+        let cy = s * 0.54 + m.offsetY
+
+        let brandEmerald = Color(red: 0.06, green: 0.76, blue: 0.40)
+        let mintGlow = Color(red: 0.28, green: 0.94, blue: 0.62)
+        let warmGold = Color(red: 1.0, green: 0.84, blue: 0.36)
+        let coralAlert = Color(red: 1.0, green: 0.32, blue: 0.40)
+
+        switch mood {
+        case .idle:
+            // Cozy emerald + warm chicken-soup golden glow
+            let breath = 0.22 + 0.08 * sin(t * 2.0)
+            let glowR = s * 0.50
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
+                with: .radialGradient(
+                    Gradient(colors: [brandEmerald.opacity(breath), warmGold.opacity(breath * 0.45), .clear]),
+                    center: CGPoint(x: cx, y: cy),
+                    startRadius: s * 0.04,
+                    endRadius: glowR
+                )
+            )
+
+        case .working:
+            // Crisp emerald inspection aura + scanning ring for magnifying-glass mode
+            let glowR = s * 0.52
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
+                with: .radialGradient(
+                    Gradient(colors: [brandEmerald.opacity(0.34), mintGlow.opacity(0.18), .clear]),
+                    center: CGPoint(x: cx, y: cy),
+                    startRadius: s * 0.05,
+                    endRadius: glowR
+                )
+            )
+            let scanR = s * (0.33 + CGFloat(sin(t * 5.2)) * 0.035)
+            ctx.stroke(
+                Path(ellipseIn: CGRect(x: cx - scanR, y: cy - scanR * 0.88, width: scanR * 2, height: scanR * 1.76)),
+                with: .color(mintGlow.opacity(0.32)),
+                lineWidth: max(0.85, s * 0.025)
+            )
+
+        case .attention:
+            // Dual coral + brand-emerald attention radar rings
+            let glowR = s * 0.52
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
+                with: .radialGradient(
+                    Gradient(colors: [coralAlert.opacity(0.34), brandEmerald.opacity(0.22), .clear]),
+                    center: CGPoint(x: cx, y: cy),
+                    startRadius: s * 0.05,
+                    endRadius: glowR
+                )
+            )
+            let rp1 = CGFloat(t.truncatingRemainder(dividingBy: 1.0))
+            let rp2 = CGFloat((t + 0.5).truncatingRemainder(dividingBy: 1.0))
+            let r1 = s * (0.26 + rp1 * 0.30)
+            let r2 = s * (0.26 + rp2 * 0.30)
+            ctx.stroke(
+                Path(ellipseIn: CGRect(x: cx - r1, y: cy - r1, width: r1 * 2, height: r1 * 2)),
+                with: .color(coralAlert.opacity(Double(1.0 - rp1) * 0.78)),
+                lineWidth: max(1.0, s * 0.032)
+            )
+            ctx.stroke(
+                Path(ellipseIn: CGRect(x: cx - r2, y: cy - r2, width: r2 * 2, height: r2 * 2)),
+                with: .color(mintGlow.opacity(Double(1.0 - rp2) * 0.65)),
+                lineWidth: max(0.9, s * 0.026)
+            )
+
+        case .done:
+            // Rotating emerald-gold brand celebration halo!
+            let glowR = s * 0.54
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: cx - glowR, y: cy - glowR * 0.92, width: glowR * 2, height: glowR * 1.84)),
+                with: .radialGradient(
+                    Gradient(colors: [mintGlow.opacity(0.32), warmGold.opacity(0.24), .clear]),
+                    center: CGPoint(x: cx, y: cy),
+                    startRadius: s * 0.05,
+                    endRadius: glowR
+                )
+            )
+            let auroraR = s * 0.41
+            let auroraRect = CGRect(x: cx - auroraR, y: cy - auroraR, width: auroraR * 2, height: auroraR * 2)
+            ctx.stroke(
+                Path(ellipseIn: auroraRect),
+                with: .conicGradient(
+                    Gradient(colors: [brandEmerald, mintGlow, warmGold, brandEmerald]),
+                    center: CGPoint(x: cx, y: cy),
+                    angle: Angle(radians: t * 2.6)
+                ),
+                style: StrokeStyle(lineWidth: max(1.2, s * 0.042), lineCap: .round)
+            )
+        }
+
+        let drawSide = s * (isCompactStage ? 1.05 : 1.03)
+        CompanionSpriteStore.drawFluidSprite(
+            ctx: &ctx,
+            sprite: pick.sprite,
+            nextSprite: pick.nextSprite,
+            blend: pick.blend,
+            center: CGPoint(x: cx, y: cy),
+            drawSide: drawSide,
+            scaleX: m.scaleX,
+            scaleY: m.scaleY,
+            tiltRad: m.tiltRad,
+            flipX: m.facing
+        )
+
+        switch mood {
+        case .idle:
+            // Rising warm soup steam wisps + gentle zZz
+            for i in 0..<2 {
+                let p = CGFloat((t * 0.55 + Double(i) * 0.5).truncatingRemainder(dividingBy: 1.0))
+                let sx = cx + s * (i == 0 ? 0.10 : 0.22) + CGFloat(sin(t * 2.8 + Double(i) * 1.7)) * s * 0.03
+                let sy = cy - s * (0.12 + p * 0.28)
+                let r = s * (0.040 + p * 0.035)
+                ctx.fill(
+                    Path(ellipseIn: CGRect(x: sx - r, y: sy - r, width: r * 2, height: r * 2)),
+                    with: .color(Color(red: 1.0, green: 0.96, blue: 0.84).opacity(Double(sin(Double(p) * .pi)) * 0.42))
+                )
+            }
+            drawSleepingZ(ctx: &ctx, origin: CGPoint(x: cx - s * 0.30, y: cy - s * 0.26), s: s, t: t)
+
+        case .working:
+            // Magnifying-glass emerald-gold glint sparkle
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - m.facing * s * 0.28, y: cy - s * 0.24), radius: s * 0.072, color: warmGold, t: t * 1.8)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + m.facing * s * 0.34, y: cy - s * 0.32), radius: s * 0.056, color: mintGlow, t: t * 1.3 + 0.8)
+
+        case .attention:
+            drawAlertBadge(ctx: &ctx, center: CGPoint(x: cx + s * 0.35, y: cy - s * 0.32), radius: s * 0.125, t: t)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.34, y: cy - s * 0.24), radius: s * 0.064, color: warmGold, t: t * 2.2)
+
+        case .done:
+            // Rising warm soup-pot joy puffs + brand stars
+            for i in 0..<2 {
+                let p = CGFloat((t * 0.90 + Double(i) * 0.5).truncatingRemainder(dividingBy: 1.0))
+                let dx = cx + (i == 0 ? s * 0.24 : -s * 0.28) + CGFloat(sin(t * 4.5 + Double(i) * 2.0)) * s * 0.03
+                let dy = cy - s * 0.18 - p * s * 0.28
+                let dr = s * (0.045 + (1.0 - p) * 0.022)
+                ctx.fill(
+                    Path(ellipseIn: CGRect(x: dx - dr, y: dy - dr, width: dr * 2, height: dr * 2)),
+                    with: .color((i == 0 ? warmGold : mintGlow).opacity(Double(sin(Double(p) * .pi)) * 0.90))
+                )
+            }
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx - s * 0.36, y: cy - s * 0.28), radius: s * 0.082, color: warmGold, t: t)
+            drawSparkleStar(ctx: &ctx, center: CGPoint(x: cx + s * 0.37, y: cy - s * 0.30), radius: s * 0.080, color: mintGlow, t: t + 0.9)
+        }
+    }
+
     private func drawCyberDataTrail(
         ctx: inout GraphicsContext,
         cx: CGFloat,
@@ -2416,6 +2625,7 @@ struct CompanionRendererView: View {
         let color: Color
         switch theme {
         case .deepseekWhale: color = Color(red: 0.45, green: 0.86, blue: 1.0)
+        case .lxjFarmer: color = Color(red: 0.14, green: 0.88, blue: 0.50)
         case .appleAura: color = Color(red: 1.0, green: 0.72, blue: 0.34)
         case .mochiGhost: color = Color(red: 0.62, green: 0.52, blue: 1.0)
         case .pixelPet: color = Color(red: 0.92, green: 0.94, blue: 1.0)

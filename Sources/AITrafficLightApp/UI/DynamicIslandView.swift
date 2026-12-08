@@ -716,26 +716,26 @@ struct DynamicIslandView: View {
                 Button {
                     coordinator.selectTheme(item)
                 } label: {
-                    HStack(spacing: 3.5) {
+                    HStack(spacing: 3.0) {
                         if let avatar = CompanionSpriteStore.avatarImage(for: item) {
                             Image(nsImage: avatar)
                                 .resizable()
                                 .interpolation(.high)
                                 .scaledToFit()
-                                .frame(width: 15, height: 15)
+                                .frame(width: 14, height: 14)
                         } else {
                             Circle()
                                 .fill(item.chipAccent)
                                 .frame(width: 6, height: 6)
                         }
                         Text(item.displayName)
-                            .font(.system(size: 10.2, weight: selected ? .semibold : .medium, design: .rounded))
+                            .font(.system(size: 9.8, weight: selected ? .semibold : .medium, design: .rounded))
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: true)
                     }
                     .foregroundStyle(selected ? .white : .white.opacity(0.76))
-                    .padding(.horizontal, 6.5)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, 5.2)
+                    .padding(.vertical, 3.8)
                     .background(
                         Capsule()
                             .fill(

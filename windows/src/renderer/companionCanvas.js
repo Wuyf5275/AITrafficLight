@@ -39,6 +39,7 @@
     mochiGhost: loadActionPack('gemini'),
     appleAura: loadActionPack('claude'),
     deepseekWhale: loadActionPack('whale'),
+    lxjFarmer: loadActionPack('lxj'),
   };
 
   function isImgReady(img) {
@@ -316,6 +317,47 @@
       ctx.beginPath();
       ctx.arc(cx + 2.5, wy - 5.5 - dropP * 4.5, 1.15, 0, Math.PI * 2);
       ctx.fill();
+    } else if (themeId === 'lxjFarmer') {
+      // Authentic LaoXiangJi VI A-44 #13 steaming soup bowl emblem while the paper-cut hen roams!
+      const by = cy + Math.sin(t * 2.4) * 0.9;
+      const g = ctx.createRadialGradient(cx, by, 1, cx, by, 13);
+      g.addColorStop(0, 'rgba(16, 200, 108, 0.40)');
+      g.addColorStop(0.6, 'rgba(255, 214, 92, 0.14)');
+      g.addColorStop(1, 'rgba(16, 200, 108, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(cx, by, 13, 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.save();
+      ctx.translate(cx, by);
+      ctx.fillStyle = '#12bc62';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(-7.8, 0.5);
+      ctx.lineTo(7.8, 0.5);
+      ctx.lineTo(5.6, 5.2);
+      ctx.lineTo(2.8, 6.6);
+      ctx.lineTo(-2.8, 6.6);
+      ctx.lineTo(-5.6, 5.2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      for (let i = 0; i < 3; i += 1) {
+        const sx = (i - 1) * 3.8;
+        const ph = t * 3.2 + i * 0.9;
+        const sa = 0.55 + 0.38 * Math.sin(ph);
+        ctx.strokeStyle = `rgba(198, 255, 218, ${sa.toFixed(3)})`;
+        ctx.lineWidth = 1.35;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(sx, -1.2);
+        ctx.bezierCurveTo(sx - 1.4, -3.4, sx + 1.4, -5.4, sx + Math.sin(ph) * 1.2, -7.6);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
 
     ctx.restore();
@@ -682,6 +724,22 @@
     } else if (mood === 'done') {
       drawStar(ctx, cx - s * 0.34, cy - s * 0.26, s * 0.075, '#ffd954');
       drawStar(ctx, cx + s * 0.35, cy - s * 0.30, s * 0.07, '#4ef2a6');
+    } else if (themeId === 'lxjFarmer' && mood === 'idle') {
+      // Rising warm chicken-soup steam wisps
+      for (let i = 0; i < 2; i += 1) {
+        const p = (t * 0.55 + i * 0.5) % 1.0;
+        const sx = cx + s * (i === 0 ? 0.10 : 0.22) + Math.sin(t * 2.8 + i * 1.7) * s * 0.03;
+        const sy = cy - s * (0.12 + p * 0.28);
+        const rr = s * (0.040 + p * 0.032);
+        ctx.fillStyle = `rgba(255, 245, 214, ${(Math.sin(p * Math.PI) * 0.42).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(sx, sy, rr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (themeId === 'lxjFarmer' && mood === 'working') {
+      // Magnifying glass emerald-gold inspection glint
+      drawStar(ctx, cx - portraitFlipX * s * 0.28, cy - s * 0.24, s * 0.07, '#ffd65c');
+      drawStar(ctx, cx + portraitFlipX * s * 0.34, cy - s * 0.30, s * 0.055, '#4ef2a6');
     }
 
     if (poke > 0.03) {

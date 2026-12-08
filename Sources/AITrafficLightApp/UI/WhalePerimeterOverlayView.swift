@@ -325,6 +325,16 @@ private struct AnimatableIslandExcursionCanvas: View, Animatable {
                     isExpanded: isExpanded,
                     poke: pokeBoost
                 )
+            case .lxjFarmer:
+                drawLxjFarmerExcursion(
+                    ctx: &ctx,
+                    sampler: sampler,
+                    leftHome: leftHomePoint,
+                    phase: phase,
+                    t: time,
+                    isExpanded: isExpanded,
+                    poke: pokeBoost
+                )
             }
         }
     }
@@ -1026,6 +1036,31 @@ private func drawWhaleExcursion(
         primary: Color(red: 0.24, green: 0.86, blue: 1.0),
         secondary: Color(red: 0.25, green: 0.46, blue: 1.0),
         sparkleAlt: Color(red: 0.36, green: 0.96, blue: 0.86)
+    )
+}
+
+private func drawLxjFarmerExcursion(
+    ctx: inout GraphicsContext,
+    sampler: IslandPerimeterSampler,
+    leftHome: CGPoint,
+    phase: IslandExcursionPhase,
+    t: Double,
+    isExpanded: Bool,
+    poke: Double
+) {
+    drawFullBodyMascotExcursion(
+        ctx: &ctx,
+        sampler: sampler,
+        leftHome: leftHome,
+        phase: phase,
+        t: t,
+        isExpanded: isExpanded,
+        poke: poke,
+        actions: CompanionSpriteStore.lxjActions,
+        fallbackSprites: CompanionSpriteStore.lxjSprites,
+        primary: Color(red: 0.08, green: 0.82, blue: 0.44),
+        secondary: Color(red: 0.02, green: 0.58, blue: 0.29),
+        sparkleAlt: Color(red: 1.0, green: 0.84, blue: 0.36)
     )
 }
 
