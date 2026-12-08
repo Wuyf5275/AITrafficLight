@@ -1581,8 +1581,13 @@ struct DynamicIslandView: View {
     }
 
     private var pushChannelGrid: some View {
-        let cols = [GridItem(.flexible(), spacing: 5), GridItem(.flexible(), spacing: 5), GridItem(.flexible(), spacing: 5)]
-        return LazyVGrid(columns: cols, spacing: 5) {
+        let cols = [
+            GridItem(.flexible(), spacing: 4.5),
+            GridItem(.flexible(), spacing: 4.5),
+            GridItem(.flexible(), spacing: 4.5),
+            GridItem(.flexible(), spacing: 4.5)
+        ]
+        return LazyVGrid(columns: cols, spacing: 4.5) {
             ForEach(PushChannel.allCases) { ch in
                 let selected = draftPushConfig.channel == ch
                 let ready = draftPushConfig.isChannelReady(ch)
@@ -1590,22 +1595,22 @@ struct DynamicIslandView: View {
                     draftPushConfig.selectChannel(ch)
                     coordinator.clearPushTestStatus()
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 3) {
                         if ready {
                             Circle()
                                 .fill(IslandMood.done.accentColor)
-                                .frame(width: 5.5, height: 5.5)
+                                .frame(width: 5, height: 5)
                                 .shadow(color: IslandMood.done.accentColor.opacity(0.75), radius: 3)
                         }
                         Text(ch.displayName)
-                            .font(.system(size: 9.5, weight: selected ? .semibold : .medium, design: .rounded))
+                            .font(.system(size: 9.0, weight: selected ? .semibold : .medium, design: .rounded))
                             .foregroundStyle(selected ? .white : .white.opacity(ready ? 0.88 : 0.68))
                             .lineLimit(1)
-                            .minimumScaleFactor(0.82)
+                            .minimumScaleFactor(0.75)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 5)
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, 3)
                     .background(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
                             .fill(selected ? Color(red: 0.28, green: 0.56, blue: 1.0).opacity(0.32) : Color.white.opacity(0.06))
@@ -1850,7 +1855,7 @@ struct DynamicIslandView: View {
             Button {
                 coordinator.sendTestPush(using: draftPushConfig)
             } label: {
-                Text(coordinator.isSendingTestPush ? "发送中..." : "发送测试")
+                Text(coordinator.isSendingTestPush ? "发送中..." : (draftPushConfig.channel.isLiveActivityChannel ? "同步测试" : "发送测试"))
                     .font(.system(size: 10.2, weight: .semibold, design: .rounded))
                     .foregroundStyle(Color(red: 0.56, green: 0.84, blue: 1.0))
                     .padding(.horizontal, 9.5)
@@ -1860,6 +1865,22 @@ struct DynamicIslandView: View {
             }
             .buttonStyle(.plain)
             .disabled(coordinator.isSendingTestPush)
+
+            if draftPushConfig.channel.isLiveActivityChannel {
+                Button {
+                    coordinator.dismissLiveIslandTest(using: draftPushConfig)
+                } label: {
+                    Text("收起手机岛")
+                        .font(.system(size: 10, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.78))
+                        .padding(.horizontal, 8.5)
+                        .padding(.vertical, 4)
+                        .background(Color.white.opacity(0.09), in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 0.6))
+                }
+                .buttonStyle(.plain)
+                .disabled(coordinator.isSendingTestPush)
+            }
 
             Spacer(minLength: 4)
 

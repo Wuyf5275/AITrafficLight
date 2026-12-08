@@ -81,12 +81,14 @@
       minDurationForGreenSeconds: 0,
     },
     pushChannels: [
-      { id: 'bark', displayName: 'Bark (iOS/手表)', shortName: 'Bark', urlPlaceholder: 'https://api.day.app/你的Key/', supportsSecret: false, hint: 'iPhone / Apple Watch 推荐：安装免费开源 Bark App，复制推送链接粘贴即可' },
-      { id: 'dingtalk', displayName: '钉钉机器人', shortName: '钉钉', urlPlaceholder: 'https://oapi.dingtalk.com/robot/send?access_token=...', supportsSecret: true, hint: '全品牌手机/手表通用：建单人钉钉群 → 添加自定义机器人（关键词含「AI」或选填加签密钥）' },
-      { id: 'feishu', displayName: '飞书机器人', shortName: '飞书', urlPlaceholder: 'https://open.feishu.cn/open-apis/bot/v2/hook/...', supportsSecret: true, hint: '全品牌手机/手表通用：建飞书群 → 添加自定义机器人 → 复制 Webhook 地址' },
-      { id: 'wecom', displayName: '企业微信', shortName: '企微', urlPlaceholder: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...', supportsSecret: false, hint: '微信/全品牌手表通用：企业微信群 → 添加群机器人 → 复制 Webhook 地址' },
-      { id: 'ntfy', displayName: 'ntfy (全平台)', shortName: 'ntfy', urlPlaceholder: 'https://ntfy.sh/你的专属主题名', supportsSecret: false, hint: '安卓/iOS 免注册通用：手机装 ntfy App 订阅同一个主题名即可接收震动通知' },
-      { id: 'webhook', displayName: '自定义 Webhook', shortName: 'Webhook', urlPlaceholder: 'https://your-server.com/webhook', supportsSecret: false, hint: '通用 JSON POST：将任务状态、应用名、标题与时间戳推送到你的自定义接口' },
+      { id: 'bark', displayName: 'Bark', shortName: 'Bark', isLiveActivity: false, urlPlaceholder: 'https://api.day.app/你的Key/', supportsSecret: false, hint: 'iPhone / Apple Watch 推荐：安装免费开源 Bark App，复制 GET 推送链接粘贴即可' },
+      { id: 'dingtalk', displayName: '钉钉机器人', shortName: '钉钉', isLiveActivity: false, urlPlaceholder: 'https://oapi.dingtalk.com/robot/send?access_token=...', supportsSecret: true, hint: '全品牌手机/手表通用：电脑端钉钉群设置 → 机器人 → 自定义（关键词填「灵动岛」或大写「AI」）' },
+      { id: 'feishu', displayName: '飞书机器人', shortName: '飞书', isLiveActivity: false, urlPlaceholder: 'https://open.feishu.cn/open-apis/bot/v2/hook/...', supportsSecret: true, hint: '全品牌手机/手表通用：建飞书群 → 添加自定义机器人 → 复制 Webhook 地址' },
+      { id: 'wecom', displayName: '企业微信', shortName: '企微', isLiveActivity: false, urlPlaceholder: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...', supportsSecret: false, hint: '微信/全品牌手表通用：企业微信群 → 添加群机器人 → 复制 Webhook 地址' },
+      { id: 'activitysmith', displayName: 'ActivitySmith 岛', shortName: 'iPhone岛', isLiveActivity: true, urlPlaceholder: '粘贴 ActivitySmith API Key (ask_...)', supportsSecret: false, hint: 'iPhone 顶部真·灵动岛同步：粘贴 Dashboard 的 API Key（ask_...），电脑红黄绿数字实时上岛' },
+      { id: 'pushward', displayName: 'PushWard 岛', shortName: 'PushWard', isLiveActivity: true, urlPlaceholder: '粘贴 PushWard Integration Key (hlk_...)', supportsSecret: false, hint: 'iPhone 顶部真·灵动岛同步（永久免费 250 次/月）：粘贴 PushWard 的 Integration Key（hlk_...）' },
+      { id: 'ntfy', displayName: 'ntfy', shortName: 'ntfy', isLiveActivity: false, urlPlaceholder: 'https://ntfy.sh/你的专属主题名', supportsSecret: false, hint: '安卓/iOS 免注册通用：手机装 ntfy App 订阅同一个主题名即可接收震动通知' },
+      { id: 'webhook', displayName: 'Webhook', shortName: 'Webhook', isLiveActivity: false, urlPlaceholder: 'https://your-server.com/webhook', supportsSecret: false, hint: '通用 JSON POST：将任务状态、应用名、标题与时间戳推送到你的自定义接口' },
     ],
     usageSnapshot: {
       updatedAtMs: 0,
@@ -803,22 +805,45 @@
     const footer = document.createElement('div');
     footer.className = 'push-footer';
 
+    const leftActs = document.createElement('div');
+    leftActs.className = 'platform-pop-actions';
+
     const testBtn = document.createElement('button');
     testBtn.className = 'push-test-btn';
     testBtn.disabled = isSendingTestPush;
-    testBtn.textContent = isSendingTestPush ? '发送中...' : '发送测试';
+    const isLiveCh = Boolean(activeCh && activeCh.isLiveActivity);
+    testBtn.textContent = isSendingTestPush ? '发送中...' : (isLiveCh ? '同步测试' : '发送测试');
     testBtn.addEventListener('click', async (e) => {
       e.stopPropagation();
       if (!api.sendTestPush) return;
       isSendingTestPush = true;
-      pushTestStatus = { ok: true, message: '正在发送测试...' };
+      pushTestStatus = { ok: true, message: isLiveCh ? '正在同步到 iPhone 灵动岛...' : '正在发送测试...' };
       renderPushPopover();
       const res = await api.sendTestPush(draftPushConfig);
       isSendingTestPush = false;
       pushTestStatus = res || { ok: false, message: '发送失败' };
       renderPushPopover();
     });
-    footer.appendChild(testBtn);
+    leftActs.appendChild(testBtn);
+
+    if (isLiveCh && api.dismissLiveIsland) {
+      const dismissBtn = document.createElement('button');
+      dismissBtn.className = 'pop-cancel-btn';
+      dismissBtn.disabled = isSendingTestPush;
+      dismissBtn.textContent = '收起手机岛';
+      dismissBtn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        isSendingTestPush = true;
+        pushTestStatus = { ok: true, message: '正在收起手机灵动岛...' };
+        renderPushPopover();
+        const res = await api.dismissLiveIsland(draftPushConfig);
+        isSendingTestPush = false;
+        pushTestStatus = res || { ok: false, message: '收起失败' };
+        renderPushPopover();
+      });
+      leftActs.appendChild(dismissBtn);
+    }
+    footer.appendChild(leftActs);
 
     const rightActs = document.createElement('div');
     rightActs.className = 'platform-pop-actions';

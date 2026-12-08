@@ -1297,5 +1297,43 @@ struct MonitorAndStateTests {
         barkEntry.enabled = false
         dualCfg.setEntry(barkEntry, for: .bark)
         #expect(dualCfg.activeTargets.isEmpty)
+
+        // ActivitySmith & PushWard iPhone Live Island real-time sync
+        let liveNotifier = RemotePushNotifier()
+        let liveCfg = RemotePushConfig(
+            enabled: true,
+            channel: .activitysmith,
+            channelConfigs: [
+                PushChannel.activitysmith.rawValue: PushChannelEntry(endpointURL: "Bearer ask_live_demo_key", enabled: true),
+                PushChannel.pushward.rawValue: PushChannelEntry(endpointURL: "hlk_live_demo_key", enabled: true)
+            ]
+        )
+        #expect(liveCfg.activeAlertTargets.isEmpty)
+        #expect(liveCfg.activeLiveActivityTargets.count == 2)
+        let workingTask = TaskItem(uniqueKey: "claude:w1", app: .claude, conversationId: "w1", title: "Live Sync", subtitle: "运行中", state: .yellow, stateTimestamp: 10, updatedAt: base)
+        let firstActions = liveNotifier.extractLiveIslandActions(tasks: [workingTask], config: liveCfg, now: base)
+        #expect(firstActions.count == 2)
+        #expect(firstActions[0].snapshot.trafficValue == "🔴0 🟡1 🟢0")
+        // Unchanged poll -> 0 actions (no APNs spam!)
+        #expect(liveNotifier.extractLiveIslandActions(tasks: [workingTask], config: liveCfg, now: base.addingTimeInterval(2)).isEmpty)
+        // Idle 0/0/0 waits 5s settle before sending .end
+        #expect(liveNotifier.extractLiveIslandActions(tasks: [], config: liveCfg, now: base.addingTimeInterval(10)).isEmpty)
+        let endActions = liveNotifier.extractLiveIslandActions(tasks: [], config: liveCfg, now: base.addingTimeInterval(16))
+        #expect(endActions.count == 2)
+        #expect(endActions.allSatisfy { $0.action == .end })
+
+        // Verify exact ActivitySmith PUT and PushWard PATCH payloads
+        if case .success(let asReq) = RemotePushNotifier.prepareLiveActivityRequest(channel: .activitysmith, rawKey: "Bearer ask_demo", snapshot: LiveIslandSnapshot(redCount: 1, yellowCount: 2, greenCount: 0, leadAppLabel: "Claude Code", leadTitle: "审批"), action: .upsert, sound: "callout") {
+            #expect(asReq.method == "PUT")
+            #expect(asReq.headers["Authorization"] == "Bearer ask_demo")
+        } else {
+            Issue.record("Expected valid ActivitySmith PUT request")
+        }
+        if case .success(let pwReq) = RemotePushNotifier.prepareLiveActivityRequest(channel: .pushward, rawKey: "hlk_demo", snapshot: LiveIslandSnapshot(redCount: 0, yellowCount: 1, greenCount: 0), action: .upsert) {
+            #expect(pwReq.method == "PATCH")
+            #expect(pwReq.headers["Content-Type"] == "application/merge-patch+json")
+        } else {
+            Issue.record("Expected valid PushWard PATCH request")
+        }
     }
 }

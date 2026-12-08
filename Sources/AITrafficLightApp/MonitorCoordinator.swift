@@ -192,6 +192,9 @@ public final class MonitorCoordinator: ObservableObject {
         if !wasEnabled && next.enabled {
             remotePushNotifier.resetTracking()
         }
+        if previewMoodOverride == nil {
+            remotePushNotifier.syncLiveIsland(tasks: tasks, config: next, now: Date())
+        }
     }
 
     public func clearPushTestStatus() {
@@ -202,16 +205,41 @@ public final class MonitorCoordinator: ObservableObject {
     public func sendTestPush(using draftConfig: RemotePushConfig? = nil) {
         let base = draftConfig ?? pushConfig
         let selectedEntry = base.entry(for: base.channel)
+        isSendingTestPush = true
+        pushTestStatusText = "正在发送测试（\(base.channel.shortName)）..."
+        pushTestIsError = false
+
+        let handleResult: @Sendable (PushSendResult) -> Void = { [weak self] result in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.isSendingTestPush = false
+                switch result {
+                case .success(let text):
+                    self.pushTestIsError = false
+                    self.pushTestStatusText = "✓ \(text)"
+                case .failure(let err):
+                    self.pushTestIsError = true
+                    self.pushTestStatusText = err
+                }
+            }
+        }
+
+        if base.channel.isLiveActivityChannel {
+            remotePushNotifier.sendLiveIslandTest(
+                channel: base.channel,
+                rawKey: selectedEntry.endpointURL,
+                tasks: effectiveTasks,
+                completion: handleResult
+            )
+            return
+        }
+
         let cfg = RemotePushConfig(
             enabled: true,
             channel: base.channel,
             endpointURL: selectedEntry.endpointURL,
             secret: selectedEntry.secret
         )
-        isSendingTestPush = true
-        pushTestStatusText = "正在发送测试（\(base.channel.shortName)）..."
-        pushTestIsError = false
-
         let msg = PushMessage(
             event: "test",
             app: "system",
@@ -220,7 +248,17 @@ public final class MonitorCoordinator: ObservableObject {
             subtitle: "当 AI 任务完成或等待审批时，将第一时间震动提醒你",
             isUrgent: true
         )
-        remotePushNotifier.send(config: cfg, message: msg) { [weak self] result in
+        remotePushNotifier.send(config: cfg, message: msg, completion: handleResult)
+    }
+
+    public func dismissLiveIslandTest(using draftConfig: RemotePushConfig? = nil) {
+        let base = draftConfig ?? pushConfig
+        guard base.channel.isLiveActivityChannel else { return }
+        let selectedEntry = base.entry(for: base.channel)
+        isSendingTestPush = true
+        pushTestStatusText = "正在收起手机灵动岛..."
+        pushTestIsError = false
+        remotePushNotifier.dismissLiveIsland(channel: base.channel, rawKey: selectedEntry.endpointURL) { [weak self] result in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.isSendingTestPush = false
@@ -522,6 +560,11 @@ public final class MonitorCoordinator: ObservableObject {
                     for msg in pendingMessages {
                         self.remotePushNotifier.sendAll(config: self.pushConfig, message: msg)
                     }
+                    self.remotePushNotifier.syncLiveIsland(
+                        tasks: reconciled,
+                        config: self.pushConfig,
+                        now: now
+                    )
                 }
                 if self.isAccessibilityTrusted != trusted {
                     self.isAccessibilityTrusted = trusted

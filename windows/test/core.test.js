@@ -24,7 +24,11 @@ const {
   dingTalkSign,
   feishuSign,
   prepareRequest,
+  prepareLiveActivityRequest,
+  buildLiveIslandSnapshot,
   getActiveTargets,
+  getActiveAlertTargets,
+  getActiveLiveActivityTargets,
   sanitizePushConfig,
   RemotePushNotifier,
 } = require('../src/core/remotePushNotifier');
@@ -1087,4 +1091,58 @@ test('Regression: disabled channels do not resurrect, 1-poll flicker preserves r
   const pushed = notifier.extractMessagesToPush([done], cfg, 70, new Date(baseMs + 730_000));
   assert.equal(pushed.length, 1);
   assert.ok(pushed[0].subtitle.includes('耗时 6 分钟'));
+});
+
+test('iPhone Live Island sync (ActivitySmith & PushWard): real-time 🔴🟡🟢 counts, dedup, throttle, and 5s idle dismiss', async () => {
+  const calls = [];
+  const notifier = new RemotePushNotifier({
+    fetchImpl: async (url, init) => {
+      calls.push({ url: String(url), method: init.method, headers: init.headers, body: init.body });
+      return { ok: true, status: 200, text: async () => '{"success":true}' };
+    },
+  });
+
+  const liveCfg = sanitizePushConfig({
+    enabled: true,
+    channel: 'activitysmith',
+    channelConfigs: {
+      activitysmith: { endpointURL: 'Bearer ask_test_key', secret: '', enabled: true },
+      pushward: { endpointURL: 'hlk_test_key', secret: '', enabled: true },
+    },
+  });
+
+  assert.equal(getActiveAlertTargets(liveCfg).length, 0);
+  assert.equal(getActiveLiveActivityTargets(liveCfg).length, 2);
+
+  const baseMs = 1796690000 * 1000;
+  const workingTask = { uniqueKey: 'claude:w1', app: 'claude', title: 'Live Sync Demo', subtitle: '运行中', state: 'yellow', stateTimestamp: 10 };
+
+  // 1. First active poll -> starts both ActivitySmith (PUT) & PushWard (POST create + PATCH ongoing)
+  await notifier.syncLiveIsland([workingTask], liveCfg, new Date(baseMs));
+  const asPut = calls.find((c) => c.url.includes('activitysmith.com/api/live-activity/stream/ai-notch-island') && c.method === 'PUT');
+  assert.ok(asPut);
+  assert.equal(asPut.headers.Authorization, 'Bearer ask_test_key');
+  assert.equal(JSON.parse(asPut.body).content_state.value, '🔴0 🟡1 🟢0');
+
+  const pwPatch = calls.find((c) => c.url.includes('api.pushward.app/activities/ai-notch-island') && c.method === 'PATCH');
+  assert.ok(pwPatch);
+  assert.equal(JSON.parse(pwPatch.body).state, 'ongoing');
+  assert.ok(JSON.parse(pwPatch.body).content.state.includes('🔴0 🟡1 🟢0'));
+
+  // 2. Same state 2s later -> NOOP (0 extra calls)
+  const countBefore = calls.length;
+  await notifier.syncLiveIsland([workingTask], liveCfg, new Date(baseMs + 2000));
+  assert.equal(calls.length, countBefore);
+
+  // 3. Idle 0/0/0 waits 5s settle before ending
+  await notifier.syncLiveIsland([], liveCfg, new Date(baseMs + 10_000));
+  assert.equal(calls.length, countBefore);
+  await notifier.syncLiveIsland([], liveCfg, new Date(baseMs + 16_000));
+  const asDel = calls.find((c) => c.url.includes('activitysmith.com') && c.method === 'DELETE');
+  assert.ok(asDel);
+  const pwEnd = calls.filter((c) => c.url.includes('api.pushward.app/activities/') && c.method === 'PATCH').pop();
+  assert.equal(JSON.parse(pwEnd.body).state, 'ended');
+
+  // 4. Key validation rejects URLs pasted into API Key field
+  assert.ok(prepareLiveActivityRequest('activitysmith', 'https://activitysmith.com', buildLiveIslandSnapshot([]), 'upsert').error);
 });

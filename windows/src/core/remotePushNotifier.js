@@ -6,8 +6,9 @@ const { APP_META } = require('./models');
 const PUSH_CHANNELS = Object.freeze([
   {
     id: 'bark',
-    displayName: 'Bark (iOS/手表)',
+    displayName: 'Bark',
     shortName: 'Bark',
+    isLiveActivity: false,
     urlPlaceholder: 'https://api.day.app/你的Key/',
     supportsSecret: false,
     hint: 'iPhone / Apple Watch 推荐：安装免费开源 Bark App，复制 GET 推送链接粘贴即可',
@@ -16,6 +17,7 @@ const PUSH_CHANNELS = Object.freeze([
     id: 'dingtalk',
     displayName: '钉钉机器人',
     shortName: '钉钉',
+    isLiveActivity: false,
     urlPlaceholder: 'https://oapi.dingtalk.com/robot/send?access_token=...',
     supportsSecret: true,
     hint: '全品牌手机/手表通用：电脑端钉钉群设置 → 机器人 → 自定义（关键词填「灵动岛」或大写「AI」）',
@@ -24,6 +26,7 @@ const PUSH_CHANNELS = Object.freeze([
     id: 'feishu',
     displayName: '飞书机器人',
     shortName: '飞书',
+    isLiveActivity: false,
     urlPlaceholder: 'https://open.feishu.cn/open-apis/bot/v2/hook/...',
     supportsSecret: true,
     hint: '全品牌手机/手表通用：建飞书群 → 添加自定义机器人 → 复制 Webhook 地址',
@@ -32,27 +35,51 @@ const PUSH_CHANNELS = Object.freeze([
     id: 'wecom',
     displayName: '企业微信',
     shortName: '企微',
+    isLiveActivity: false,
     urlPlaceholder: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...',
     supportsSecret: false,
     hint: '微信/全品牌手表通用：企业微信群 → 添加群机器人 → 复制 Webhook 地址',
   },
   {
+    id: 'activitysmith',
+    displayName: 'ActivitySmith 岛',
+    shortName: 'iPhone岛',
+    isLiveActivity: true,
+    urlPlaceholder: '粘贴 ActivitySmith API Key (ask_...)',
+    supportsSecret: false,
+    hint: 'iPhone 顶部真·灵动岛同步：粘贴 Dashboard 的 API Key（ask_...），电脑红黄绿数字实时上岛',
+  },
+  {
+    id: 'pushward',
+    displayName: 'PushWard 岛',
+    shortName: 'PushWard',
+    isLiveActivity: true,
+    urlPlaceholder: '粘贴 PushWard Integration Key (hlk_...)',
+    supportsSecret: false,
+    hint: 'iPhone 顶部真·灵动岛同步（永久免费 250 次/月）：粘贴 PushWard 的 Integration Key（hlk_...）',
+  },
+  {
     id: 'ntfy',
-    displayName: 'ntfy (全平台)',
+    displayName: 'ntfy',
     shortName: 'ntfy',
+    isLiveActivity: false,
     urlPlaceholder: 'https://ntfy.sh/你的专属主题名',
     supportsSecret: false,
     hint: '安卓/iOS 免注册通用：手机装 ntfy App 订阅同一个主题名即可接收震动通知',
   },
   {
     id: 'webhook',
-    displayName: '自定义 Webhook',
+    displayName: 'Webhook',
     shortName: 'Webhook',
+    isLiveActivity: false,
     urlPlaceholder: 'https://your-server.com/webhook',
     supportsSecret: false,
     hint: '通用 JSON POST：将任务状态、应用名、标题与时间戳推送到你的自定义接口',
   },
 ]);
+
+const LIVE_ACTIVITY_CHANNELS = new Set(['activitysmith', 'pushward']);
+const DEFAULT_LIVE_STREAM_KEY = 'ai-notch-island';
 
 const VALID_CHANNEL_IDS = new Set(PUSH_CHANNELS.map((c) => c.id));
 
@@ -153,6 +180,158 @@ function getActiveTargets(rawConfig) {
     });
   }
   return targets;
+}
+
+function isLiveActivityChannel(channelId) {
+  return LIVE_ACTIVITY_CHANNELS.has(channelId);
+}
+
+function getActiveAlertTargets(rawConfig) {
+  return getActiveTargets(rawConfig).filter((t) => !isLiveActivityChannel(t.channel));
+}
+
+function getActiveLiveActivityTargets(rawConfig) {
+  return getActiveTargets(rawConfig).filter((t) => isLiveActivityChannel(t.channel));
+}
+
+function normalizeAPIKey(raw) {
+  let s = String(raw || '').trim();
+  if (s.toLowerCase().startsWith('bearer ')) {
+    s = s.slice(7).trim();
+  }
+  return s;
+}
+
+function buildLiveIslandSnapshot(tasks = []) {
+  const reds = [];
+  const yellows = [];
+  const greens = [];
+  for (const t of tasks) {
+    if (t.state === 'red') reds.push(t);
+    else if (t.state === 'yellow') yellows.push(t);
+    else if (t.state === 'green') greens.push(t);
+  }
+  const lead = reds[0] || greens[0] || yellows[0] || null;
+  const meta = lead ? APP_META[lead.app] : null;
+  const leadAppLabel = lead ? (meta ? meta.displayName : String(lead.app || '')) : '';
+  const rawTitle = lead ? String(lead.title || '').trim() : '';
+  const leadTitle = rawTitle.length > 26 ? `${rawTitle.slice(0, 25)}…` : rawTitle;
+  const leadSubtitle = lead ? String(lead.subtitle || '').trim() : '';
+  const redCount = reds.length;
+  const yellowCount = yellows.length;
+  const greenCount = greens.length;
+  const totalCount = redCount + yellowCount + greenCount;
+  const mood = redCount > 0 ? 'attention' : (greenCount > 0 ? 'done' : (yellowCount > 0 ? 'working' : 'idle'));
+  const trafficValue = `🔴${redCount} 🟡${yellowCount} 🟢${greenCount}`;
+  const countSignature = `${mood}|${redCount}|${yellowCount}|${greenCount}`;
+  const fullSignature = `${countSignature}|${leadAppLabel}|${leadTitle}`;
+  return {
+    redCount,
+    yellowCount,
+    greenCount,
+    totalCount,
+    mood,
+    leadAppLabel,
+    leadTitle,
+    leadSubtitle,
+    trafficValue,
+    countSignature,
+    fullSignature,
+  };
+}
+
+function prepareLiveActivityRequest(channel, rawKey, snapshot, action = 'upsert', sound = null, streamKey = DEFAULT_LIVE_STREAM_KEY) {
+  const key = normalizeAPIKey(rawKey);
+  const shortName = channel === 'activitysmith' ? 'ActivitySmith' : 'PushWard';
+  if (!key) {
+    return { error: `请先粘贴 ${shortName} API Key` };
+  }
+  if (/^https?:\/\//i.test(key)) {
+    const expected = channel === 'activitysmith' ? 'ask_...' : 'hlk_...';
+    return { error: `这里请粘贴 API Key（以 ${expected} 开头），不要填网址` };
+  }
+
+  let colorName = 'green';
+  let hexColor = '#38DE8F';
+  let sfSymbol = 'checkmark.circle.fill';
+  let badgeTitle = '空闲';
+  let progressVal = 1.0;
+  if (snapshot.mood === 'attention') {
+    colorName = 'red';
+    hexColor = '#FF4D57';
+    sfSymbol = 'exclamationmark.triangle.fill';
+    badgeTitle = '待审批';
+    progressVal = 1.0;
+  } else if (snapshot.mood === 'done') {
+    colorName = 'green';
+    hexColor = '#38DE8F';
+    sfSymbol = 'checkmark.circle.fill';
+    badgeTitle = '已完成';
+    progressVal = 1.0;
+  } else if (snapshot.mood === 'working') {
+    colorName = 'yellow';
+    hexColor = '#FCC23D';
+    sfSymbol = 'sparkles';
+    badgeTitle = '进行中';
+    progressVal = 0.65;
+  }
+
+  const titleText = snapshot.leadAppLabel ? `AI 灵动岛 · ${snapshot.leadAppLabel}` : 'AI 灵动岛';
+  const subtitleText = snapshot.leadTitle || snapshot.leadSubtitle || (action === 'end' ? '全部任务已处理' : '桌面实时同步中');
+
+  if (channel === 'activitysmith') {
+    const contentState = {
+      title: action === 'end' ? 'AI 灵动岛' : titleText,
+      subtitle: action === 'end' ? '全部任务已处理' : subtitleText,
+      type: 'value',
+      value: snapshot.trafficValue,
+      color: colorName,
+      icon: { symbol: sfSymbol, color: colorName },
+      badge: { title: badgeTitle, color: action === 'end' ? 'gray' : colorName },
+    };
+    if (action === 'end') {
+      contentState.auto_dismiss_minutes = 0;
+    }
+    const payload = { content_state: contentState };
+    if (sound) payload.sound = sound;
+    return {
+      method: action === 'end' ? 'DELETE' : 'PUT',
+      url: `https://activitysmith.com/api/live-activity/stream/${encodeURIComponent(streamKey)}`,
+      headers: {
+        Authorization: `Bearer ${key}`,
+        'Content-Type': 'application/json; charset=utf-8',
+      },
+      body: JSON.stringify(payload),
+    };
+  }
+
+  if (channel === 'pushward') {
+    const content = {
+      template: 'generic',
+      state: `${snapshot.trafficValue} · ${badgeTitle}`,
+      subtitle: action === 'end' ? '全部任务已处理' : (snapshot.leadAppLabel ? `${snapshot.leadAppLabel} · ${subtitleText}` : subtitleText),
+      progress: progressVal,
+      icon: sfSymbol,
+      accent_color: hexColor,
+    };
+    if (action === 'end') {
+      content.live_progress = false;
+    }
+    return {
+      method: 'PATCH',
+      url: `https://api.pushward.app/activities/${encodeURIComponent(streamKey)}`,
+      headers: {
+        Authorization: `Bearer ${key}`,
+        'Content-Type': 'application/merge-patch+json',
+      },
+      body: JSON.stringify({
+        state: action === 'end' ? 'ended' : 'ongoing',
+        content,
+      }),
+    };
+  }
+
+  return { error: '该渠道不支持 iPhone 实时灵动岛' };
 }
 
 function normalizeBarkURL(rawURL) {
@@ -328,6 +507,7 @@ class RemotePushNotifier {
     this.pushedSignatures = new Map();
     this.runningStartedAt = new Map();
     this.pendingAlerts = new Map();
+    this.liveTracks = new Map();
   }
 
   resetTracking() {
@@ -374,7 +554,7 @@ class RemotePushNotifier {
       return [];
     }
 
-    const activeTargets = getActiveTargets(config);
+    const activeTargets = getActiveAlertTargets(config);
     if (!config.enabled || activeTargets.length === 0) {
       for (const t of tasks) {
         if (t.state === 'yellow') {
@@ -529,9 +709,9 @@ class RemotePushNotifier {
   }
 
   async sendAll(rawConfig, message) {
-    const targets = getActiveTargets(rawConfig);
+    const targets = getActiveAlertTargets(rawConfig);
     if (targets.length === 0) {
-      return [{ channel: 'none', ok: false, message: '未配置任何启用中的推送渠道' }];
+      return [];
     }
     return Promise.all(
       targets.map(async (target) => {
@@ -548,13 +728,245 @@ class RemotePushNotifier {
       })
     );
   }
+
+  extractLiveIslandActions(tasks, rawConfig, now = new Date()) {
+    const config = sanitizePushConfig(rawConfig);
+    const nowSec = now.getTime() / 1000;
+    const snapshot = buildLiveIslandSnapshot(tasks);
+    const activeMap = new Map();
+    if (config.enabled) {
+      for (const t of getActiveLiveActivityTargets(config)) {
+        activeMap.set(t.channel, t.endpointURL);
+      }
+    }
+
+    const actions = [];
+
+    // 1. Dismiss any previously active Live Activity channel that was just turned off
+    for (const [ch, track] of this.liveTracks.entries()) {
+      if (track.isLiveActive && !activeMap.has(ch)) {
+        const keyToUse = track.lastAPIKey || '';
+        track.isLiveActive = false;
+        track.lastFullSignature = '';
+        track.lastCountSignature = '';
+        track.lastMood = 'idle';
+        track.idleSince = null;
+        if (keyToUse) {
+          actions.push({
+            channel: ch,
+            apiKey: keyToUse,
+            snapshot: buildLiveIslandSnapshot([]),
+            action: 'end',
+            sound: 'none',
+          });
+        }
+      }
+    }
+
+    // 2. Sync each enabled Live Activity channel
+    for (const [ch, rawKey] of activeMap.entries()) {
+      let track = this.liveTracks.get(ch);
+      if (!track) {
+        track = {
+          isLiveActive: false,
+          lastFullSignature: '',
+          lastCountSignature: '',
+          lastMood: 'idle',
+          lastSentAt: 0,
+          idleSince: null,
+          lastAPIKey: rawKey,
+          pushWardCreated: false,
+        };
+        this.liveTracks.set(ch, track);
+      }
+      track.lastAPIKey = rawKey;
+
+      if (snapshot.totalCount === 0) {
+        if (track.isLiveActive) {
+          if (track.idleSince != null) {
+            if (nowSec - track.idleSince >= 5.0) {
+              track.isLiveActive = false;
+              track.lastFullSignature = '';
+              track.lastCountSignature = '';
+              track.lastMood = 'idle';
+              track.idleSince = null;
+              track.lastSentAt = nowSec;
+              actions.push({ channel: ch, apiKey: rawKey, snapshot, action: 'end', sound: 'none' });
+            }
+          } else {
+            track.idleSince = nowSec;
+          }
+        }
+        continue;
+      }
+
+      track.idleSince = null;
+      if (track.isLiveActive && track.lastFullSignature === snapshot.fullSignature) {
+        continue;
+      }
+
+      const countsOrMoodChanged = !track.isLiveActive || track.lastCountSignature !== snapshot.countSignature;
+      if (!countsOrMoodChanged && (nowSec - track.lastSentAt < 8.0)) {
+        continue;
+      }
+
+      let sound = 'none';
+      if (snapshot.mood === 'attention' && track.lastMood !== 'attention') sound = 'callout';
+      else if (snapshot.mood === 'done' && track.lastMood !== 'done') sound = 'chime';
+
+      track.isLiveActive = true;
+      track.lastFullSignature = snapshot.fullSignature;
+      track.lastCountSignature = snapshot.countSignature;
+      track.lastMood = snapshot.mood;
+      track.lastSentAt = nowSec;
+      actions.push({ channel: ch, apiKey: rawKey, snapshot, action: 'upsert', sound });
+    }
+
+    return actions;
+  }
+
+  async _ensurePushWardActivity(rawKey) {
+    if (typeof this.fetchImpl !== 'function') return;
+    const track = this.liveTracks.get('pushward') || {
+      isLiveActive: false,
+      lastFullSignature: '',
+      lastCountSignature: '',
+      lastMood: 'idle',
+      lastSentAt: 0,
+      idleSince: null,
+      lastAPIKey: rawKey,
+      pushWardCreated: false,
+    };
+    this.liveTracks.set('pushward', track);
+    if (track.pushWardCreated) return;
+    try {
+      const res = await this.fetchImpl('https://api.pushward.app/activities', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${normalizeAPIKey(rawKey)}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ slug: DEFAULT_LIVE_STREAM_KEY, name: 'AI 灵动岛' }),
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(6000) : undefined,
+      });
+      if (res && (res.ok || res.status === 409)) {
+        track.pushWardCreated = true;
+      }
+    } catch {}
+  }
+
+  async executeLiveActivityAction({ channel, apiKey, snapshot, action, sound }) {
+    const prepared = prepareLiveActivityRequest(channel, apiKey, snapshot, action, sound);
+    if (prepared.error) {
+      return { ok: false, message: prepared.error };
+    }
+    if (typeof this.fetchImpl !== 'function') {
+      return { ok: false, message: '当前运行环境不支持 HTTP 同步' };
+    }
+    if (channel === 'pushward' && action === 'upsert') {
+      await this._ensurePushWardActivity(apiKey);
+    }
+    try {
+      const res = await this.fetchImpl(prepared.url, {
+        method: prepared.method,
+        headers: prepared.headers,
+        body: prepared.body,
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(6000) : undefined,
+      });
+      if (action === 'end' && res.status === 404) {
+        return { ok: true, message: '手机灵动岛已是收起状态' };
+      }
+      if (!res.ok) {
+        let detail = `HTTP ${res.status}`;
+        try {
+          const text = await res.text();
+          if (text && text.trim().startsWith('{')) {
+            const obj = JSON.parse(text);
+            if (obj.message || obj.error) detail = String(obj.message || obj.error);
+          }
+        } catch {}
+        if (res.status === 401 || res.status === 403) {
+          return { ok: false, message: `API Key 无效或无权限（${detail}）` };
+        }
+        return { ok: false, message: `同步失败：${detail}` };
+      }
+      return { ok: true, message: action === 'end' ? '已收起手机灵动岛！' : '已同步到 iPhone 顶部灵动岛！' };
+    } catch (err) {
+      return { ok: false, message: `网络错误：${err.message || String(err)}` };
+    }
+  }
+
+  async syncLiveIsland(tasks, rawConfig, now = new Date()) {
+    const actions = this.extractLiveIslandActions(tasks, rawConfig, now);
+    if (actions.length === 0) return [];
+    return Promise.all(actions.map((item) => this.executeLiveActivityAction(item)));
+  }
+
+  async sendLiveIslandTest(channel, rawKey, tasks = []) {
+    const realSnap = buildLiveIslandSnapshot(tasks);
+    const snap = realSnap.totalCount > 0
+      ? realSnap
+      : {
+          redCount: 0,
+          yellowCount: 1,
+          greenCount: 0,
+          totalCount: 1,
+          mood: 'working',
+          leadAppLabel: '实时同步',
+          leadTitle: '已连通，电脑红黄绿数字将自动上岛',
+          leadSubtitle: '测试成功',
+          trafficValue: '🔴0 🟡1 🟢0',
+          countSignature: 'working|0|1|0',
+          fullSignature: 'working|0|1|0|实时同步|已连通，电脑红黄绿数字将自动上岛',
+        };
+    const res = await this.executeLiveActivityAction({ channel, apiKey: rawKey, snapshot: snap, action: 'upsert', sound: 'chime' });
+    if (res.ok) {
+      const track = this.liveTracks.get(channel) || { pushWardCreated: false };
+      this.liveTracks.set(channel, {
+        ...track,
+        isLiveActive: true,
+        lastAPIKey: rawKey,
+        lastFullSignature: snap.fullSignature,
+        lastCountSignature: snap.countSignature,
+        lastMood: snap.mood,
+        lastSentAt: Date.now() / 1000,
+        idleSince: null,
+      });
+    }
+    return res;
+  }
+
+  async dismissLiveIsland(channel, rawKey) {
+    const track = this.liveTracks.get(channel);
+    if (track) {
+      track.isLiveActive = false;
+      track.lastFullSignature = '';
+      track.lastCountSignature = '';
+      track.lastMood = 'idle';
+      track.idleSince = null;
+    }
+    return this.executeLiveActivityAction({
+      channel,
+      apiKey: rawKey,
+      snapshot: buildLiveIslandSnapshot([]),
+      action: 'end',
+      sound: 'none',
+    });
+  }
 }
 
 module.exports = {
   PUSH_CHANNELS,
   DEFAULT_PUSH_CONFIG,
+  DEFAULT_LIVE_STREAM_KEY,
+  isLiveActivityChannel,
   sanitizePushConfig,
   getActiveTargets,
+  getActiveAlertTargets,
+  getActiveLiveActivityTargets,
+  normalizeAPIKey,
+  buildLiveIslandSnapshot,
+  prepareLiveActivityRequest,
   normalizeBarkURL,
   dingTalkSign,
   feishuSign,

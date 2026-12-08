@@ -6,19 +6,27 @@ public enum PushChannel: String, Codable, CaseIterable, Identifiable, Sendable {
     case dingtalk
     case feishu
     case wecom
+    case activitysmith
+    case pushward
     case ntfy
     case webhook
 
     public var id: String { rawValue }
 
+    public var isLiveActivityChannel: Bool {
+        self == .activitysmith || self == .pushward
+    }
+
     public var displayName: String {
         switch self {
-        case .bark: return "Bark (iOS/手表)"
+        case .bark: return "Bark"
         case .dingtalk: return "钉钉机器人"
         case .feishu: return "飞书机器人"
         case .wecom: return "企业微信"
-        case .ntfy: return "ntfy (全平台)"
-        case .webhook: return "自定义 Webhook"
+        case .activitysmith: return "ActivitySmith 岛"
+        case .pushward: return "PushWard 岛"
+        case .ntfy: return "ntfy"
+        case .webhook: return "Webhook"
         }
     }
 
@@ -28,6 +36,8 @@ public enum PushChannel: String, Codable, CaseIterable, Identifiable, Sendable {
         case .dingtalk: return "钉钉"
         case .feishu: return "飞书"
         case .wecom: return "企微"
+        case .activitysmith: return "iPhone岛"
+        case .pushward: return "PushWard"
         case .ntfy: return "ntfy"
         case .webhook: return "Webhook"
         }
@@ -39,6 +49,8 @@ public enum PushChannel: String, Codable, CaseIterable, Identifiable, Sendable {
         case .dingtalk: return "https://oapi.dingtalk.com/robot/send?access_token=..."
         case .feishu: return "https://open.feishu.cn/open-apis/bot/v2/hook/..."
         case .wecom: return "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..."
+        case .activitysmith: return "粘贴 ActivitySmith API Key (ask_...)"
+        case .pushward: return "粘贴 PushWard Integration Key (hlk_...)"
         case .ntfy: return "https://ntfy.sh/你的专属主题名"
         case .webhook: return "https://your-server.com/webhook"
         }
@@ -51,13 +63,17 @@ public enum PushChannel: String, Codable, CaseIterable, Identifiable, Sendable {
     public var channelHint: String {
         switch self {
         case .bark:
-            return "iPhone / Apple Watch 推荐：安装免费开源 Bark App，复制推送链接粘贴即可"
+            return "iPhone / Apple Watch 推荐：安装免费开源 Bark App，复制 GET 推送链接粘贴即可"
         case .dingtalk:
-            return "全品牌手机/手表通用：建单人钉钉群 → 添加自定义机器人（关键词含「AI」或选填加签密钥）"
+            return "全品牌手机/手表通用：电脑端钉钉群设置 → 机器人 → 自定义（关键词填「灵动岛」或大写「AI」）"
         case .feishu:
             return "全品牌手机/手表通用：建飞书群 → 添加自定义机器人 → 复制 Webhook 地址"
         case .wecom:
             return "微信/全品牌手表通用：企业微信群 → 添加群机器人 → 复制 Webhook 地址"
+        case .activitysmith:
+            return "iPhone 顶部真·灵动岛同步：粘贴 Dashboard 的 API Key（ask_...），电脑红黄绿数字实时上岛"
+        case .pushward:
+            return "iPhone 顶部真·灵动岛同步（永久免费 250 次/月）：粘贴 PushWard 的 Integration Key（hlk_...）"
         case .ntfy:
             return "安卓/iOS 免注册通用：手机装 ntfy App 订阅同一个主题名即可接收震动通知"
         case .webhook:
@@ -211,6 +227,14 @@ public struct RemotePushConfig: Codable, Equatable, Sendable {
         return e.enabled && !e.endpointURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    public var activeAlertTargets: [(channel: PushChannel, entry: PushChannelEntry)] {
+        activeTargets.filter { !$0.channel.isLiveActivityChannel }
+    }
+
+    public var activeLiveActivityTargets: [(channel: PushChannel, entry: PushChannelEntry)] {
+        activeTargets.filter { $0.channel.isLiveActivityChannel }
+    }
+
     public var hasAnyEnabledTarget: Bool {
         !activeTargets.isEmpty
     }
@@ -272,9 +296,79 @@ public struct PushMessage: Equatable, Sendable {
 }
 
 public struct PreparedPushRequest: Equatable, Sendable {
+    public let method: String
     public let url: URL
     public let headers: [String: String]
     public let body: Data
+
+    public init(method: String = "POST", url: URL, headers: [String: String], body: Data) {
+        self.method = method
+        self.url = url
+        self.headers = headers
+        self.body = body
+    }
+}
+
+public enum LiveActivityAction: String, Equatable, Sendable {
+    case upsert
+    case end
+}
+
+public struct LiveIslandSnapshot: Equatable, Sendable {
+    public let redCount: Int
+    public let yellowCount: Int
+    public let greenCount: Int
+    public let mood: String // "idle" | "working" | "done" | "attention"
+    public let leadAppLabel: String
+    public let leadTitle: String
+    public let leadSubtitle: String
+
+    public init(
+        redCount: Int,
+        yellowCount: Int,
+        greenCount: Int,
+        leadAppLabel: String = "",
+        leadTitle: String = "",
+        leadSubtitle: String = ""
+    ) {
+        self.redCount = max(0, redCount)
+        self.yellowCount = max(0, yellowCount)
+        self.greenCount = max(0, greenCount)
+        if self.redCount > 0 {
+            self.mood = "attention"
+        } else if self.greenCount > 0 {
+            self.mood = "done"
+        } else if self.yellowCount > 0 {
+            self.mood = "working"
+        } else {
+            self.mood = "idle"
+        }
+        self.leadAppLabel = leadAppLabel
+        self.leadTitle = leadTitle
+        self.leadSubtitle = leadSubtitle
+    }
+
+    public var totalCount: Int { redCount + yellowCount + greenCount }
+    public var trafficValue: String { "🔴\(redCount) 🟡\(yellowCount) 🟢\(greenCount)" }
+    public var countSignature: String { "\(mood)|\(redCount)|\(yellowCount)|\(greenCount)" }
+    public var fullSignature: String { "\(countSignature)|\(leadAppLabel)|\(leadTitle)" }
+
+    public static func from(tasks: [TaskItem]) -> LiveIslandSnapshot {
+        let reds = tasks.filter { $0.state == .red }
+        let yellows = tasks.filter { $0.state == .yellow }
+        let greens = tasks.filter { $0.state == .green }
+        let lead = reds.first ?? greens.first ?? yellows.first
+        let cleanTitle = (lead?.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let clippedTitle = cleanTitle.count > 26 ? String(cleanTitle.prefix(25)) + "…" : cleanTitle
+        return LiveIslandSnapshot(
+            redCount: reds.count,
+            yellowCount: yellows.count,
+            greenCount: greens.count,
+            leadAppLabel: lead?.app.displayName ?? "",
+            leadTitle: clippedTitle,
+            leadSubtitle: (lead?.subtitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+    }
 }
 
 public enum PushSendResult: Equatable, Sendable {
@@ -295,11 +389,25 @@ public final class RemotePushNotifier: @unchecked Sendable {
         var lastSeenAt: TimeInterval
     }
 
+    private struct LiveChannelTrack {
+        var isLiveActive: Bool = false
+        var lastFullSignature: String = ""
+        var lastCountSignature: String = ""
+        var lastMood: String = "idle"
+        var lastSentAt: TimeInterval = 0
+        var idleSince: TimeInterval? = nil
+        var lastAPIKey: String = ""
+        var pushWardCreated: Bool = false
+    }
+
+    public static let defaultLiveStreamKey = "ai-notch-island"
+
     private let lock = NSLock()
     private var didSeedInitial = false
     private var pushedSignatures: [String: (state: TaskLightState, stamp: TimeInterval)] = [:]
     private var runningStartedAt: [String: RunTrackState] = [:]
     private var pendingAlerts: [String: PendingAlertState] = [:]
+    private var liveTracks: [PushChannel: LiveChannelTrack] = [:]
     private let session: URLSession
 
     public init(session: URLSession? = nil) {
@@ -363,7 +471,7 @@ public final class RemotePushNotifier: @unchecked Sendable {
             return []
         }
 
-        guard config.enabled && config.hasAnyEnabledTarget else {
+        guard config.enabled && !config.activeAlertTargets.isEmpty else {
             // Still track running start & alert signatures so enabling push doesn't flood historical tasks
             for task in tasks {
                 if task.state == .yellow {
@@ -537,7 +645,25 @@ public final class RemotePushNotifier: @unchecked Sendable {
     ) -> Result<PreparedPushRequest, Error> {
         let raw = config.endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else {
-            return .failure(NSError(domain: "RemotePush", code: 1, userInfo: [NSLocalizedDescriptionKey: "请先填写推送链接"]))
+            return .failure(NSError(domain: "RemotePush", code: 1, userInfo: [NSLocalizedDescriptionKey: config.channel.isLiveActivityChannel ? "请先粘贴 API Key" : "请先填写推送链接"]))
+        }
+
+        if config.channel.isLiveActivityChannel {
+            let snap = LiveIslandSnapshot(
+                redCount: message.event == "needs_input" ? 1 : 0,
+                yellowCount: message.event == "test" ? 1 : 0,
+                greenCount: message.event == "completed" ? 1 : 0,
+                leadAppLabel: message.appLabel,
+                leadTitle: message.title,
+                leadSubtitle: message.subtitle
+            )
+            return prepareLiveActivityRequest(
+                channel: config.channel,
+                rawKey: raw,
+                snapshot: snap,
+                action: .upsert,
+                sound: "chime"
+            )
         }
 
         guard let baseURL = (config.channel == .bark ? normalizeBarkURL(raw) : URL(string: raw)),
@@ -642,6 +768,9 @@ public final class RemotePushNotifier: @unchecked Sendable {
                 body: Data(message.fullText.utf8)
             ))
 
+        case .activitysmith, .pushward:
+            return .failure(NSError(domain: "RemotePush", code: 17, userInfo: [NSLocalizedDescriptionKey: "请使用 Live Activity 接口"]))
+
         case .webhook:
             let payload: [String: Any] = [
                 "source": "AINotchIsland",
@@ -690,7 +819,7 @@ public final class RemotePushNotifier: @unchecked Sendable {
             return
         case .success(let prepared):
             var req = URLRequest(url: prepared.url)
-            req.httpMethod = "POST"
+            req.httpMethod = prepared.method
             req.httpBody = prepared.body
             for (k, v) in prepared.headers {
                 req.setValue(v, forHTTPHeaderField: k)
@@ -727,12 +856,12 @@ public final class RemotePushNotifier: @unchecked Sendable {
         }
     }
 
-    /// Fans out a push message to every independently enabled channel (e.g. Bark only, DingTalk only, or Bark + DingTalk simultaneously).
+    /// Fans out a discrete alert message to every enabled non-Live-Activity channel (Bark / DingTalk / Feishu / WeCom / ntfy / Webhook).
     public func sendAll(
         config: RemotePushConfig,
         message: PushMessage
     ) {
-        for target in config.activeTargets {
+        for target in config.activeAlertTargets {
             let single = RemotePushConfig(
                 enabled: true,
                 channel: target.channel,
@@ -741,5 +870,407 @@ public final class RemotePushNotifier: @unchecked Sendable {
             )
             send(config: single, message: message)
         }
+    }
+
+    // MARK: - iPhone Dynamic Island Real-Time Sync (ActivitySmith & PushWard)
+
+    public static func normalizeAPIKey(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.lowercased().hasPrefix("bearer ") {
+            s = String(s.dropFirst(7)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return s
+    }
+
+    public static func prepareLiveActivityRequest(
+        channel: PushChannel,
+        rawKey: String,
+        snapshot: LiveIslandSnapshot,
+        action: LiveActivityAction,
+        sound: String? = nil,
+        streamKey: String = defaultLiveStreamKey
+    ) -> Result<PreparedPushRequest, Error> {
+        let key = normalizeAPIKey(rawKey)
+        guard !key.isEmpty else {
+            return .failure(NSError(domain: "RemotePush", code: 11, userInfo: [NSLocalizedDescriptionKey: "请先粘贴 \(channel.shortName) API Key"]))
+        }
+        if key.lowercased().hasPrefix("http://") || key.lowercased().hasPrefix("https://") {
+            let expected = channel == .activitysmith ? "ask_..." : "hlk_..."
+            return .failure(NSError(domain: "RemotePush", code: 12, userInfo: [NSLocalizedDescriptionKey: "这里请粘贴 API Key（以 \(expected) 开头），不要填网址"]))
+        }
+
+        let (colorName, hexColor, sfSymbol, badgeTitle, progressVal): (String, String, String, String, Double) = {
+            switch snapshot.mood {
+            case "attention":
+                return ("red", "#FF4D57", "exclamationmark.triangle.fill", "待审批", 1.0)
+            case "done":
+                return ("green", "#38DE8F", "checkmark.circle.fill", "已完成", 1.0)
+            case "working":
+                return ("yellow", "#FCC23D", "sparkles", "进行中", 0.65)
+            default:
+                return ("green", "#38DE8F", "checkmark.circle.fill", "空闲", 1.0)
+            }
+        }()
+
+        let titleText = snapshot.leadAppLabel.isEmpty ? "AI 灵动岛" : "AI 灵动岛 · \(snapshot.leadAppLabel)"
+        let subtitleText: String = {
+            if !snapshot.leadTitle.isEmpty {
+                return snapshot.leadTitle
+            }
+            if !snapshot.leadSubtitle.isEmpty {
+                return snapshot.leadSubtitle
+            }
+            return action == .end ? "全部任务已处理" : "桌面实时同步中"
+        }()
+
+        switch channel {
+        case .activitysmith:
+            guard let url = URL(string: "https://activitysmith.com/api/live-activity/stream/\(streamKey)") else {
+                return .failure(NSError(domain: "RemotePush", code: 13, userInfo: [NSLocalizedDescriptionKey: "无效的 ActivitySmith 流地址"]))
+            }
+            var contentState: [String: Any] = [
+                "title": action == .end ? "AI 灵动岛" : titleText,
+                "subtitle": action == .end ? "全部任务已处理" : subtitleText,
+                "type": "value",
+                "value": snapshot.trafficValue,
+                "color": colorName,
+                "icon": ["symbol": sfSymbol, "color": colorName],
+                "badge": ["title": badgeTitle, "color": action == .end ? "gray" : colorName]
+            ]
+            if action == .end {
+                contentState["auto_dismiss_minutes"] = 0
+            }
+            var payload: [String: Any] = ["content_state": contentState]
+            if let sound, !sound.isEmpty {
+                payload["sound"] = sound
+            }
+            guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
+                return .failure(NSError(domain: "RemotePush", code: 14, userInfo: [NSLocalizedDescriptionKey: "构建 ActivitySmith 请求失败"]))
+            }
+            return .success(PreparedPushRequest(
+                method: action == .end ? "DELETE" : "PUT",
+                url: url,
+                headers: [
+                    "Authorization": "Bearer \(key)",
+                    "Content-Type": "application/json; charset=utf-8"
+                ],
+                body: body
+            ))
+
+        case .pushward:
+            guard let url = URL(string: "https://api.pushward.app/activities/\(streamKey)") else {
+                return .failure(NSError(domain: "RemotePush", code: 15, userInfo: [NSLocalizedDescriptionKey: "无效的 PushWard 活动地址"]))
+            }
+            var content: [String: Any] = [
+                "template": "generic",
+                "state": "\(snapshot.trafficValue) · \(badgeTitle)",
+                "subtitle": action == .end ? "全部任务已处理" : (snapshot.leadAppLabel.isEmpty ? subtitleText : "\(snapshot.leadAppLabel) · \(subtitleText)"),
+                "progress": progressVal,
+                "icon": sfSymbol,
+                "accent_color": hexColor
+            ]
+            if action == .end {
+                content["live_progress"] = false
+            }
+            let payload: [String: Any] = [
+                "state": action == .end ? "ended" : "ongoing",
+                "content": content
+            ]
+            guard let body = try? JSONSerialization.data(withJSONObject: payload) else {
+                return .failure(NSError(domain: "RemotePush", code: 16, userInfo: [NSLocalizedDescriptionKey: "构建 PushWard 请求失败"]))
+            }
+            return .success(PreparedPushRequest(
+                method: "PATCH",
+                url: url,
+                headers: [
+                    "Authorization": "Bearer \(key)",
+                    "Content-Type": "application/merge-patch+json"
+                ],
+                body: body
+            ))
+
+        default:
+            return .failure(NSError(domain: "RemotePush", code: 17, userInfo: [NSLocalizedDescriptionKey: "该渠道不支持 iPhone 实时灵动岛"]))
+        }
+    }
+
+    /// Evaluates whether each enabled Live Activity channel needs an upsert or end call right now.
+    public func extractLiveIslandActions(
+        tasks: [TaskItem],
+        config: RemotePushConfig,
+        now: Date = Date()
+    ) -> [(channel: PushChannel, apiKey: String, snapshot: LiveIslandSnapshot, action: LiveActivityAction, sound: String?)] {
+        lock.lock()
+        defer { lock.unlock() }
+
+        let nowSec = now.timeIntervalSince1970
+        let snapshot = LiveIslandSnapshot.from(tasks: tasks)
+        let activeMap: [PushChannel: String] = config.enabled
+            ? Dictionary(uniqueKeysWithValues: config.activeLiveActivityTargets.map { ($0.channel, $0.entry.endpointURL) })
+            : [:]
+
+        var actions: [(PushChannel, String, LiveIslandSnapshot, LiveActivityAction, String?)] = []
+
+        // 1. If a previously active Live Activity channel was disabled by user, dismiss it cleanly
+        for (ch, track) in liveTracks where track.isLiveActive && activeMap[ch] == nil {
+            let keyToUse = track.lastAPIKey
+            var updated = track
+            updated.isLiveActive = false
+            updated.lastFullSignature = ""
+            updated.lastCountSignature = ""
+            updated.idleSince = nil
+            liveTracks[ch] = updated
+            if !keyToUse.isEmpty {
+                actions.append((ch, keyToUse, LiveIslandSnapshot(redCount: 0, yellowCount: 0, greenCount: 0), .end, "none"))
+            }
+        }
+
+        // 2. Sync each enabled Live Activity channel
+        for (ch, rawKey) in activeMap {
+            var track = liveTracks[ch] ?? LiveChannelTrack()
+            track.lastAPIKey = rawKey
+
+            if snapshot.totalCount == 0 {
+                if track.isLiveActive {
+                    if let idleStart = track.idleSince {
+                        if nowSec - idleStart >= 5.0 {
+                            track.isLiveActive = false
+                            track.lastFullSignature = ""
+                            track.lastCountSignature = ""
+                            track.lastMood = "idle"
+                            track.idleSince = nil
+                            track.lastSentAt = nowSec
+                            liveTracks[ch] = track
+                            actions.append((ch, rawKey, snapshot, .end, "none"))
+                        }
+                    } else {
+                        track.idleSince = nowSec
+                        liveTracks[ch] = track
+                    }
+                } else {
+                    liveTracks[ch] = track
+                }
+                continue
+            }
+
+            // Active tasks present (red/yellow/green > 0)
+            track.idleSince = nil
+            if track.isLiveActive && track.lastFullSignature == snapshot.fullSignature {
+                liveTracks[ch] = track
+                continue
+            }
+
+            let countsOrMoodChanged = !track.isLiveActive || track.lastCountSignature != snapshot.countSignature
+            // Throttle title-only updates to >= 8s to preserve iOS APNs budget; count/mood transitions fire immediately
+            if !countsOrMoodChanged && (nowSec - track.lastSentAt < 8.0) {
+                liveTracks[ch] = track
+                continue
+            }
+
+            let sound: String?
+            if snapshot.mood == "attention" && track.lastMood != "attention" {
+                sound = "callout"
+            } else if snapshot.mood == "done" && track.lastMood != "done" {
+                sound = "chime"
+            } else {
+                sound = "none"
+            }
+
+            track.isLiveActive = true
+            track.lastFullSignature = snapshot.fullSignature
+            track.lastCountSignature = snapshot.countSignature
+            track.lastMood = snapshot.mood
+            track.lastSentAt = nowSec
+            liveTracks[ch] = track
+            actions.append((ch, rawKey, snapshot, .upsert, sound))
+        }
+
+        return actions
+    }
+
+    public func syncLiveIsland(
+        tasks: [TaskItem],
+        config: RemotePushConfig,
+        now: Date = Date()
+    ) {
+        let actions = extractLiveIslandActions(tasks: tasks, config: config, now: now)
+        for item in actions {
+            executeLiveActivityAction(
+                channel: item.channel,
+                rawKey: item.apiKey,
+                snapshot: item.snapshot,
+                action: item.action,
+                sound: item.sound,
+                completion: nil
+            )
+        }
+    }
+
+    public func sendLiveIslandTest(
+        channel: PushChannel,
+        rawKey: String,
+        tasks: [TaskItem],
+        completion: @escaping @Sendable (PushSendResult) -> Void
+    ) {
+        let realSnap = LiveIslandSnapshot.from(tasks: tasks)
+        let testSnap = realSnap.totalCount > 0
+            ? realSnap
+            : LiveIslandSnapshot(
+                redCount: 0,
+                yellowCount: 1,
+                greenCount: 0,
+                leadAppLabel: "实时同步",
+                leadTitle: "已连通，电脑红黄绿数字将自动上岛",
+                leadSubtitle: "测试成功"
+            )
+        executeLiveActivityAction(
+            channel: channel,
+            rawKey: rawKey,
+            snapshot: testSnap,
+            action: .upsert,
+            sound: "chime"
+        ) { [weak self] result in
+            if case .success = result {
+                self?.lock.lock()
+                var track = self?.liveTracks[channel] ?? LiveChannelTrack()
+                track.isLiveActive = true
+                track.lastAPIKey = rawKey
+                track.lastFullSignature = testSnap.fullSignature
+                track.lastCountSignature = testSnap.countSignature
+                track.lastMood = testSnap.mood
+                track.lastSentAt = Date().timeIntervalSince1970
+                self?.liveTracks[channel] = track
+                self?.lock.unlock()
+            }
+            completion(result)
+        }
+    }
+
+    public func dismissLiveIsland(
+        channel: PushChannel,
+        rawKey: String,
+        completion: (@Sendable (PushSendResult) -> Void)? = nil
+    ) {
+        lock.lock()
+        var track = liveTracks[channel] ?? LiveChannelTrack()
+        track.isLiveActive = false
+        track.lastFullSignature = ""
+        track.lastCountSignature = ""
+        track.lastMood = "idle"
+        track.idleSince = nil
+        liveTracks[channel] = track
+        lock.unlock()
+
+        executeLiveActivityAction(
+            channel: channel,
+            rawKey: rawKey,
+            snapshot: LiveIslandSnapshot(redCount: 0, yellowCount: 0, greenCount: 0),
+            action: .end,
+            sound: "none",
+            completion: completion
+        )
+    }
+
+    private func executeLiveActivityAction(
+        channel: PushChannel,
+        rawKey: String,
+        snapshot: LiveIslandSnapshot,
+        action: LiveActivityAction,
+        sound: String?,
+        completion: (@Sendable (PushSendResult) -> Void)?
+    ) {
+        let preparedResult = Self.prepareLiveActivityRequest(
+            channel: channel,
+            rawKey: rawKey,
+            snapshot: snapshot,
+            action: action,
+            sound: sound
+        )
+        switch preparedResult {
+        case .failure(let err):
+            completion?(.failure(err.localizedDescription))
+        case .success(let prepared):
+            if channel == .pushward && action == .upsert {
+                let needsCreate: Bool = {
+                    lock.lock()
+                    defer { lock.unlock() }
+                    return !(liveTracks[.pushward]?.pushWardCreated ?? false)
+                }()
+                if needsCreate {
+                    ensurePushWardActivity(rawKey: rawKey) { [weak self] in
+                        self?.performLiveRequest(prepared, channel: channel, action: action, completion: completion)
+                    }
+                    return
+                }
+            }
+            performLiveRequest(prepared, channel: channel, action: action, completion: completion)
+        }
+    }
+
+    private func ensurePushWardActivity(rawKey: String, completion: @escaping @Sendable () -> Void) {
+        let key = Self.normalizeAPIKey(rawKey)
+        guard let url = URL(string: "https://api.pushward.app/activities"),
+              let body = try? JSONSerialization.data(withJSONObject: ["slug": Self.defaultLiveStreamKey, "name": "AI 灵动岛"]) else {
+            completion()
+            return
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.httpBody = body
+        req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        session.dataTask(with: req) { [weak self] _, response, _ in
+            if let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) || http.statusCode == 409 {
+                self?.lock.lock()
+                var t = self?.liveTracks[.pushward] ?? LiveChannelTrack()
+                t.pushWardCreated = true
+                self?.liveTracks[.pushward] = t
+                self?.lock.unlock()
+            }
+            completion()
+        }.resume()
+    }
+
+    private func performLiveRequest(
+        _ prepared: PreparedPushRequest,
+        channel: PushChannel,
+        action: LiveActivityAction,
+        completion: (@Sendable (PushSendResult) -> Void)?
+    ) {
+        var req = URLRequest(url: prepared.url)
+        req.httpMethod = prepared.method
+        req.httpBody = prepared.body
+        for (k, v) in prepared.headers {
+            req.setValue(v, forHTTPHeaderField: k)
+        }
+        session.dataTask(with: req) { data, response, error in
+            if let error {
+                completion?(.failure("网络错误：\(error.localizedDescription)"))
+                return
+            }
+            guard let http = response as? HTTPURLResponse else {
+                completion?(.failure("未收到有效 HTTP 响应"))
+                return
+            }
+            if action == .end && http.statusCode == 404 {
+                completion?(.success("手机灵动岛已是收起状态"))
+                return
+            }
+            guard (200...299).contains(http.statusCode) else {
+                var detail = "HTTP \(http.statusCode)"
+                if let data, let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    if let msg = (obj["message"] as? String) ?? (obj["error"] as? String), !msg.isEmpty {
+                        detail = msg
+                    }
+                }
+                if http.statusCode == 401 || http.statusCode == 403 {
+                    completion?(.failure("API Key 无效或无权限（\(detail)）"))
+                } else {
+                    completion?(.failure("\(channel.shortName) 失败：\(detail)"))
+                }
+                return
+            }
+            completion?(.success(action == .end ? "已收起手机灵动岛！" : "已同步到 iPhone 顶部灵动岛！"))
+        }.resume()
     }
 }

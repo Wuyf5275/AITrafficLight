@@ -1015,17 +1015,17 @@ html, body {
 
 .push-channel-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 5px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4.5px;
 }
 
 .push-ch-btn {
   border: 1px solid rgba(255, 255, 255, 0.11);
   background: rgba(255, 255, 255, 0.06);
   color: rgba(255, 255, 255, 0.74);
-  font-size: 9.6px;
+  font-size: 9.0px;
   font-weight: 600;
-  padding: 5.5px 5px;
+  padding: 5px 3px;
   border-radius: 7px;
   white-space: nowrap;
   overflow: hidden;
@@ -1034,7 +1034,7 @@ html, body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 3px;
 }
 
 .push-ch-dot {

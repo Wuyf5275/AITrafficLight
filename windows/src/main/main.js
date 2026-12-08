@@ -23,7 +23,7 @@ const { QwenWorkMonitor } = require('../core/qwenWorkMonitor');
 const { OpenCodeMonitor } = require('../core/openCodeMonitor');
 const { ClineMonitor } = require('../core/clineMonitor');
 const { LocalUsageMonitor, formatTokens } = require('../core/localUsageMonitor');
-const { RemotePushNotifier, PUSH_CHANNELS, sanitizePushConfig, getActiveTargets } = require('../core/remotePushNotifier');
+const { RemotePushNotifier, PUSH_CHANNELS, sanitizePushConfig, getActiveTargets, isLiveActivityChannel } = require('../core/remotePushNotifier');
 const { ClaudeHookManager } = require('../core/claudeHookManager');
 const { StateStore } = require('../core/stateStore');
 const { jumpToTask } = require('../core/appJumper');
@@ -619,10 +619,11 @@ async function refreshNow(forceUsage = false) {
       try {
         idleSec = powerMonitor.getSystemIdleTime();
       } catch {}
-      const pending = remotePushNotifier.extractMessagesToPush(reconciled, pushCfg, idleSec);
+      const pending = remotePushNotifier.extractMessagesToPush(reconciled, pushCfg, idleSec, now);
       for (const msg of pending) {
         remotePushNotifier.sendAll(pushCfg, msg).catch(() => {});
       }
+      remotePushNotifier.syncLiveIsland(reconciled, pushCfg, now).catch(() => {});
     }
 
     await evaluateForegroundAndAutoRead(now);
@@ -1260,11 +1261,17 @@ function registerIPC() {
     if (remotePushNotifier && !prev.enabled && next.enabled) {
       remotePushNotifier.resetTracking();
     }
+    if (remotePushNotifier && !runtime.previewMoodOverride) {
+      remotePushNotifier.syncLiveIsland(runtime.tasks, next, new Date()).catch(() => {});
+    }
     pushStateToRenderer();
   });
 
   ipcMain.handle('island:send-test-push', async (_ev, rawCfg) => {
     const cfg = sanitizePushConfig(rawCfg || prefsStore.getAll().remotePush);
+    if (isLiveActivityChannel(cfg.channel)) {
+      return remotePushNotifier.sendLiveIslandTest(cfg.channel, cfg.endpointURL, getEffectiveTasks());
+    }
     const msg = {
       event: 'test',
       app: 'system',
@@ -1275,6 +1282,14 @@ function registerIPC() {
       timestamp: Date.now() / 1000,
     };
     return remotePushNotifier.send(cfg, msg);
+  });
+
+  ipcMain.handle('island:dismiss-live-island', async (_ev, rawCfg) => {
+    const cfg = sanitizePushConfig(rawCfg || prefsStore.getAll().remotePush);
+    if (!isLiveActivityChannel(cfg.channel)) {
+      return { ok: false, message: '当前渠道不是实时灵动岛渠道' };
+    }
+    return remotePushNotifier.dismissLiveIsland(cfg.channel, cfg.endpointURL);
   });
 
   ipcMain.handle('island:read-clipboard', () => {
