@@ -61,6 +61,17 @@ enum IslandMetrics {
         let height = notchClearance + baseChrome + listHeight + errorBannerHeight
         return CGSize(width: width, height: height)
     }
+
+    /// Fixed maximum stage height for zero-resize persistent NSPanel canvas (covers Push Settings popover + error banner + shadow).
+    @MainActor
+    static func maxStageHeight(for coordinator: MonitorCoordinator) -> CGFloat {
+        let notchClearance: CGFloat = coordinator.isNotchActive ? max(38, coordinator.notchHeight) : 10
+        let baseChrome: CGFloat = 212
+        let maxListOrPopover: CGFloat = 266
+        let errorBannerHeight: CGFloat = 36
+        let topPad: CGFloat = coordinator.isFusedToTop ? 0 : 8
+        return notchClearance + baseChrome + maxListOrPopover + errorBannerHeight + expandedBottomPad + topPad + 10
+    }
 }
 
 struct DynamicIslandView: View {
@@ -72,14 +83,19 @@ struct DynamicIslandView: View {
     let onClose: () -> Void
     var staticTime: Double? = nil
 
-    @State private var isHoveringIsland = false
     @State private var draftDisabledApps: Set<AIApp> = []
     @State private var draftPushConfig: RemotePushConfig = RemotePushConfig()
 
     private var islandSize: CGSize {
-        coordinator.isDrawerOpen
-            ? IslandMetrics.expandedIslandSize(for: coordinator)
-            : IslandMetrics.compactIslandSize(for: coordinator)
+        if coordinator.isDrawerOpen {
+            return IslandMetrics.expandedIslandSize(for: coordinator)
+        }
+        let base = IslandMetrics.compactIslandSize(for: coordinator)
+        if coordinator.isHoverAnticipating && coordinator.hoverToExpand {
+            // 0ms Apple Dynamic Island "magnetic wake" liquid stretch on cursor touch
+            return CGSize(width: base.width + 6, height: base.height + 2)
+        }
+        return base
     }
 
     private var islandShape: NotchIslandShape {
@@ -95,27 +111,28 @@ struct DynamicIslandView: View {
         let mood = coordinator.activeMood
         let fused = coordinator.isFusedToTop
         let expanded = coordinator.isDrawerOpen
+        let anticipating = !expanded && coordinator.isHoverAnticipating && coordinator.hoverToExpand
 
         ZStack(alignment: .top) {
             // Apple Frosted Glass (Liquid Glass + real macOS Vibrancy blur)
             appleFrostedGlassSurface(mood: mood, fused: fused, expanded: expanded)
                 .clipShape(islandShape)
                 .overlay(
-                    // Crisp Apple glass specular rim border
+                    // Crisp Apple glass specular rim border (brightens at 0ms on magnetic hover wake)
                     islandShape
                         .stroke(
                             LinearGradient(
                                 colors: [
-                                    fused ? Color.white.opacity(expanded ? 0.14 : 0.10) : Color.white.opacity(expanded ? 0.44 : 0.46),
-                                    Color.white.opacity(expanded ? 0.16 : 0.14),
+                                    fused ? Color.white.opacity(expanded ? 0.14 : (anticipating ? 0.24 : 0.10)) : Color.white.opacity(expanded ? 0.44 : (anticipating ? 0.62 : 0.46)),
+                                    Color.white.opacity(expanded ? 0.16 : (anticipating ? 0.28 : 0.14)),
                                     mood == .idle
-                                        ? Color.white.opacity(expanded ? 0.28 : 0.22)
-                                        : mood.accentColor.opacity(expanded ? 0.46 : 0.48)
+                                        ? Color.white.opacity(expanded ? 0.28 : (anticipating ? 0.44 : 0.22))
+                                        : mood.accentColor.opacity(expanded ? 0.46 : (anticipating ? 0.72 : 0.48))
                                 ],
                                 startPoint: .top,
                                 endPoint: .bottom
                             ),
-                            lineWidth: expanded ? 1.15 : 1.0
+                            lineWidth: expanded ? 1.15 : (anticipating ? 1.25 : 1.0)
                         )
                         .clipShape(islandShape)
                 )
@@ -123,7 +140,12 @@ struct DynamicIslandView: View {
             // Foreground content
             if expanded {
                 expandedContent
-                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+                    .transition(
+                        .asymmetric(
+                            insertion: .opacity.combined(with: .scale(scale: 0.97, anchor: .top)),
+                            removal: .opacity
+                        )
+                    )
                     .overlay(alignment: .bottomTrailing) {
                         if coordinator.isPlatformPickerOpen {
                             ZStack(alignment: .bottomTrailing) {
@@ -190,20 +212,22 @@ struct DynamicIslandView: View {
         )
         .contentShape(islandShape)
         .padding(.top, fused ? 0 : 8)
-        .animation(.spring(response: 0.36, dampingFraction: 0.80), value: coordinator.isDrawerOpen)
-        .animation(.spring(response: 0.30, dampingFraction: 0.82), value: coordinator.theme)
-        .animation(.spring(response: 0.30, dampingFraction: 0.84), value: coordinator.selectedFilter)
-        .animation(.spring(response: 0.32, dampingFraction: 0.84), value: coordinator.effectiveTasks.count)
-        .animation(.spring(response: 0.32, dampingFraction: 0.84), value: coordinator.filteredTasks.count)
-        .animation(.spring(response: 0.26, dampingFraction: 0.86), value: coordinator.isPlatformPickerOpen)
-        .animation(.spring(response: 0.26, dampingFraction: 0.86), value: coordinator.isUsagePopoverOpen)
-        .animation(.spring(response: 0.26, dampingFraction: 0.86), value: coordinator.isPushSettingsOpen)
+        .animation(
+            coordinator.isDrawerOpen
+                ? .spring(response: 0.24, dampingFraction: 0.82)
+                : .spring(response: 0.20, dampingFraction: 0.88),
+            value: coordinator.isDrawerOpen
+        )
+        .animation(.spring(response: 0.14, dampingFraction: 0.78), value: coordinator.isHoverAnticipating)
+        .animation(.spring(response: 0.24, dampingFraction: 0.84), value: coordinator.theme)
+        .animation(.spring(response: 0.24, dampingFraction: 0.85), value: coordinator.selectedFilter)
+        .animation(.spring(response: 0.25, dampingFraction: 0.85), value: coordinator.effectiveTasks.count)
+        .animation(.spring(response: 0.25, dampingFraction: 0.85), value: coordinator.filteredTasks.count)
+        .animation(.spring(response: 0.22, dampingFraction: 0.86), value: coordinator.isPlatformPickerOpen)
+        .animation(.spring(response: 0.22, dampingFraction: 0.86), value: coordinator.isUsagePopoverOpen)
+        .animation(.spring(response: 0.22, dampingFraction: 0.86), value: coordinator.isPushSettingsOpen)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .preferredColorScheme(.dark)
-        .onHover { hovering in
-            isHoveringIsland = hovering
-            onHoverChanged(hovering)
-        }
         .onChange(of: coordinator.isDrawerOpen) { _, open in
             if !open {
                 coordinator.isPlatformPickerOpen = false

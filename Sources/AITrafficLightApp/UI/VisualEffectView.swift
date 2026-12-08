@@ -28,10 +28,20 @@ struct VisualEffectView: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
-        nsView.material = material
-        nsView.blendingMode = blendingMode
-        nsView.isEmphasized = emphasized
-        nsView.state = .active
-        nsView.appearance = NSAppearance(named: .darkAqua)
+        if nsView.material != material {
+            nsView.material = material
+        }
+        if nsView.blendingMode != blendingMode {
+            nsView.blendingMode = blendingMode
+        }
+        if nsView.isEmphasized != emphasized {
+            nsView.isEmphasized = emphasized
+        }
+        if nsView.state != .active {
+            nsView.state = .active
+        }
+        if nsView.appearance?.name != .darkAqua {
+            nsView.appearance = NSAppearance(named: .darkAqua)
+        }
     }
 }

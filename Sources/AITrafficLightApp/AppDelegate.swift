@@ -1,6 +1,7 @@
 import AITrafficLightCore
 import AppKit
 import Combine
+import QuartzCore
 import SwiftUI
 
 @MainActor
@@ -10,10 +11,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var perimeterOverlayPanel: PerimeterOverlayPanel!
     private var statusItem: NSStatusItem!
     private var globalClickMonitor: Any?
+    private var globalMouseMonitor: Any?
+    private var localMouseMonitor: Any?
     private var cancellables = Set<AnyCancellable>()
 
     private var isPinnedOpen = false
     private var isTransitioningDrawer = false
+    private var isPointerInIslandZone = false
+    private var pendingFastSweepUpgrade = false
+    private var lastMouseSamplePoint: NSPoint?
+    private var lastMouseSampleTime: TimeInterval = 0
+    private var smoothedMouseSpeed: CGFloat = 0
+    private var lastCollapseStartedAt: TimeInterval = 0
     private var floatingAnchorTopCenter: NSPoint?
     private var hoverOpenWorkItem: DispatchWorkItem?
     private var hoverCloseWorkItem: DispatchWorkItem?
@@ -41,16 +50,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         observeWorkspaceChanges()
 
         applyPanelLayout(immediate: true)
+        installMouseTrackingMonitors()
         coordinator.start()
         coordinator.handleFrontmostAppChanged()
         islandPanel.orderFrontRegardless()
         syncPerimeterOverlay(display: true)
+        refreshPointerHitTest()
+
+        // Background pre-warm of all 5 theme avatar sprites so the very first hover expand has 0ms disk I/O hitch
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.35) {
+            CompanionSpriteStore.prewarmAvatars()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         coordinator.stop()
         if let globalClickMonitor {
             NSEvent.removeMonitor(globalClickMonitor)
+        }
+        if let globalMouseMonitor {
+            NSEvent.removeMonitor(globalMouseMonitor)
+        }
+        if let localMouseMonitor {
+            NSEvent.removeMonitor(localMouseMonitor)
         }
     }
 
@@ -96,7 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func setupIslandPanel() {
-        let initialFrame = compactPanelFrame()
+        let initialFrame = usesPersistentStage ? persistentStageFrame() : compactPanelFrame()
         islandPanel = DynamicIslandPanel(contentRect: initialFrame)
 
         let islandView = DynamicIslandView(
@@ -104,8 +126,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             onTapExpand: { [weak self] filter in
                 self?.handleTapExpand(filter: filter)
             },
-            onHoverChanged: { [weak self] hovering in
-                self?.handleHoverChanged(hovering)
+            onHoverChanged: { _ in
+                // Driven directly by native 120Hz HID mouse tracking in AppDelegate for zero-lag response
             },
             onCycleDockMode: { [weak self] in
                 self?.cycleDockModeAction()
@@ -540,6 +562,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if self.islandPanel.isVisible {
                     self.islandPanel.orderFrontRegardless()
                     self.syncPerimeterOverlay(display: false)
+                    self.refreshPointerHitTest()
                 }
             }
             .store(in: &cancellables)
@@ -621,6 +644,237 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return NSRect(origin: clampedOrigin, size: NSSize(width: panelW, height: panelH))
     }
 
+    private var usesPersistentStage: Bool {
+        coordinator.isFusedToTop
+    }
+
+    /// Pre-sized transparent stage canvas for `.notch` and `.topIsland` modes.
+    /// Eliminates main-thread WindowServer `setFrame` & `NSVisualEffectView` backing-store reallocations
+    /// on hover expand/collapse so morphs run purely on CoreAnimation / ProMotion 120Hz.
+    private func persistentStageFrame() -> NSRect {
+        let stageW = IslandMetrics.expandedFusedWidth + IslandMetrics.expandedHorizontalPad * 2
+        let stageH = IslandMetrics.maxStageHeight(for: coordinator)
+
+        if coordinator.isNotchActive,
+           let screen = findNotchScreen(),
+           let auxLeft = screen.auxiliaryTopLeftArea,
+           let auxRight = screen.auxiliaryTopRightArea {
+            let notchCenterX = (auxLeft.maxX + auxRight.minX) * 0.5
+            let x = round(notchCenterX - stageW * 0.5)
+            let y = screen.frame.maxY - stageH
+            return NSRect(x: x, y: y, width: stageW, height: stageH)
+        }
+
+        if let screen = targetScreen() {
+            let x = round(screen.frame.midX - stageW * 0.5)
+            let y = screen.frame.maxY - stageH
+            return NSRect(x: x, y: y, width: stageW, height: stageH)
+        }
+
+        return NSRect(x: 400, y: 300, width: stageW, height: stageH)
+    }
+
+    /// Exact screen-space rect of the currently visible island body inside `islandPanel`.
+    private func visibleIslandScreenRect() -> NSRect {
+        guard islandPanel != nil else { return .zero }
+        let panelFrame = islandPanel.frame
+        let size = coordinator.isDrawerOpen
+            ? IslandMetrics.expandedIslandSize(for: coordinator)
+            : IslandMetrics.compactIslandSize(for: coordinator)
+        let topPad: CGFloat = coordinator.isFusedToTop ? 0 : 8
+        let x = panelFrame.midX - size.width * 0.5
+        let maxY = panelFrame.maxY - topPad
+        let minY = maxY - size.height
+        return NSRect(x: x, y: minY, width: size.width, height: size.height)
+    }
+
+    private func compactHitRect() -> NSRect {
+        let base = visibleIslandScreenRect()
+        let topExtension: CGFloat = coordinator.isFusedToTop ? 10 : 3
+        // Keep bottom tightly clipped (-1pt) so browser tabs sitting below the menu bar are never stolen
+        return NSRect(
+            x: base.minX - 3,
+            y: base.minY - 1,
+            width: base.width + 6,
+            height: base.height + 1 + topExtension
+        )
+    }
+
+    private func expandedHysteresisRect() -> NSRect {
+        let base = visibleIslandScreenRect()
+        return NSRect(
+            x: base.minX - 14,
+            y: base.minY - 14,
+            width: base.width + 28,
+            height: base.height + 14 + 10
+        )
+    }
+
+    private func installMouseTrackingMonitors() {
+        if globalMouseMonitor == nil {
+            globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.handlePointerMoved(at: NSEvent.mouseLocation)
+                }
+            }
+        }
+        if localMouseMonitor == nil {
+            localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] event in
+                MainActor.assumeIsolated {
+                    self?.handlePointerMoved(at: NSEvent.mouseLocation)
+                }
+                return event
+            }
+        }
+    }
+
+    private func refreshPointerHitTest() {
+        guard islandPanel != nil, islandPanel.isVisible else { return }
+        let point = NSEvent.mouseLocation
+        updatePanelMouseCapture(at: point)
+    }
+
+    private func updatePanelMouseCapture(at point: NSPoint) {
+        guard islandPanel != nil else { return }
+        if !usesPersistentStage {
+            if islandPanel.ignoresMouseEvents {
+                islandPanel.ignoresMouseEvents = false
+            }
+            return
+        }
+        let captureRect: NSRect = coordinator.isDrawerOpen
+            ? visibleIslandScreenRect().insetBy(dx: -2, dy: -2)
+            : compactHitRect()
+        let shouldIgnore = !captureRect.contains(point)
+        if islandPanel.ignoresMouseEvents != shouldIgnore {
+            islandPanel.ignoresMouseEvents = shouldIgnore
+        }
+    }
+
+    /// Apple-grade velocity-aware HID pointer intent detector (0% CPU when mouse is stationary).
+    /// - 0ms instant magnetic-wake visual cue on entry
+    /// - 45ms near-instant open when stopping / hitting Fitts's Law top screen wall
+    /// - 130ms fast-pass guard when sweeping rapidly across the menu bar (>620 pt/s), auto-accelerating if cursor brakes
+    /// - 0ms interruptible mid-collapse spring reversal on re-entry
+    private func handlePointerMoved(at point: NSPoint) {
+        guard islandPanel != nil, islandPanel.isVisible else { return }
+
+        // Keep dynamic click-through accurate at native mouse polling rate (120Hz–240Hz)
+        updatePanelMouseCapture(at: point)
+
+        // Update exponentially smoothed pointer velocity (pt/s)
+        let now = CACurrentMediaTime()
+        if let prev = lastMouseSamplePoint {
+            let dt = now - lastMouseSampleTime
+            if dt > 0.16 {
+                smoothedMouseSpeed = 0
+            } else if dt >= 0.002 {
+                let dist = hypot(point.x - prev.x, point.y - prev.y)
+                let instant = dist / CGFloat(dt)
+                smoothedMouseSpeed = instant * 0.65 + smoothedMouseSpeed * 0.35
+            }
+        }
+        lastMouseSamplePoint = point
+        lastMouseSampleTime = now
+
+        let activeZone = coordinator.isDrawerOpen ? expandedHysteresisRect() : compactHitRect()
+        let isInside = activeZone.contains(point)
+        let wasInside = isPointerInIslandZone
+        isPointerInIslandZone = isInside
+
+        if isInside {
+            hoverCloseWorkItem?.cancel()
+            hoverCloseWorkItem = nil
+
+            guard coordinator.hoverToExpand, !coordinator.isDrawerOpen else { return }
+
+            // 0ms immediate tactile anticipation cue ("magnetic wake")
+            if !coordinator.isHoverAnticipating {
+                coordinator.isHoverAnticipating = true
+            }
+
+            // Interruptible mid-collapse re-entry: spring straight back open immediately (0ms)
+            if now - lastCollapseStartedAt < 0.35 {
+                hoverOpenWorkItem?.cancel()
+                hoverOpenWorkItem = nil
+                pendingFastSweepUpgrade = false
+                openIsland(pinned: false)
+                return
+            }
+
+            let atTopWall = coordinator.isFusedToTop && point.y >= (islandPanel.frame.maxY - 2.0)
+
+            // If cursor entered fast (130ms guard) and then braked to a stop inside the island, accelerate immediately!
+            if hoverOpenWorkItem != nil && pendingFastSweepUpgrade && (atTopWall || smoothedMouseSpeed < 190) {
+                pendingFastSweepUpgrade = false
+                scheduleHoverOpen(delay: 0.030)
+                return
+            }
+
+            if !wasInside || hoverOpenWorkItem == nil {
+                if atTopWall || smoothedMouseSpeed < 260 {
+                    pendingFastSweepUpgrade = false
+                    scheduleHoverOpen(delay: 0.045)
+                } else if smoothedMouseSpeed < 620 {
+                    pendingFastSweepUpgrade = false
+                    scheduleHoverOpen(delay: 0.080)
+                } else {
+                    pendingFastSweepUpgrade = true
+                    scheduleHoverOpen(delay: 0.130)
+                }
+            }
+        } else {
+            hoverOpenWorkItem?.cancel()
+            hoverOpenWorkItem = nil
+            pendingFastSweepUpgrade = false
+
+            if coordinator.isHoverAnticipating {
+                coordinator.isHoverAnticipating = false
+            }
+
+            guard coordinator.isDrawerOpen,
+                  !isPinnedOpen,
+                  !coordinator.isPlatformPickerOpen,
+                  !coordinator.isUsagePopoverOpen,
+                  !coordinator.isPushSettingsOpen else { return }
+
+            if hoverCloseWorkItem == nil {
+                let work = DispatchWorkItem { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self,
+                              !self.isPointerInIslandZone,
+                              self.coordinator.isDrawerOpen,
+                              !self.isPinnedOpen,
+                              !self.coordinator.isPlatformPickerOpen,
+                              !self.coordinator.isUsagePopoverOpen,
+                              !self.coordinator.isPushSettingsOpen else { return }
+                        self.hoverCloseWorkItem = nil
+                        self.closeIsland()
+                    }
+                }
+                hoverCloseWorkItem = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.22, execute: work)
+            }
+        }
+    }
+
+    private func scheduleHoverOpen(delay: TimeInterval) {
+        hoverOpenWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self,
+                      self.isPointerInIslandZone,
+                      self.coordinator.hoverToExpand,
+                      !self.coordinator.isDrawerOpen else { return }
+                self.hoverOpenWorkItem = nil
+                self.pendingFastSweepUpgrade = false
+                self.openIsland(pinned: false)
+            }
+        }
+        hoverOpenWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
     private func applyPanelLayout(immediate: Bool) {
         guard islandPanel != nil else { return }
         if !immediate && isTransitioningDrawer {
@@ -632,16 +886,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         islandPanel.isDragEnabled = (coordinator.dockMode == .floating && !coordinator.isDrawerOpen)
         islandPanel.allowKeyWindow = coordinator.isDrawerOpen
 
-        let targetFrame = coordinator.isDrawerOpen ? expandedPanelFrame() : compactPanelFrame()
+        let targetFrame: NSRect = usesPersistentStage
+            ? persistentStageFrame()
+            : (coordinator.isDrawerOpen ? expandedPanelFrame() : compactPanelFrame())
+
         if immediate || abs(islandPanel.frame.width - targetFrame.width) > 0.5 || abs(islandPanel.frame.height - targetFrame.height) > 0.5 || abs(islandPanel.frame.minX - targetFrame.minX) > 0.5 || abs(islandPanel.frame.minY - targetFrame.minY) > 0.5 {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             islandPanel.setFrame(targetFrame, display: true)
+            CATransaction.commit()
         }
         syncPerimeterOverlay(display: true)
+        refreshPointerHitTest()
     }
 
     private func handleTapExpand(filter: DrawerFilter) {
         hoverOpenWorkItem?.cancel()
+        hoverOpenWorkItem = nil
         hoverCloseWorkItem?.cancel()
+        hoverCloseWorkItem = nil
+        pendingFastSweepUpgrade = false
 
         if coordinator.isDrawerOpen && isPinnedOpen && coordinator.selectedFilter == filter {
             closeIsland()
@@ -651,66 +915,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         openIsland(pinned: true)
     }
 
-    private func handleHoverChanged(_ hovering: Bool) {
-        if hovering {
-            hoverCloseWorkItem?.cancel()
-            guard coordinator.hoverToExpand, !coordinator.isDrawerOpen else { return }
-            hoverOpenWorkItem?.cancel()
-            let work = DispatchWorkItem { [weak self] in
-                Task { @MainActor [weak self] in
-                    guard let self, !self.coordinator.isDrawerOpen else { return }
-                    self.openIsland(pinned: false)
-                }
-            }
-            hoverOpenWorkItem = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.26, execute: work)
-        } else {
-            hoverOpenWorkItem?.cancel()
-            guard coordinator.isDrawerOpen,
-                  !isPinnedOpen,
-                  !coordinator.isPlatformPickerOpen,
-                  !coordinator.isUsagePopoverOpen,
-                  !coordinator.isPushSettingsOpen else { return }
-            hoverCloseWorkItem?.cancel()
-            let work = DispatchWorkItem { [weak self] in
-                Task { @MainActor [weak self] in
-                    guard let self,
-                          self.coordinator.isDrawerOpen,
-                          !self.isPinnedOpen,
-                          !self.coordinator.isPlatformPickerOpen,
-                          !self.coordinator.isUsagePopoverOpen,
-                          !self.coordinator.isPushSettingsOpen else { return }
-                    self.closeIsland()
-                }
-            }
-            hoverCloseWorkItem = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.36, execute: work)
-        }
-    }
-
     private func openIsland(pinned: Bool) {
         collapseShrinkWorkItem?.cancel()
+        collapseShrinkWorkItem = nil
+        hoverOpenWorkItem?.cancel()
+        hoverOpenWorkItem = nil
+        hoverCloseWorkItem?.cancel()
+        hoverCloseWorkItem = nil
+        pendingFastSweepUpgrade = false
+
         if pinned {
             isPinnedOpen = true
         }
 
         if !coordinator.isDrawerOpen {
-            // 1. Expand invisible window canvas first so compact island stays pixel-locked at top-center
-            isTransitioningDrawer = true
-            let targetFrame = expandedPanelFrame()
-            islandPanel.level = coordinator.isFusedToTop ? notchScreenLevel : .floating
-            islandPanel.isDragEnabled = false
-            islandPanel.allowKeyWindow = true
-            islandPanel.setFrame(targetFrame, display: false)
-            islandPanel.orderFrontRegardless()
-            syncPerimeterOverlay(display: false)
+            if usesPersistentStage {
+                // Zero-resize 120Hz path: canvas is already pre-sized; morph synchronously with zero frame drop!
+                islandPanel.level = notchScreenLevel
+                islandPanel.isDragEnabled = false
+                islandPanel.allowKeyWindow = true
+                islandPanel.ignoresMouseEvents = false
+                islandPanel.orderFrontRegardless()
+                coordinator.isHoverAnticipating = false
+                coordinator.isDrawerOpen = true
+                installGlobalClickMonitor()
+                syncPerimeterOverlay(display: false)
+                refreshPointerHitTest()
+            } else {
+                // Floating mode: expand window canvas synchronously without AppKit animation, commit layout, then spring
+                isTransitioningDrawer = true
+                let targetFrame = expandedPanelFrame()
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                islandPanel.level = .floating
+                islandPanel.isDragEnabled = false
+                islandPanel.allowKeyWindow = true
+                islandPanel.ignoresMouseEvents = false
+                islandPanel.setFrame(targetFrame, display: false)
+                islandPanel.contentView?.layoutSubtreeIfNeeded()
+                CATransaction.commit()
+                islandPanel.orderFrontRegardless()
+                syncPerimeterOverlay(display: false)
 
-            // 2. Trigger silky SwiftUI spring expansion on next tick
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.coordinator.isDrawerOpen = true
-                self.isTransitioningDrawer = false
-                self.installGlobalClickMonitor()
+                coordinator.isHoverAnticipating = false
+                coordinator.isDrawerOpen = true
+                isTransitioningDrawer = false
+                installGlobalClickMonitor()
             }
         } else {
             isTransitioningDrawer = false
@@ -720,12 +970,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func closeIsland() {
         hoverOpenWorkItem?.cancel()
+        hoverOpenWorkItem = nil
         hoverCloseWorkItem?.cancel()
+        hoverCloseWorkItem = nil
         collapseShrinkWorkItem?.cancel()
+        collapseShrinkWorkItem = nil
+        pendingFastSweepUpgrade = false
         isPinnedOpen = false
+        coordinator.isHoverAnticipating = false
 
         guard coordinator.isDrawerOpen else { return }
-        isTransitioningDrawer = true
+        lastCollapseStartedAt = CACurrentMediaTime()
         coordinator.isPlatformPickerOpen = false
         coordinator.isUsagePopoverOpen = false
         coordinator.isPushSettingsOpen = false
@@ -736,31 +991,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.globalClickMonitor = nil
         }
 
-        // Wait for spring collapse to finish before shrinking the NSPanel back to compact bounds
-        let shrink = DispatchWorkItem { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.isTransitioningDrawer = false
-                guard !self.coordinator.isDrawerOpen else { return }
-                self.islandPanel.allowKeyWindow = false
-                self.islandPanel.isDragEnabled = (self.coordinator.dockMode == .floating)
-                self.islandPanel.setFrame(self.compactPanelFrame(), display: true)
-                self.syncPerimeterOverlay(display: true)
+        if usesPersistentStage {
+            // Zero-resize collapse: immediately restore click-through outside compact pill while spring smoothly tucks in
+            islandPanel.allowKeyWindow = false
+            isTransitioningDrawer = false
+            refreshPointerHitTest()
+        } else {
+            // Floating mode: wait for brisk 0.24s spring collapse to finish before shrinking NSPanel
+            isTransitioningDrawer = true
+            let shrink = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.isTransitioningDrawer = false
+                    guard !self.coordinator.isDrawerOpen else { return }
+                    self.islandPanel.allowKeyWindow = false
+                    self.islandPanel.isDragEnabled = (self.coordinator.dockMode == .floating)
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    self.islandPanel.setFrame(self.compactPanelFrame(), display: true)
+                    CATransaction.commit()
+                    self.syncPerimeterOverlay(display: true)
+                }
             }
+            collapseShrinkWorkItem = shrink
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.24, execute: shrink)
         }
-        collapseShrinkWorkItem = shrink
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.36, execute: shrink)
     }
 
     private func installGlobalClickMonitor() {
         if globalClickMonitor != nil { return }
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self, self.coordinator.isDrawerOpen else { return }
                 // Keep drawer open while configuring push settings so user can click DingTalk/Bark/Browser to copy Webhook URLs
                 if self.coordinator.isPushSettingsOpen { return }
                 let mouse = NSEvent.mouseLocation
-                if !self.islandPanel.frame.contains(mouse) {
+                if !self.visibleIslandScreenRect().insetBy(dx: -4, dy: -4).contains(mouse) {
                     self.closeIsland()
                 }
             }

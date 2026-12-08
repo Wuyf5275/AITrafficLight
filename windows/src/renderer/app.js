@@ -296,8 +296,52 @@
     dragCandidate = null;
   }
 
+  // Velocity-aware hover intent state (Apple-style 0ms magnetic wake + fast-sweep guard)
+  let lastPointerSample = null;
+  let smoothedPointerSpeed = 0;
+  let pendingFastSweepUpgrade = false;
+  let lastCollapseAtMs = 0;
+
+  function samplePointerSpeed(clientX, clientY) {
+    const now = performance.now();
+    if (lastPointerSample) {
+      const dt = (now - lastPointerSample.t) / 1000;
+      if (dt > 0.16) {
+        smoothedPointerSpeed = 0;
+      } else if (dt >= 0.002) {
+        const dist = Math.hypot(clientX - lastPointerSample.x, clientY - lastPointerSample.y);
+        const instant = dist / dt;
+        smoothedPointerSpeed = instant * 0.65 + smoothedPointerSpeed * 0.35;
+      }
+    }
+    lastPointerSample = { x: clientX, y: clientY, t: now };
+    return smoothedPointerSpeed;
+  }
+
+  function scheduleHoverOpen(delayMs) {
+    clearTimeout(hoverOpenTimer);
+    hoverOpenTimer = setTimeout(() => {
+      hoverOpenTimer = null;
+      pendingFastSweepUpgrade = false;
+      if (!state.isDrawerOpen && !dragCandidate && !didDragMove) {
+        shellEl.classList.remove('hover-wake');
+        isPinnedOpen = false;
+        api.setDrawerOpen(true);
+      }
+    }, delayMs);
+  }
+
   window.addEventListener('mousemove', (e) => {
+    const speed = samplePointerSpeed(e.clientX, e.clientY);
     updateHitTest(e.clientX, e.clientY);
+    // If cursor entered fast (130ms fast-pass guard) and then braked inside the island, accelerate open immediately
+    if (pendingFastSweepUpgrade && hoverOpenTimer && !state.isDrawerOpen && !dragCandidate && !didDragMove) {
+      const atTopEdge = normalizedDockMode() === 'topEdge' && e.clientY <= 2;
+      if (atTopEdge || speed < 190) {
+        pendingFastSweepUpgrade = false;
+        scheduleHoverOpen(30);
+      }
+    }
   });
 
   shellEl.addEventListener('pointerdown', (e) => {
@@ -348,30 +392,52 @@
     }
   });
 
-  shellEl.addEventListener('mouseenter', () => {
+  shellEl.addEventListener('mouseenter', (e) => {
     clearTimeout(hoverCloseTimer);
     hoverCloseTimer = null;
     if (state.hoverToExpand && !state.isDrawerOpen && !dragCandidate && !didDragMove) {
-      clearTimeout(hoverOpenTimer);
-      hoverOpenTimer = setTimeout(() => {
-        if (!state.isDrawerOpen && !dragCandidate && !didDragMove) {
-          isPinnedOpen = false;
-          api.setDrawerOpen(true);
-        }
-      }, 240);
+      // 0ms immediate visual magnetic wake cue
+      shellEl.classList.add('hover-wake');
+
+      // Interruptible mid-collapse re-entry: reverse open immediately (0ms)
+      if (Date.now() - lastCollapseAtMs < 320) {
+        clearTimeout(hoverOpenTimer);
+        hoverOpenTimer = null;
+        pendingFastSweepUpgrade = false;
+        shellEl.classList.remove('hover-wake');
+        isPinnedOpen = false;
+        api.setDrawerOpen(true);
+        return;
+      }
+
+      const atTopEdge = normalizedDockMode() === 'topEdge' && e && e.clientY <= 2;
+      if (atTopEdge || smoothedPointerSpeed < 260) {
+        pendingFastSweepUpgrade = false;
+        scheduleHoverOpen(45);
+      } else if (smoothedPointerSpeed < 620) {
+        pendingFastSweepUpgrade = false;
+        scheduleHoverOpen(80);
+      } else {
+        pendingFastSweepUpgrade = true;
+        scheduleHoverOpen(130);
+      }
     }
   });
 
   shellEl.addEventListener('mouseleave', () => {
     clearTimeout(hoverOpenTimer);
     hoverOpenTimer = null;
+    pendingFastSweepUpgrade = false;
+    shellEl.classList.remove('hover-wake');
     if (state.isDrawerOpen && !isPinnedOpen && !isPlatformPickerOpen && !isDockPickerOpen && !isUsagePopoverOpen && !isPushSettingsOpen) {
       clearTimeout(hoverCloseTimer);
       hoverCloseTimer = setTimeout(() => {
+        hoverCloseTimer = null;
         if (state.isDrawerOpen && !isPinnedOpen && !isPlatformPickerOpen && !isDockPickerOpen && !isUsagePopoverOpen && !isPushSettingsOpen) {
+          lastCollapseAtMs = Date.now();
           api.setDrawerOpen(false);
         }
-      }, 340);
+      }, 220);
     }
   });
 

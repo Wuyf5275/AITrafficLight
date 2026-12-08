@@ -141,9 +141,14 @@ struct WhalePerimeterOverlayView: View {
     @State private var lastPokeTime: TimeInterval = 0
 
     private var islandSize: CGSize {
-        coordinator.isDrawerOpen
-            ? IslandMetrics.expandedIslandSize(for: coordinator)
-            : IslandMetrics.compactIslandSize(for: coordinator)
+        if coordinator.isDrawerOpen {
+            return IslandMetrics.expandedIslandSize(for: coordinator)
+        }
+        let base = IslandMetrics.compactIslandSize(for: coordinator)
+        if coordinator.isHoverAnticipating && coordinator.hoverToExpand {
+            return CGSize(width: base.width + 6, height: base.height + 2)
+        }
+        return base
     }
 
     private var topEar: CGFloat {
@@ -176,10 +181,16 @@ struct WhalePerimeterOverlayView: View {
                     lastPokeTime: lastPokeTime,
                     staticTime: staticTime
                 )
-                .animation(.spring(response: 0.36, dampingFraction: 0.80), value: coordinator.isDrawerOpen)
-                .animation(.spring(response: 0.30, dampingFraction: 0.84), value: coordinator.selectedFilter)
-                .animation(.spring(response: 0.32, dampingFraction: 0.84), value: coordinator.effectiveTasks.count)
-                .animation(.spring(response: 0.32, dampingFraction: 0.84), value: coordinator.filteredTasks.count)
+                .animation(
+                    coordinator.isDrawerOpen
+                        ? .spring(response: 0.24, dampingFraction: 0.82)
+                        : .spring(response: 0.20, dampingFraction: 0.88),
+                    value: coordinator.isDrawerOpen
+                )
+                .animation(.spring(response: 0.14, dampingFraction: 0.78), value: coordinator.isHoverAnticipating)
+                .animation(.spring(response: 0.24, dampingFraction: 0.85), value: coordinator.selectedFilter)
+                .animation(.spring(response: 0.25, dampingFraction: 0.85), value: coordinator.effectiveTasks.count)
+                .animation(.spring(response: 0.25, dampingFraction: 0.85), value: coordinator.filteredTasks.count)
             } else {
                 Color.clear
             }

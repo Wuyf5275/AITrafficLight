@@ -49,6 +49,14 @@ enum CompanionSpriteStore {
         }
     }
 
+    /// Pre-loads all 5 skin sprite sets on a background queue after launch so the very first
+    /// hover expansion renders theme strip avatars with 0ms main-thread disk I/O hitch.
+    static func prewarmAvatars() {
+        for theme in IslandTheme.allCases {
+            _ = avatarImage(for: theme)
+        }
+    }
+
     private static func loadActionSet(prefix: String) -> MascotActionSprites {
         let run = (1...4).compactMap { loadImage(named: "\(prefix)_run_\($0)") }
         let dance = (1...4).compactMap { loadImage(named: "\(prefix)_dance_\($0)") }

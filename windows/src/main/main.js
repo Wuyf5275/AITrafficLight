@@ -420,7 +420,7 @@ function setDrawerOpen(open, filter, pinned = false) {
       if (!runtime.isDrawerOpen) {
         applyWindowBounds(false, true);
       }
-    }, 340);
+    }, 250);
   }
 }
 
