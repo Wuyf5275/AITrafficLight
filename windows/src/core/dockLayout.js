@@ -199,6 +199,19 @@ function presetToDockPatch(presetId, workArea) {
   return { dockMode: DOCK_MODES.topEdge, topAnchorRatio: 0.5 };
 }
 
+/**
+ * Exact integer-divisor VSync stride so animation NEVER hits 3:2 pulldown judder:
+ * - Active on AC: 1:1 native VSync up to 165Hz; caps 240Hz/360Hz gaming monitors smoothly at 120 FPS (stride 2 / 3)
+ * - Battery or calm idle: exact integer divisor targeting ~60 FPS (60/75/90Hz -> 1:1, 120Hz -> 60, 144Hz -> 72, 240/360Hz -> 60)
+ */
+function computeAdaptiveFrameStride(displayHz, { isOnBattery = false, isCalmIdle = false } = {}) {
+  const hz = Math.max(60, Math.round(Number(displayHz) || 60));
+  if (isOnBattery || isCalmIdle) {
+    return Math.max(1, Math.floor(hz / 58));
+  }
+  return Math.max(1, Math.round(hz / 120));
+}
+
 module.exports = {
   COMPACT_H_WIN,
   COMPACT_SIDE_WIN,
@@ -214,4 +227,5 @@ module.exports = {
   resolveSnapFromPoint,
   getActiveDockPresetId,
   presetToDockPatch,
+  computeAdaptiveFrameStride,
 };

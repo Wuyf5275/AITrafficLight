@@ -182,6 +182,8 @@ struct CompanionRendererView: View {
     var allowExcursionHandoff: Bool = false
     var pokeNonce: Int = 0
     var isPaused: Bool = false
+    var timelineInterval: TimeInterval? = nil
+    var useCustomTimelineInterval: Bool = false
     var staticTime: Double? = nil
 
     @State private var lastPokeTime: TimeInterval = 0
@@ -194,9 +196,12 @@ struct CompanionRendererView: View {
             if let staticTime {
                 canvasView(time: staticTime, pokeAge: 99, arrivalAge: 99)
             } else {
-                // Native 120Hz ProMotion VSync lock when active (zero 50fps 3:2 pulldown judder!),
-                // and exact 60Hz VSync lock during gentle idle breathing (0.0155s never drops to 30fps on 60Hz screens)
-                TimelineView(.animation(minimumInterval: mood == .idle ? 0.0155 : nil, paused: isPaused)) { timeline in
+                // Adaptive VSync lock: 120Hz ProMotion on AC active, 60Hz on battery/Low Power/idle,
+                // 1:1 60Hz on MacBook Air, and 120Hz cap on 240Hz+ external displays.
+                let resolvedInterval = useCustomTimelineInterval
+                    ? timelineInterval
+                    : (mood == .idle ? 0.0155 : nil)
+                TimelineView(.animation(minimumInterval: resolvedInterval, paused: isPaused)) { timeline in
                     let now = timeline.date.timeIntervalSinceReferenceDate
                     let pokeAge = now - lastPokeTime
                     let arrivalAge = now - lastBoxArrivalTime

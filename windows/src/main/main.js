@@ -139,6 +139,7 @@ const runtime = {
   dragState: null,
   isScreenLocked: false,
   isSystemSuspended: false,
+  isOnBattery: false,
   hiddenByFullscreen: false,
   hasOpenPopover: false,
 };
@@ -330,6 +331,8 @@ function getEffectiveTasks() {
 function buildStatePayload() {
   const prefs = prefsStore.getAll();
   const disabledApps = Array.from(getDisabledAppSet()).sort();
+  const targetDisplay = getTargetDisplay(prefs);
+  const displayRefreshHz = Math.max(60, Math.round(Number(targetDisplay && targetDisplay.displayFrequency) || 60));
   return {
     tasks: getEffectiveTasks(),
     selectedFilter: runtime.selectedFilter,
@@ -352,6 +355,8 @@ function buildStatePayload() {
     soundAlerts: Boolean(prefs.soundAlerts),
     globalShortcutEnabled: prefs.globalShortcutEnabled !== false,
     isAnimationPaused: runtime.isScreenLocked || runtime.isSystemSuspended || runtime.hiddenByFullscreen,
+    isOnBattery: Boolean(runtime.isOnBattery),
+    displayRefreshHz,
     disabledApps,
     supportedApps: SUPPORTED_APPS,
     usageSnapshot: runtime.usageSnapshot,
@@ -1447,9 +1452,34 @@ app.whenReady().then(() => {
   createTray();
   syncGlobalShortcut();
 
-  screen.on('display-metrics-changed', () => applyWindowBounds(runtime.isDrawerOpen, true));
-  screen.on('display-added', () => applyWindowBounds(runtime.isDrawerOpen, true));
-  screen.on('display-removed', () => applyWindowBounds(runtime.isDrawerOpen, true));
+  screen.on('display-metrics-changed', () => {
+    applyWindowBounds(runtime.isDrawerOpen, true);
+    pushStateToRenderer();
+  });
+  screen.on('display-added', () => {
+    applyWindowBounds(runtime.isDrawerOpen, true);
+    pushStateToRenderer();
+  });
+  screen.on('display-removed', () => {
+    applyWindowBounds(runtime.isDrawerOpen, true);
+    pushStateToRenderer();
+  });
+
+  try {
+    runtime.isOnBattery = Boolean(powerMonitor.isOnBatteryPower());
+  } catch {
+    runtime.isOnBattery = false;
+  }
+
+  powerMonitor.on('on-battery', () => {
+    runtime.isOnBattery = true;
+    pushStateToRenderer();
+  });
+
+  powerMonitor.on('on-ac', () => {
+    runtime.isOnBattery = false;
+    pushStateToRenderer();
+  });
 
   powerMonitor.on('lock-screen', () => {
     runtime.isScreenLocked = true;

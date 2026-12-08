@@ -179,6 +179,7 @@ struct WhalePerimeterOverlayView: View {
                     theme: coordinator.theme,
                     mood: mood,
                     lastPokeTime: lastPokeTime,
+                    timelineInterval: coordinator.animationTimelineInterval(for: .working),
                     staticTime: staticTime
                 )
                 .animation(
@@ -215,6 +216,7 @@ private struct AnimatableIslandExcursionCanvas: View, Animatable {
     let theme: IslandTheme
     let mood: IslandMood
     let lastPokeTime: TimeInterval
+    let timelineInterval: TimeInterval?
     let staticTime: Double?
 
     var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<CGFloat, CGFloat>> {
@@ -237,8 +239,8 @@ private struct AnimatableIslandExcursionCanvas: View, Animatable {
             if let staticTime {
                 renderCanvas(time: staticTime, pokeAge: 99)
             } else {
-                // Native ProMotion 120Hz VSync lock (eliminates 50fps 3:2 pulldown judder during island runs!)
-                TimelineView(.animation(paused: false)) { timeline in
+                // Adaptive VSync lock: 120Hz ProMotion on AC, 60Hz on battery/Low Power, 120Hz cap on 240Hz+ external displays
+                TimelineView(.animation(minimumInterval: timelineInterval, paused: false)) { timeline in
                     let now = timeline.date.timeIntervalSinceReferenceDate
                     renderCanvas(time: now, pokeAge: now - lastPokeTime)
                 }

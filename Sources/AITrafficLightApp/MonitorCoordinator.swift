@@ -4,6 +4,7 @@ import ApplicationServices
 import Combine
 import CoreGraphics
 import Foundation
+import IOKit.ps
 
 public enum DockMode: String, Codable, CaseIterable {
     case notch
@@ -58,6 +59,8 @@ public final class MonitorCoordinator: ObservableObject {
     @Published public var hasNotchScreen: Bool = false
     @Published public var notchPhysicalWidth: CGFloat = 188
     @Published public var notchHeight: CGFloat = 34
+    @Published public var displayMaxRefreshRate: Int = 60
+    @Published public private(set) var isPowerSavingDisplay: Bool = false
     @Published public var theme: IslandTheme = .minimalCat
     @Published public var hoverToExpand: Bool = true
     @Published public var autoReadGreen: Bool = true
@@ -120,6 +123,8 @@ public final class MonitorCoordinator: ObservableObject {
     private var autoReadCheckWorkItem: DispatchWorkItem?
     private var lastUsagePollAt: Date? = nil
     private var lastBudgetWarnDayKey: String? = nil
+    private var lastPowerPollAt: Date? = nil
+    private var powerStateObserver: NSObjectProtocol? = nil
 
     private static let themeDefaultsKey = "AINotchIsland.Theme"
     private static let hoverExpandDefaultsKey = "AINotchIsland.HoverExpand"
@@ -448,12 +453,57 @@ public final class MonitorCoordinator: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.2, execute: work)
     }
 
+    /// Detects macOS Low Power Mode or unplugged battery power (IOKit.ps, 0 permissions).
+    public static func detectPowerSavingDisplay() -> Bool {
+        if ProcessInfo.processInfo.isLowPowerModeEnabled {
+            return true
+        }
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let sourceType = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() as String? else {
+            return false
+        }
+        return sourceType == (kIOPSBatteryPowerValue as String)
+    }
+
+    public func refreshPowerState() {
+        let next = Self.detectPowerSavingDisplay()
+        if next != isPowerSavingDisplay {
+            isPowerSavingDisplay = next
+        }
+        lastPowerPollAt = Date()
+    }
+
+    /// Smart adaptive VSync interval:
+    /// - 60Hz MacBook Air: always 1:1 native 60 FPS
+    /// - 120Hz MacBook Pro (AC): 120 FPS active, 60 FPS calm idle
+    /// - Battery / Low Power Mode: rock-solid 60 FPS lock (2:1 VSync on 120Hz, 0 judder)
+    /// - 240Hz/360Hz external displays: smoothly capped at 120 FPS (2:1 / 3:1 VSync)
+    public func animationTimelineInterval(for mood: IslandMood) -> TimeInterval? {
+        let maxHz = max(60, displayMaxRefreshRate)
+        if mood == .idle || isPowerSavingDisplay {
+            return maxHz <= 65 ? nil : 0.0155
+        }
+        return maxHz > 170 ? 0.0078 : nil
+    }
+
     public func start() {
         if activityToken == nil {
             activityToken = ProcessInfo.processInfo.beginActivity(
                 options: [.userInitiatedAllowingIdleSystemSleep],
                 reason: "Monitor AI desktop conversation states in real time"
             )
+        }
+        refreshPowerState()
+        if powerStateObserver == nil {
+            powerStateObserver = NotificationCenter.default.addObserver(
+                forName: .NSProcessInfoPowerStateDidChange,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.refreshPowerState()
+                }
+            }
         }
         refreshNow()
 
@@ -474,6 +524,10 @@ public final class MonitorCoordinator: ObservableObject {
         pollTimer = nil
         autoReadCheckWorkItem?.cancel()
         autoReadCheckWorkItem = nil
+        if let observer = powerStateObserver {
+            NotificationCenter.default.removeObserver(observer)
+            powerStateObserver = nil
+        }
         if let token = activityToken {
             ProcessInfo.processInfo.endActivity(token)
             activityToken = nil
@@ -481,6 +535,9 @@ public final class MonitorCoordinator: ObservableObject {
     }
 
     public func refreshNow(forceUsage: Bool = false) {
+        if lastPowerPollAt == nil || Date().timeIntervalSince(lastPowerPollAt ?? .distantPast) >= 8.0 {
+            refreshPowerState()
+        }
         if isPolling {
             pendingRefresh = true
             return

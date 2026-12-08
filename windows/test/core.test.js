@@ -1146,3 +1146,25 @@ test('iPhone Live Island sync (ActivitySmith & PushWard): real-time 🔴🟡🟢
   // 4. Key validation rejects URLs pasted into API Key field
   assert.ok(prepareLiveActivityRequest('activitysmith', 'https://activitysmith.com', buildLiveIslandSnapshot([]), 'upsert').error);
 });
+
+test('computeAdaptiveFrameStride caps 240/360Hz at 120 FPS on AC and locks ~60 FPS on battery/idle with exact integer VSync divisors', () => {
+  const { computeAdaptiveFrameStride } = require('../src/core/dockLayout');
+
+  // AC + Active: 1:1 up to 165Hz, capped at 120 FPS on 240Hz (stride 2) & 360Hz (stride 3)
+  assert.equal(computeAdaptiveFrameStride(60, { isOnBattery: false, isCalmIdle: false }), 1);
+  assert.equal(computeAdaptiveFrameStride(75, { isOnBattery: false, isCalmIdle: false }), 1);
+  assert.equal(computeAdaptiveFrameStride(90, { isOnBattery: false, isCalmIdle: false }), 1);
+  assert.equal(computeAdaptiveFrameStride(120, { isOnBattery: false, isCalmIdle: false }), 1);
+  assert.equal(computeAdaptiveFrameStride(144, { isOnBattery: false, isCalmIdle: false }), 1);
+  assert.equal(computeAdaptiveFrameStride(165, { isOnBattery: false, isCalmIdle: false }), 1);
+  assert.equal(computeAdaptiveFrameStride(240, { isOnBattery: false, isCalmIdle: false }), 2);
+  assert.equal(computeAdaptiveFrameStride(360, { isOnBattery: false, isCalmIdle: false }), 3);
+
+  // Battery or Calm Idle: steady ~60 FPS integer VSync divisors (zero 30fps drops on 60Hz!)
+  assert.equal(computeAdaptiveFrameStride(60, { isOnBattery: true, isCalmIdle: false }), 1);
+  assert.equal(computeAdaptiveFrameStride(90, { isOnBattery: true, isCalmIdle: false }), 1);
+  assert.equal(computeAdaptiveFrameStride(120, { isOnBattery: true, isCalmIdle: false }), 2);
+  assert.equal(computeAdaptiveFrameStride(144, { isOnBattery: true, isCalmIdle: false }), 2);
+  assert.equal(computeAdaptiveFrameStride(240, { isOnBattery: true, isCalmIdle: false }), 4);
+  assert.equal(computeAdaptiveFrameStride(360, { isOnBattery: false, isCalmIdle: true }), 6);
+});

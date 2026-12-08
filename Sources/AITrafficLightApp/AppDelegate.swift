@@ -85,10 +85,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             coordinator.hasNotchScreen = true
             coordinator.notchPhysicalWidth = max(120, auxRight.minX - auxLeft.maxX)
             coordinator.notchHeight = max(28, screen.safeAreaInsets.top)
+            coordinator.displayMaxRefreshRate = max(60, screen.maximumFramesPerSecond)
         } else {
             coordinator.hasNotchScreen = false
             coordinator.notchPhysicalWidth = 188
             coordinator.notchHeight = 32
+            let fallbackScreen = islandPanel?.screen ?? NSScreen.main ?? NSScreen.screens.first
+            coordinator.displayMaxRefreshRate = max(60, fallbackScreen?.maximumFramesPerSecond ?? 60)
         }
     }
 

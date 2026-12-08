@@ -65,6 +65,8 @@
     soundAlerts: false,
     globalShortcutEnabled: true,
     isAnimationPaused: false,
+    isOnBattery: false,
+    displayRefreshHz: 60,
     disabledApps: [],
     dailyTokenBudget: 0,
     remotePush: {
@@ -1702,6 +1704,8 @@
   });
 
   // Animation loop — pauses automatically when island is hidden / locked / fullscreen-hidden (0% CPU/GPU)
+  let rafTickCount = 0;
+
   function tick(nowMs) {
     if (!state.isIslandVisible || state.isAnimationPaused) {
       rafId = null;
@@ -1712,11 +1716,17 @@
     const t = nowMs / 1000;
     const pokeAge = t - lastPokeTime;
     const arrivalAge = t - lastArrivalTime;
-    // Native VSync lock (0ms throttle) for active moods / drawer open (60/120/144/240Hz native!),
-    // and crisp 60Hz VSync cadence (14ms never drops to 30fps on 60Hz displays) during calm idle.
+    // Exact integer-divisor VSync lock:
+    // - AC active: 1:1 VSync up to 165Hz, capped smoothly at 120 FPS on 240Hz/360Hz gaming monitors
+    // - Battery or calm idle: steady ~60 FPS integer divisor (zero 3:2 pulldown judder!)
+    const displayHz = Math.max(60, Math.round(Number(state.displayRefreshHz) || 60));
     const isCalmIdle = mood === 'idle' && !state.isDrawerOpen && pokeAge > 3 && arrivalAge > 3;
-    const minInterval = isCalmIdle ? 14 : 0;
-    if (minInterval === 0 || (nowMs - lastFrameMs >= minInterval)) {
+    const stride = (state.isOnBattery || isCalmIdle)
+      ? Math.max(1, Math.floor(displayHz / 58))
+      : Math.max(1, Math.round(displayHz / 120));
+    const shouldDraw = (rafTickCount % stride) === 0;
+    rafTickCount = (rafTickCount + 1) % 3600;
+    if (shouldDraw) {
       lastFrameMs = nowMs;
 
       const dockMode = normalizedDockMode();

@@ -344,6 +344,8 @@ struct DynamicIslandView: View {
                     allowExcursionHandoff: true,
                     pokeNonce: coordinator.pokeNonce,
                     isPaused: !coordinator.isIslandVisible,
+                    timelineInterval: coordinator.animationTimelineInterval(for: mood),
+                    useCustomTimelineInterval: true,
                     staticTime: staticTime
                 )
                 .padding(.leading, 8)
@@ -401,6 +403,8 @@ struct DynamicIslandView: View {
                     allowExcursionHandoff: true,
                     pokeNonce: coordinator.pokeNonce,
                     isPaused: !coordinator.isIslandVisible,
+                    timelineInterval: coordinator.animationTimelineInterval(for: mood),
+                    useCustomTimelineInterval: true,
                     staticTime: staticTime
                 )
                 .contentShape(Rectangle())
@@ -606,6 +610,8 @@ struct DynamicIslandView: View {
                         size: 46,
                         pokeNonce: coordinator.pokeNonce,
                         isPaused: !coordinator.isIslandVisible,
+                        timelineInterval: coordinator.animationTimelineInterval(for: mood),
+                        useCustomTimelineInterval: true,
                         staticTime: staticTime
                     )
                 }
