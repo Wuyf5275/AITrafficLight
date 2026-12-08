@@ -589,6 +589,123 @@ struct MonitorAndStateTests {
     }
 
     @Test
+    func tailFileReaderPreservesChineseUTF8AcrossMidCharBoundary() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let fileURL = tempDir.appendingPathComponent("utf8_chinese.jsonl")
+        let chineseChunk = String(repeating: "中文对话标题测试", count: 40)
+        var content = ""
+        for i in 0..<25 {
+            content += #"{"idx":\#(i),"text":"\#(chineseChunk)"}"# + "\n"
+        }
+        try content.write(to: fileURL, atomically: true, encoding: .utf8)
+
+        let reader = TailFileReader()
+        // Pick an intentionally awkward byte offset that slices mid-3-byte Chinese UTF-8 sequence
+        let (tailLines, _) = reader.readTailLines(atPath: fileURL.path, maxBytes: 1001)
+        #expect(!tailLines.isEmpty)
+        #expect(tailLines.last?.contains("中文对话标题测试") == true)
+
+        let headLines = reader.readHeadLines(atPath: fileURL.path, maxBytes: 1001)
+        #expect(!headLines.isEmpty)
+        #expect(headLines.first?.contains("中文对话标题测试") == true)
+    }
+
+    @Test
+    func claudeHookManagerRefusesToOverwriteInvalidJSON() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let settingsURL = tempDir.appendingPathComponent("settings.json")
+        let brokenJSON = "{ \"env\": broken_unquoted_value"
+        try brokenJSON.write(to: settingsURL, atomically: true, encoding: .utf8)
+
+        let manager = ClaudeHookManager(settingsURL: settingsURL, supportDirectory: tempDir.appendingPathComponent("support"))
+        var threw = false
+        do {
+            try manager.install()
+        } catch {
+            threw = true
+        }
+        #expect(threw)
+        let after = try String(contentsOf: settingsURL, encoding: .utf8)
+        #expect(after == brokenJSON)
+    }
+
+    @Test
+    func staleClaudeRunningHookExpiresToIdle() {
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        let staleHook = ClaudeHookEvent(
+            ts: now.timeIntervalSince1970 - 900,
+            event: "PreToolUse",
+            sessionId: "crashed-session",
+            cwd: "/tmp/proj",
+            notificationType: nil,
+            toolName: "Bash"
+        )
+        let resolved = ClaudeMonitor.statusFromHookEvent(staleHook, now: now)
+        if case .idle = resolved.status {} else {
+            Issue.record("Expected stale running hook (>600s) to expire to idle, got \(resolved.status)")
+        }
+    }
+
+    @Test
+    func stateStoreDeduplicatesDuplicateUniqueKeys() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let t0 = Date(timeIntervalSince1970: 1_900_000_000)
+        let store = StateStore(storageURL: tempDir.appendingPathComponent("state.json"), initialNow: t0)
+        let dup1 = ObservedConversation(app: .codex, conversationId: "ax:重复标题", title: "重复标题", subtitle: "", rawStatus: .running, updatedAt: t0)
+        let dup2 = ObservedConversation(app: .codex, conversationId: "ax:重复标题", title: "重复标题", subtitle: "需要输入", rawStatus: .needsInput(reason: "需要输入", stamp: t0.timeIntervalSince1970 + 1), updatedAt: t0.addingTimeInterval(1))
+        let reconciled = store.reconcile(observed: [dup1, dup2])
+        #expect(reconciled.count == 1)
+        #expect(reconciled[0].state == .red)
+    }
+
+    @Test
+    func antigravityMonitorExcludesWorkflowSubagentsWithEmptyParent() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let dbPath = tempDir.appendingPathComponent("conversation_summaries.db").path
+        var db: OpaquePointer?
+        #expect(sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK)
+        guard let db else { return }
+
+        let setupSQL = """
+        CREATE TABLE conversation_summaries (
+            conversation_id TEXT PRIMARY KEY,
+            title TEXT NOT NULL DEFAULT '',
+            preview TEXT NOT NULL DEFAULT '',
+            step_count INTEGER NOT NULL DEFAULT 0,
+            last_modified_time DATETIME NOT NULL,
+            status TEXT NOT NULL DEFAULT '',
+            agent_name TEXT NOT NULL DEFAULT '',
+            parent_conversation_id TEXT NOT NULL DEFAULT '',
+            nesting_depth INTEGER NOT NULL DEFAULT 0,
+            not_fully_idle NUMERIC NOT NULL DEFAULT 0,
+            killed NUMERIC NOT NULL DEFAULT 0,
+            last_user_input_time DATETIME NOT NULL DEFAULT ''
+        );
+        INSERT INTO conversation_summaries VALUES
+            ('main-1', 'libtv 插件', '', 10, '2026-12-06 11:24:29+00:00', 'CASCADE_RUN_STATUS_IDLE', '', '', 0, 1, 0, ''),
+            ('wf-sub-1', '', 'workflow prompt', 5, '2026-12-06 11:25:28+00:00', 'CASCADE_RUN_STATUS_RUNNING', 'self', '', 0, 1, 0, ''),
+            ('child-1', '', 'subagent', 3, '2026-12-06 11:25:30+00:00', 'CASCADE_RUN_STATUS_RUNNING', 'browser', 'main-1', 1, 1, 0, '');
+        """
+        #expect(sqlite3_exec(db, setupSQL, nil, nil, nil) == SQLITE_OK)
+        #expect(sqlite3_close(db) == SQLITE_OK)
+
+        let monitor = AntigravityMonitor(baseDirectory: tempDir)
+        let now = DateParsing.parse("2026-12-06T11:26:00Z")!
+        let observed = monitor.poll(now: now)
+        #expect(observed.count == 1)
+        #expect(observed.first?.conversationId == "main-1")
+        #expect(observed.first?.rawStatus == .running)
+    }
+
+    @Test
     func antigravityRawSummaryWaitingStepsAndSubagentBubbling() throws {
         func makeProto(field8Text: String?) -> Data {
             var data = Data([0x0A, 0x04]) // field 1, string len 4
@@ -897,5 +1014,326 @@ struct MonitorAndStateTests {
         // old-read MUST NOT resurrect as Green after its stamp was pruned!
         let afterPrune = store.reconcile(observed: [obsOld])
         #expect(afterPrune.isEmpty)
+    }
+
+    @Test
+    func newAgentPlatformClassifiersCoverCursorQwenWorkOpenCodeAndCline() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let recent = now.addingTimeInterval(-10)
+
+        // 1. Cursor
+        let curRed = CursorMonitor.classifyComposer(header: ["hasBlockingPendingActions": true], diskData: [:], updatedAt: recent, now: now)
+        if case .needsInput = curRed?.status {} else { Issue.record("Expected Cursor needsInput") }
+        let curRun = CursorMonitor.classifyComposer(header: [:], diskData: ["generatingBubbleIds": ["b1"]], updatedAt: recent, now: now)
+        #expect(curRun?.status == .running)
+        let curDone = CursorMonitor.classifyComposer(header: ["hasUnreadMessages": true], diskData: [:], updatedAt: recent, now: now)
+        if case .completed = curDone?.status {} else { Issue.record("Expected Cursor completed") }
+
+        // 2. QwenWork (千问办公)
+        let qwRed = QwenWorkMonitor.classifySession(
+            streamId: "",
+            isRunLogActive: false,
+            inlineMessagesJSON: nil,
+            latestNormalizedMessage: (role: "assistant", partsJSON: #"[{"type":"tool-AskUserQuestion","toolName":"AskUserQuestion","state":"call"}]"#, metadataJSON: "{}"),
+            updatedAt: recent,
+            now: now
+        )
+        if case .needsInput = qwRed?.status {} else { Issue.record("Expected QwenWork needsInput") }
+        let qwRun = QwenWorkMonitor.classifySession(streamId: "stream-1", isRunLogActive: false, inlineMessagesJSON: nil, latestNormalizedMessage: nil, updatedAt: recent, now: now)
+        #expect(qwRun?.status == .running)
+        let qwDone = QwenWorkMonitor.classifySession(
+            streamId: "",
+            isRunLogActive: false,
+            inlineMessagesJSON: nil,
+            latestNormalizedMessage: (role: "assistant", partsJSON: #"[{"type":"text"}]"#, metadataJSON: #"{"resultSubtype":"success"}"#),
+            updatedAt: recent,
+            now: now
+        )
+        if case .completed = qwDone?.status {} else { Issue.record("Expected QwenWork completed") }
+
+        // 3. OpenCode
+        let ocRed = OpenCodeMonitor.classifyMessage(
+            messageData: ["role": "assistant"],
+            parts: [["type": "tool", "tool": "question", "state": ["status": "running"]]],
+            updatedAt: recent,
+            now: now
+        )
+        if case .needsInput = ocRed?.status {} else { Issue.record("Expected OpenCode needsInput") }
+        let ocDone = OpenCodeMonitor.classifyMessage(
+            messageData: ["role": "assistant", "finish": "stop", "time": ["completed": recent.timeIntervalSince1970]],
+            parts: [],
+            updatedAt: recent,
+            now: now
+        )
+        if case .completed = ocDone?.status {} else { Issue.record("Expected OpenCode completed") }
+
+        // 4. Cline / Roo Code
+        let clineRed = ClineMonitor.classifyUIMessages([["type": "ask", "ask": "command", "ts": recent.timeIntervalSince1970]], fileMtime: recent.timeIntervalSince1970, now: now)
+        if case .needsInput = clineRed?.status {} else { Issue.record("Expected Cline needsInput") }
+        let clineRun = ClineMonitor.classifyUIMessages([["type": "say", "say": "text", "partial": true, "ts": recent.timeIntervalSince1970]], fileMtime: recent.timeIntervalSince1970, now: now)
+        #expect(clineRun?.status == .running)
+        let clineDone = ClineMonitor.classifyUIMessages([["type": "ask", "ask": "completion_result", "ts": recent.timeIntervalSince1970]], fileMtime: recent.timeIntervalSince1970, now: now)
+        if case .completed = clineDone?.status {} else { Issue.record("Expected Cline completed") }
+    }
+
+    @Test
+    func auditFixesForCursorNullTimestampQwenWorkDedupOpenCodeToolCallsAndClineCache() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let nowMs = Int64(now.timeIntervalSince1970 * 1000)
+
+        // 1. CursorMonitor: NULL lastUpdatedAt falls back to createdAt
+        let cursorDBPath = tempDir.appendingPathComponent("cursor_state.vscdb").path
+        var curDB: OpaquePointer?
+        #expect(sqlite3_open_v2(cursorDBPath, &curDB, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK)
+        if let curDB {
+            let sql = """
+            CREATE TABLE composerHeaders (composerId TEXT PRIMARY KEY, workspaceId TEXT, createdAt INTEGER, lastUpdatedAt INTEGER, isArchived INTEGER, isSubagent INTEGER, value TEXT);
+            CREATE TABLE cursorDiskKV (key TEXT PRIMARY KEY, value TEXT);
+            INSERT INTO composerHeaders VALUES ('c-null', 'ws', \(nowMs - 15000), NULL, 0, 0, '{"name":"Null UpdatedAt","hasUnreadMessages":true}');
+            """
+            #expect(sqlite3_exec(curDB, sql, nil, nil, nil) == SQLITE_OK)
+            sqlite3_close(curDB)
+        }
+        let cursorObs = CursorMonitor(stateDatabasePath: cursorDBPath).poll(now: now)
+        #expect(cursorObs.count == 1)
+        #expect(cursorObs.first?.conversationId == "c-null")
+        if case .completed = cursorObs.first?.rawStatus {} else {
+            Issue.record("Expected Cursor NULL lastUpdatedAt row to fall back to createdAt and classify completed")
+        }
+
+        // 2. QwenWorkMonitor: multi-sub_chats under same chat_id deduplicate to newest active sub_chat
+        let qwDBPath = tempDir.appendingPathComponent("qwen_agents.db").path
+        let nowSec = Int64(now.timeIntervalSince1970)
+        var qwDB: OpaquePointer?
+        #expect(sqlite3_open_v2(qwDBPath, &qwDB, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK)
+        if let qwDB {
+            let sql = """
+            CREATE TABLE chats (id TEXT PRIMARY KEY, name TEXT, created_at INTEGER, updated_at INTEGER, archived_at INTEGER, deleted_at INTEGER, worktree_path TEXT);
+            CREATE TABLE sub_chats (id TEXT PRIMARY KEY, chat_id TEXT, name TEXT, stream_id TEXT, messages TEXT, created_at INTEGER, updated_at INTEGER);
+            CREATE TABLE messages (id TEXT PRIMARY KEY, sub_chat_id TEXT, sequence INTEGER, role TEXT, parts TEXT, metadata TEXT, updated_at INTEGER);
+            CREATE TABLE task_run_logs (id TEXT PRIMARY KEY, chat_id TEXT, sub_chat_id TEXT, run_at INTEGER, status TEXT);
+            INSERT INTO chats VALUES ('chat-multi', '周报整理', \(nowSec - 120), \(nowSec - 5), NULL, NULL, NULL);
+            INSERT INTO sub_chats VALUES ('sc-old', 'chat-multi', 'old', '', '[]', \(nowSec - 120), \(nowSec - 50));
+            INSERT INTO messages VALUES ('m-old', 'sc-old', 1, 'assistant', '[{"type":"text","text":"done"}]', '{"resultSubtype":"success"}', \(nowSec - 50));
+            INSERT INTO sub_chats VALUES ('sc-new', 'chat-multi', 'new', 'stream-live', '[]', \(nowSec - 10), \(nowSec - 5));
+            """
+            #expect(sqlite3_exec(qwDB, sql, nil, nil, nil) == SQLITE_OK)
+            sqlite3_close(qwDB)
+        }
+        let qwObs = QwenWorkMonitor(databasePath: qwDBPath).poll(now: now)
+        #expect(qwObs.count == 1)
+        #expect(qwObs.first?.rawStatus == .running)
+
+        // 3. OpenCodeMonitor: finish == "tool-calls" stays .running (not completed)
+        let recent = now.addingTimeInterval(-8)
+        let ocToolRun = OpenCodeMonitor.classifyMessage(
+            messageData: ["role": "assistant", "finish": "tool-calls", "time": ["completed": recent.timeIntervalSince1970]],
+            parts: [],
+            updatedAt: recent,
+            now: now
+        )
+        #expect(ocToolRun?.status == .running)
+
+        // 4. ClineMonitor: caches unchanged ui_messages.json and invalidates when rewritten
+        let clineRoot = tempDir.appendingPathComponent("cline_root", isDirectory: true)
+        let taskDir = clineRoot.appendingPathComponent("tasks/2001", isDirectory: true)
+        try FileManager.default.createDirectory(at: taskDir, withIntermediateDirectories: true)
+        let uiURL = taskDir.appendingPathComponent("ui_messages.json")
+        let runningPayload = #"[{"ts":\#(nowMs - 5000),"type":"say","say":"task","text":"Cache test"},{"ts":\#(nowMs - 2000),"type":"say","say":"text","text":"Working","partial":true}]"#
+        try runningPayload.write(to: uiURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-2)], ofItemAtPath: uiURL.path)
+
+        let clineMonitor = ClineMonitor(roots: [ClineMonitor.ExtensionRoot(hostId: "code", flavorName: "Cline", rootURL: clineRoot)])
+        let firstPoll = clineMonitor.poll(now: now)
+        #expect(firstPoll.first?.rawStatus == .running)
+
+        let completedPayload = #"[{"ts":\#(nowMs - 5000),"type":"say","say":"task","text":"Cache test"},{"ts":\#(nowMs - 4000),"type":"ask","ask":"completion_result","text":"Done!"}]"#
+        try completedPayload.write(to: uiURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-4)], ofItemAtPath: uiURL.path)
+        let secondPoll = clineMonitor.poll(now: now)
+        if case .completed = secondPoll.first?.rawStatus {} else {
+            Issue.record("Expected ClineMonitor cache invalidation to detect updated completed state")
+        }
+    }
+
+    @Test
+    func localUsageMonitorAggregatesTokensAndHighContextUsage() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let now = DateParsing.parse("2026-12-07T15:00:00Z")!
+        let todayISO = "2026-12-07T14:30:00Z"
+
+        // Antigravity transcript with 82% context
+        let agyDir = tempDir.appendingPathComponent("agy", isDirectory: true)
+        let agyLogDir = agyDir.appendingPathComponent("brain/conv-1/.system_generated/logs", isDirectory: true)
+        try FileManager.default.createDirectory(at: agyLogDir, withIntermediateDirectories: true)
+        let agyLog = agyLogDir.appendingPathComponent("transcript.jsonl")
+        let agyLine = #"{"type":"PLANNER_RESPONSE","created_at":"\#(todayISO)","model":"gemini-4","input_tokens":20000,"cache_read_tokens":800000,"output_tokens":4000}"# + "\n"
+        try agyLine.write(to: agyLog, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: agyLog.path)
+
+        // Claude session with deduped message.id
+        let claudeDir = tempDir.appendingPathComponent("claude", isDirectory: true)
+        let claudeProj = claudeDir.appendingPathComponent("projects/-proj", isDirectory: true)
+        try FileManager.default.createDirectory(at: claudeProj, withIntermediateDirectories: true)
+        let claudeFile = claudeProj.appendingPathComponent("sess-1.jsonl")
+        let claudeLines = [
+            #"{"timestamp":"\#(todayISO)","message":{"id":"m1","model":"claude-sonnet","usage":{"input_tokens":1000,"output_tokens":50,"cache_read_input_tokens":150000}}}"#,
+            #"{"timestamp":"\#(todayISO)","message":{"id":"m1","model":"claude-sonnet","usage":{"input_tokens":1000,"output_tokens":200,"cache_read_input_tokens":150000}}}"#
+        ].joined(separator: "\n") + "\n"
+        try claudeLines.write(to: claudeFile, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: claudeFile.path)
+
+        let monitor = LocalUsageMonitor(
+            antigravityDir: agyDir,
+            claudeDir: claudeDir,
+            codexDir: tempDir.appendingPathComponent("no_codex", isDirectory: true),
+            workBuddyDBPath: tempDir.appendingPathComponent("no_wb.db").path,
+            qwenWorkDBPath: tempDir.appendingPathComponent("no_qw.db").path,
+            openCodeBaseDirs: [],
+            clineRoots: []
+        )
+        let snap = monitor.poll(enabledApps: [.antigravity, .claude], now: now)
+        #expect(snap.todayTotalTokens == 975_200)
+        #expect(snap.contextByTaskKey["antigravity:conv-1"]?.percent == 82)
+        #expect(snap.contextByTaskKey["claude:sess-1"]?.percent == 76)
+        #expect(snap.highContextTaskCount == 2)
+        #expect(UsageSnapshot.formatTokens(1_323_200) == "1.32M")
+    }
+
+    @Test
+    func remotePushNotifierPreparesAllChannelsAndDeduplicates() {
+        #expect(RemotePushNotifier.normalizeBarkURL("https://api.day.app/MyKey123/这里改成你自己的推送内容")?.absoluteString == "https://api.day.app/MyKey123")
+        #expect(RemotePushNotifier.normalizeBarkURL("ftp://invalid.host/k") == nil)
+
+        let msg = PushMessage(
+            event: "needs_input",
+            app: "claude",
+            appLabel: "Claude Code",
+            title: "部署脚本审批",
+            subtitle: "等待权限审批",
+            isUrgent: true,
+            timestamp: 1_796_660_000
+        )
+        let now = Date(timeIntervalSince1970: 1_796_660_000)
+
+        let dtCfg = RemotePushConfig(enabled: true, channel: .dingtalk, endpointURL: "https://oapi.dingtalk.com/robot/send?access_token=abc", secret: "SECtest")
+        if case .success(let req) = RemotePushNotifier.prepareRequest(config: dtCfg, message: msg, now: now) {
+            #expect(req.url.absoluteString.contains("sign="))
+        } else {
+            Issue.record("Expected valid DingTalk signed request")
+        }
+
+        let notifier = RemotePushNotifier()
+        let barkCfg = RemotePushConfig(enabled: true, channel: .bark, endpointURL: "https://api.day.app/Key1")
+        let t1 = TaskItem(uniqueKey: "claude:1", app: .claude, conversationId: "1", title: "T1", subtitle: "等待审批", state: .red, stateTimestamp: 100, updatedAt: now)
+        #expect(notifier.extractMessagesToPush(tasks: [t1], config: barkCfg, systemIdleSeconds: 0).isEmpty)
+        let t2 = TaskItem(uniqueKey: "codex:2", app: .codex, conversationId: "2", title: "T2", subtitle: "已完成", state: .green, stateTimestamp: 200, updatedAt: now)
+        #expect(notifier.extractMessagesToPush(tasks: [t1, t2], config: barkCfg, systemIdleSeconds: 0).count == 1)
+        #expect(notifier.extractMessagesToPush(tasks: [t1, t2], config: barkCfg, systemIdleSeconds: 0).isEmpty)
+
+        // 5-minute unhandled delay + 5-minute minimum duration for green completion
+        let delayedNotifier = RemotePushNotifier()
+        let filteredCfg = RemotePushConfig(
+            enabled: true,
+            channel: .dingtalk,
+            endpointURL: "https://oapi.dingtalk.com/robot/send?access_token=abc",
+            pendingDelaySeconds: 300,
+            minDurationForGreenSeconds: 300
+        )
+        let base = Date(timeIntervalSince1970: 1_796_670_000)
+        // Seed empty
+        #expect(delayedNotifier.extractMessagesToPush(tasks: [], config: filteredCfg, systemIdleSeconds: 0, now: base).isEmpty)
+
+        // Short task runs 30s -> completes -> suppressed permanently even after 10 min
+        let shortRun = TaskItem(uniqueKey: "claude:short", app: .claude, conversationId: "s", title: "Short", subtitle: "运行中", state: .yellow, stateTimestamp: 1, updatedAt: base)
+        #expect(delayedNotifier.extractMessagesToPush(tasks: [shortRun], config: filteredCfg, systemIdleSeconds: 0, now: base).isEmpty)
+        let shortDone = TaskItem(uniqueKey: "claude:short", app: .claude, conversationId: "s", title: "Short", subtitle: "已完成", state: .green, stateTimestamp: 30, updatedAt: base.addingTimeInterval(30))
+        #expect(delayedNotifier.extractMessagesToPush(tasks: [shortDone], config: filteredCfg, systemIdleSeconds: 0, now: base.addingTimeInterval(30)).isEmpty)
+        #expect(delayedNotifier.extractMessagesToPush(tasks: [shortDone], config: filteredCfg, systemIdleSeconds: 0, now: base.addingTimeInterval(600)).isEmpty)
+
+        // Long task runs 6 min -> completes -> waits 5 min unhandled -> pushes once
+        let longRun = TaskItem(uniqueKey: "claude:long", app: .claude, conversationId: "l", title: "Long", subtitle: "运行中", state: .yellow, stateTimestamp: 1, updatedAt: base)
+        #expect(delayedNotifier.extractMessagesToPush(tasks: [longRun], config: filteredCfg, systemIdleSeconds: 0, now: base).isEmpty)
+        let longDone = TaskItem(uniqueKey: "claude:long", app: .claude, conversationId: "l", title: "Long", subtitle: "已完成", state: .green, stateTimestamp: 360, updatedAt: base.addingTimeInterval(360))
+        #expect(delayedNotifier.extractMessagesToPush(tasks: [longDone], config: filteredCfg, systemIdleSeconds: 0, now: base.addingTimeInterval(360)).isEmpty)
+        #expect(delayedNotifier.extractMessagesToPush(tasks: [longDone], config: filteredCfg, systemIdleSeconds: 0, now: base.addingTimeInterval(600)).isEmpty)
+        let longPush = delayedNotifier.extractMessagesToPush(tasks: [longDone], config: filteredCfg, systemIdleSeconds: 0, now: base.addingTimeInterval(661))
+        #expect(longPush.count == 1)
+        #expect(longPush[0].subtitle.contains("耗时 6 分钟"))
+
+        // Red approval stuck unhandled for 5 min -> pushes even if run was short; if cleared earlier -> never pushes
+        let redTask = TaskItem(uniqueKey: "claude:red", app: .claude, conversationId: "r", title: "Red", subtitle: "待审批", state: .red, stateTimestamp: 500, updatedAt: base.addingTimeInterval(500))
+        #expect(delayedNotifier.extractMessagesToPush(tasks: [redTask], config: filteredCfg, systemIdleSeconds: 0, now: base.addingTimeInterval(500)).isEmpty)
+        #expect(delayedNotifier.extractMessagesToPush(tasks: [redTask], config: filteredCfg, systemIdleSeconds: 0, now: base.addingTimeInterval(700)).isEmpty)
+        let redPush = delayedNotifier.extractMessagesToPush(tasks: [redTask], config: filteredCfg, systemIdleSeconds: 0, now: base.addingTimeInterval(801))
+        #expect(redPush.count == 1)
+        #expect(redPush[0].subtitle.contains("已挂起 5 分钟未处理"))
+
+        // Per-channel independent toggle: Bark off, DingTalk on -> only DingTalk in activeTargets
+        var dualCfg = RemotePushConfig(
+            enabled: true,
+            channel: .dingtalk,
+            channelConfigs: [
+                PushChannel.bark.rawValue: PushChannelEntry(endpointURL: "https://api.day.app/BarkKey", enabled: false),
+                PushChannel.dingtalk.rawValue: PushChannelEntry(endpointURL: "https://oapi.dingtalk.com/robot/send?access_token=abc", enabled: true)
+            ]
+        )
+        #expect(dualCfg.activeTargets.map(\.channel) == [.dingtalk])
+        // Turn Bark on as well -> both active simultaneously
+        var barkEntry = dualCfg.entry(for: .bark)
+        barkEntry.enabled = true
+        dualCfg.setEntry(barkEntry, for: .bark)
+        #expect(dualCfg.activeTargets.map(\.channel) == [.bark, .dingtalk])
+
+        // Regression: turning both channels OFF must leave activeTargets empty (no legacy resurrection)
+        var dtEntry = dualCfg.entry(for: .dingtalk)
+        dtEntry.enabled = false
+        dualCfg.setEntry(dtEntry, for: .dingtalk)
+        barkEntry.enabled = false
+        dualCfg.setEntry(barkEntry, for: .bark)
+        #expect(dualCfg.activeTargets.isEmpty)
+
+        // ActivitySmith & PushWard iPhone Live Island real-time sync
+        let liveNotifier = RemotePushNotifier()
+        let liveCfg = RemotePushConfig(
+            enabled: true,
+            channel: .activitysmith,
+            channelConfigs: [
+                PushChannel.activitysmith.rawValue: PushChannelEntry(endpointURL: "Bearer ask_live_demo_key", enabled: true),
+                PushChannel.pushward.rawValue: PushChannelEntry(endpointURL: "hlk_live_demo_key", enabled: true)
+            ]
+        )
+        #expect(liveCfg.activeAlertTargets.isEmpty)
+        #expect(liveCfg.activeLiveActivityTargets.count == 2)
+        let workingTask = TaskItem(uniqueKey: "claude:w1", app: .claude, conversationId: "w1", title: "Live Sync", subtitle: "运行中", state: .yellow, stateTimestamp: 10, updatedAt: base)
+        let firstActions = liveNotifier.extractLiveIslandActions(tasks: [workingTask], config: liveCfg, now: base)
+        #expect(firstActions.count == 2)
+        #expect(firstActions[0].snapshot.trafficValue == "🔴0 🟡1 🟢0")
+        // Unchanged poll -> 0 actions (no APNs spam!)
+        #expect(liveNotifier.extractLiveIslandActions(tasks: [workingTask], config: liveCfg, now: base.addingTimeInterval(2)).isEmpty)
+        // Idle 0/0/0 waits 5s settle before sending .end
+        #expect(liveNotifier.extractLiveIslandActions(tasks: [], config: liveCfg, now: base.addingTimeInterval(10)).isEmpty)
+        let endActions = liveNotifier.extractLiveIslandActions(tasks: [], config: liveCfg, now: base.addingTimeInterval(16))
+        #expect(endActions.count == 2)
+        #expect(endActions.allSatisfy { $0.action == .end })
+
+        // Verify exact ActivitySmith PUT and PushWard PATCH payloads
+        if case .success(let asReq) = RemotePushNotifier.prepareLiveActivityRequest(channel: .activitysmith, rawKey: "Bearer ask_demo", snapshot: LiveIslandSnapshot(redCount: 1, yellowCount: 2, greenCount: 0, leadAppLabel: "Claude Code", leadTitle: "审批"), action: .upsert, sound: "callout") {
+            #expect(asReq.method == "PUT")
+            #expect(asReq.headers["Authorization"] == "Bearer ask_demo")
+        } else {
+            Issue.record("Expected valid ActivitySmith PUT request")
+        }
+        if case .success(let pwReq) = RemotePushNotifier.prepareLiveActivityRequest(channel: .pushward, rawKey: "hlk_demo", snapshot: LiveIslandSnapshot(redCount: 0, yellowCount: 1, greenCount: 0), action: .upsert) {
+            #expect(pwReq.method == "PATCH")
+            #expect(pwReq.headers["Content-Type"] == "application/merge-patch+json")
+        } else {
+            Issue.record("Expected valid PushWard PATCH request")
+        }
     }
 }

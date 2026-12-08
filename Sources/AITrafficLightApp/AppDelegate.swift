@@ -1,47 +1,66 @@
 import AITrafficLightCore
 import AppKit
 import Combine
+import QuartzCore
 import SwiftUI
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let coordinator = MonitorCoordinator()
-    private var capsulePanel: FloatingCapsulePanel!
-    private var drawerPanel: DrawerPanel!
+    private var islandPanel: DynamicIslandPanel!
+    private var perimeterOverlayPanel: PerimeterOverlayPanel!
     private var statusItem: NSStatusItem!
     private var globalClickMonitor: Any?
+    private var globalMouseMonitor: Any?
+    private var localMouseMonitor: Any?
     private var cancellables = Set<AnyCancellable>()
 
-    private let positionDefaultsKey = "AITrafficLight.CapsuleOrigin"
-    private let dockModeDefaultsKey = "AITrafficLight.DockMode"
-    private let launchAgentLabel = "com.aitrafficlight.app"
+    private var isPinnedOpen = false
+    private var isTransitioningDrawer = false
+    private var isPointerInIslandZone = false
+    private var pendingFastSweepUpgrade = false
+    private var lastMouseSamplePoint: NSPoint?
+    private var lastMouseSampleTime: TimeInterval = 0
+    private var smoothedMouseSpeed: CGFloat = 0
+    private var lastCollapseStartedAt: TimeInterval = 0
+    private var floatingAnchorTopCenter: NSPoint?
+    private var hoverOpenWorkItem: DispatchWorkItem?
+    private var hoverCloseWorkItem: DispatchWorkItem?
+    private var collapseShrinkWorkItem: DispatchWorkItem?
 
-    private let floatingCapsuleHeight: CGFloat = 36
-    private let notchOverlap: CGFloat = 14
-    private let drawerWidth: CGFloat = 424
+    private let positionDefaultsKey = "AINotchIsland.FloatingTopCenter"
+    private let dockModeDefaultsKey = "AINotchIsland.DockMode"
+    private let launchAgentLabel = "com.ainotchisland.app"
 
     private var notchScreenLevel: NSWindow.Level {
         NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 3)
     }
 
-    private var notchDrawerLevel: NSWindow.Level {
-        NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 2)
-    }
-
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
 
+        refreshScreenNotchMetrics()
         loadDockModePreference()
-        setupCapsulePanel()
-        setupDrawerPanel()
+        floatingAnchorTopCenter = loadSavedFloatingTopCenter() ?? defaultFloatingTopCenter()
+        setupIslandPanel()
+        setupPerimeterOverlayPanel()
         setupStatusBar()
         bindCoordinator()
         observeScreenChanges()
         observeWorkspaceChanges()
 
-        applyCapsuleLayout()
+        applyPanelLayout(immediate: true)
+        installMouseTrackingMonitors()
         coordinator.start()
-        capsulePanel.orderFrontRegardless()
+        coordinator.handleFrontmostAppChanged()
+        islandPanel.orderFrontRegardless()
+        syncPerimeterOverlay(display: true)
+        refreshPointerHitTest()
+
+        // Background pre-warm of all 5 theme avatar sprites so the very first hover expand has 0ms disk I/O hitch
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.35) {
+            CompanionSpriteStore.prewarmAvatars()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -49,16 +68,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let globalClickMonitor {
             NSEvent.removeMonitor(globalClickMonitor)
         }
+        if let globalMouseMonitor {
+            NSEvent.removeMonitor(globalMouseMonitor)
+        }
+        if let localMouseMonitor {
+            NSEvent.removeMonitor(localMouseMonitor)
+        }
+    }
+
+    // MARK: - Setup
+
+    private func refreshScreenNotchMetrics() {
+        if let screen = findNotchScreen(),
+           let auxLeft = screen.auxiliaryTopLeftArea,
+           let auxRight = screen.auxiliaryTopRightArea {
+            coordinator.hasNotchScreen = true
+            coordinator.notchPhysicalWidth = max(120, auxRight.minX - auxLeft.maxX)
+            coordinator.notchHeight = max(28, screen.safeAreaInsets.top)
+            coordinator.displayMaxRefreshRate = max(60, screen.maximumFramesPerSecond)
+        } else {
+            coordinator.hasNotchScreen = false
+            coordinator.notchPhysicalWidth = 188
+            coordinator.notchHeight = 32
+            let fallbackScreen = islandPanel?.screen ?? NSScreen.main ?? NSScreen.screens.first
+            coordinator.displayMaxRefreshRate = max(60, fallbackScreen?.maximumFramesPerSecond ?? 60)
+        }
     }
 
     private func loadDockModePreference() {
-        let notchedScreen = findNotchScreen()
-        coordinator.hasNotchScreen = (notchedScreen != nil)
         if let raw = UserDefaults.standard.string(forKey: dockModeDefaultsKey),
            let saved = DockMode(rawValue: raw) {
-            coordinator.dockMode = saved
+            if saved == .notch && !coordinator.hasNotchScreen {
+                coordinator.dockMode = .topIsland
+            } else {
+                coordinator.dockMode = saved
+            }
         } else {
-            coordinator.dockMode = (notchedScreen != nil) ? .notch : .floating
+            coordinator.dockMode = coordinator.hasNotchScreen ? .notch : .topIsland
         }
     }
 
@@ -74,48 +120,98 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func setupCapsulePanel() {
-        let rect = NSRect(origin: defaultTopLeftOrigin(), size: NSSize(width: 128, height: floatingCapsuleHeight))
-        capsulePanel = FloatingCapsulePanel(contentRect: rect)
+    private func setupIslandPanel() {
+        let initialFrame = usesPersistentStage ? persistentStageFrame() : compactPanelFrame()
+        islandPanel = DynamicIslandPanel(contentRect: initialFrame)
 
-        let capsuleView = TrafficLightCapsuleView(coordinator: coordinator) { [weak self] filter in
-            self?.handleLightTapped(filter: filter)
-        }
-        let hosting = NSHostingView(rootView: capsuleView)
-        hosting.frame = NSRect(origin: .zero, size: rect.size)
+        let islandView = DynamicIslandView(
+            coordinator: coordinator,
+            onTapExpand: { [weak self] filter in
+                self?.handleTapExpand(filter: filter)
+            },
+            onHoverChanged: { _ in
+                // Driven directly by native 120Hz HID mouse tracking in AppDelegate for zero-lag response
+            },
+            onCycleDockMode: { [weak self] in
+                self?.cycleDockModeAction()
+            },
+            onResetPosition: { [weak self] in
+                self?.resetFloatingPosition()
+            },
+            onClose: { [weak self] in
+                self?.closeIsland()
+            }
+        )
+        let hosting = NSHostingView(rootView: islandView)
+        hosting.frame = NSRect(origin: .zero, size: initialFrame.size)
         hosting.autoresizingMask = [.width, .height]
-        capsulePanel.contentView = hosting
+        islandPanel.contentView = hosting
 
-        capsulePanel.onDragMoved = { [weak self] _ in
-            guard let self, self.coordinator.isDrawerOpen else { return }
-            self.positionDrawerRelativeToCapsule()
+        islandPanel.onDragMoved = { [weak self] _ in
+            self?.syncPerimeterOverlay(display: true)
         }
-        capsulePanel.onDragEnded = { [weak self] origin in
-            self?.saveOrigin(origin)
+        islandPanel.onDragEnded = { [weak self] origin in
+            guard let self else { return }
+            let frame = self.islandPanel.frame
+            let topCenter = NSPoint(x: frame.midX, y: frame.maxY)
+            self.floatingAnchorTopCenter = topCenter
+            self.saveFloatingTopCenter(topCenter)
+            self.syncPerimeterOverlay(display: true)
+            _ = origin
+        }
+        islandPanel.onEscapePressed = { [weak self] in
+            guard let self else { return }
+            if self.coordinator.isPushSettingsOpen {
+                self.coordinator.isPushSettingsOpen = false
+            } else if self.coordinator.isUsagePopoverOpen {
+                self.coordinator.isUsagePopoverOpen = false
+            } else if self.coordinator.isPlatformPickerOpen {
+                self.coordinator.isPlatformPickerOpen = false
+            } else {
+                self.closeIsland()
+            }
         }
     }
 
-    private func setupDrawerPanel() {
-        let rect = NSRect(x: 0, y: 0, width: drawerWidth, height: 240)
-        drawerPanel = DrawerPanel(contentRect: rect)
+    private func setupPerimeterOverlayPanel() {
+        let overlayRect = perimeterOverlayFrame(for: islandPanel.frame)
+        perimeterOverlayPanel = PerimeterOverlayPanel(contentRect: overlayRect)
 
-        let drawerView = TaskDrawerView(
-            coordinator: coordinator,
-            onToggleDockMode: { [weak self] in
-                self?.toggleDockModeAction()
-            },
-            onResetPosition: { [weak self] in
-                self?.resetToTopLeft()
-            },
-            onClose: { [weak self] in
-                self?.closeDrawer()
-            }
-        )
-        let hosting = NSHostingView(rootView: drawerView)
+        let overlayView = WhalePerimeterOverlayView(coordinator: coordinator)
+        let hosting = NSHostingView(rootView: overlayView)
+        hosting.frame = NSRect(origin: .zero, size: overlayRect.size)
         hosting.autoresizingMask = [.width, .height]
-        drawerPanel.contentView = hosting
-        drawerPanel.onEscapePressed = { [weak self] in
-            self?.closeDrawer()
+        perimeterOverlayPanel.contentView = hosting
+    }
+
+    private func perimeterOverlayFrame(for baseFrame: NSRect) -> NSRect {
+        let side = IslandPerimeterMetrics.sideMargin
+        let bottom = IslandPerimeterMetrics.bottomMargin
+        return NSRect(
+            x: baseFrame.minX - side,
+            y: baseFrame.minY - bottom,
+            width: baseFrame.width + side * 2,
+            height: baseFrame.height + bottom
+        )
+    }
+
+    private func syncPerimeterOverlay(display: Bool = true) {
+        guard perimeterOverlayPanel != nil, islandPanel != nil else { return }
+        // Only mount the click-through excursion overlay during `.working` (0% GPU/CPU when idle/attention/done!).
+        // The instant `.attention` triggers, the overlay hides immediately and the pet snaps back into the left box.
+        let shouldShow = (coordinator.activeMood == .working) && islandPanel.isVisible
+        if shouldShow {
+            perimeterOverlayPanel.level = NSWindow.Level(rawValue: islandPanel.level.rawValue + 1)
+            let target = perimeterOverlayFrame(for: islandPanel.frame)
+            if abs(perimeterOverlayPanel.frame.width - target.width) > 0.5
+                || abs(perimeterOverlayPanel.frame.height - target.height) > 0.5
+                || abs(perimeterOverlayPanel.frame.minX - target.minX) > 0.5
+                || abs(perimeterOverlayPanel.frame.minY - target.minY) > 0.5 {
+                perimeterOverlayPanel.setFrame(target, display: display)
+            }
+            perimeterOverlayPanel.orderFrontRegardless()
+        } else {
+            perimeterOverlayPanel.orderOut(nil)
         }
     }
 
@@ -128,19 +224,158 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.menu = menu
     }
 
+    // MARK: - Menu Bar
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
 
-        let toggleTitle = capsulePanel.isVisible ? "隐藏桌面悬浮红绿灯" : "显示桌面悬浮红绿灯"
-        let toggleItem = NSMenuItem(title: toggleTitle, action: #selector(toggleCapsuleVisibility), keyEquivalent: "")
+        let toggleTitle = islandPanel.isVisible ? "隐藏 AI 灵动岛" : "显示 AI 灵动岛"
+        let toggleItem = NSMenuItem(title: toggleTitle, action: #selector(toggleIslandVisibility), keyEquivalent: "")
         toggleItem.target = self
         menu.addItem(toggleItem)
 
+        let expandTitle = coordinator.isDrawerOpen ? "收起灵动岛面板" : "展开灵动岛面板"
+        let expandItem = NSMenuItem(title: expandTitle, action: #selector(toggleExpandAction), keyEquivalent: "")
+        expandItem.target = self
+        menu.addItem(expandItem)
+
         menu.addItem(.separator())
 
+        // 5-skin theme submenu
+        let themeMenuItem = NSMenuItem(title: "切换皮肤：\(coordinator.theme.menuTitle)", action: nil, keyEquivalent: "")
+        let themeSubmenu = NSMenu()
+        for item in IslandTheme.allCases {
+            let entry = NSMenuItem(
+                title: coordinator.theme == item ? "✓ \(item.menuTitle)" : item.menuTitle,
+                action: #selector(selectThemeMenuAction(_:)),
+                keyEquivalent: ""
+            )
+            entry.target = self
+            entry.representedObject = item.rawValue
+            themeSubmenu.addItem(entry)
+        }
+        themeMenuItem.submenu = themeSubmenu
+        menu.addItem(themeMenuItem)
+
+        // Agent platform selection submenu (default: 全量)
+        let platformTitle = "监控平台：\(coordinator.platformSummaryLabel)"
+        let platformMenuItem = NSMenuItem(title: platformTitle, action: nil, keyEquivalent: "")
+        let platformSubmenu = NSMenu()
+
+        let allPlatformsItem = NSMenuItem(
+            title: coordinator.isAllAppsEnabled ? "✓ 全量平台（全部监控）" : "全量平台（全部监控）",
+            action: #selector(enableAllPlatformsMenuAction),
+            keyEquivalent: ""
+        )
+        allPlatformsItem.target = self
+        platformSubmenu.addItem(allPlatformsItem)
+
+        let nonePlatformsItem = NSMenuItem(
+            title: coordinator.enabledApps.isEmpty ? "✓ 全不选（暂停监控）" : "全不选（暂停监控）",
+            action: #selector(disableAllPlatformsMenuAction),
+            keyEquivalent: ""
+        )
+        nonePlatformsItem.target = self
+        platformSubmenu.addItem(nonePlatformsItem)
+        platformSubmenu.addItem(.separator())
+
+        for app in AIApp.allCases {
+            let enabled = coordinator.isAppEnabled(app)
+            let entry = NSMenuItem(
+                title: enabled ? "✓ \(app.selectorTitle)" : app.selectorTitle,
+                action: #selector(togglePlatformMenuAction(_:)),
+                keyEquivalent: ""
+            )
+            entry.target = self
+            entry.representedObject = app.rawValue
+            platformSubmenu.addItem(entry)
+        }
+        platformMenuItem.submenu = platformSubmenu
+        menu.addItem(platformMenuItem)
+
+        // Local usage & daily budget alert submenu
+        let todayFormatted = UsageSnapshot.formatTokens(coordinator.usageSnapshot.todayTotalTokens)
+        let budgetSummary: String
+        if coordinator.dailyTokenBudget > 0, let ratio = coordinator.budgetUsageRatio {
+            let pct = Int(round(ratio * 100.0))
+            budgetSummary = "今日用量：\(todayFormatted)（预算 \(pct)%）"
+        } else {
+            budgetSummary = "今日用量：\(todayFormatted)"
+        }
+        let usageMenuItem = NSMenuItem(title: budgetSummary, action: nil, keyEquivalent: "")
+        let usageSubmenu = NSMenu()
+        let budgetPresets: [(Int, String)] = [
+            (0, "关闭每日预算提醒（仅统计）"),
+            (5_000_000, "每日提醒阈值：5M tokens"),
+            (10_000_000, "每日提醒阈值：10M tokens"),
+            (20_000_000, "每日提醒阈值：20M tokens"),
+            (50_000_000, "每日提醒阈值：50M tokens")
+        ]
+        for (limit, label) in budgetPresets {
+            let entry = NSMenuItem(
+                title: coordinator.dailyTokenBudget == limit ? "✓ \(label)" : label,
+                action: #selector(selectDailyBudgetMenuAction(_:)),
+                keyEquivalent: ""
+            )
+            entry.target = self
+            entry.tag = limit
+            usageSubmenu.addItem(entry)
+        }
+        usageMenuItem.submenu = usageSubmenu
+        menu.addItem(usageMenuItem)
+
+        let activeTargetNames = coordinator.pushConfig.activeTargets.map { $0.channel.shortName }
+        let pushTitle = coordinator.pushConfig.enabled && !activeTargetNames.isEmpty
+            ? "手机/手表推送：已开启（\(activeTargetNames.joined(separator: " + "))）"
+            : "手机/手表推送联动（Bark / 钉钉 / 飞书 / 企微）..."
+        let pushMenuItem = NSMenuItem(title: pushTitle, action: #selector(openPushSettingsMenuAction), keyEquivalent: "")
+        pushMenuItem.target = self
+        menu.addItem(pushMenuItem)
+
+        // Showcase animation preview submenu
+        let previewLabel: String
+        if let override = coordinator.previewMoodOverride {
+            previewLabel = "试看动画效果：\(override.displayName)中"
+        } else {
+            previewLabel = "试看动画效果"
+        }
+        let previewMenuItem = NSMenuItem(title: previewLabel, action: nil, keyEquivalent: "")
+        let previewSubmenu = NSMenu()
+        let realItem = NSMenuItem(
+            title: coordinator.previewMoodOverride == nil ? "✓ 真实实时监控" : "恢复真实实时监控",
+            action: #selector(selectPreviewMoodAction(_:)),
+            keyEquivalent: ""
+        )
+        realItem.target = self
+        realItem.representedObject = "real"
+        previewSubmenu.addItem(realItem)
+        previewSubmenu.addItem(.separator())
+
+        let previewMoods: [(IslandMood, String)] = [
+            (.idle, "空闲打盹"),
+            (.working, "进行中干活"),
+            (.attention, "等你拍板提醒"),
+            (.done, "已完成庆祝")
+        ]
+        for (mood, title) in previewMoods {
+            let entry = NSMenuItem(
+                title: coordinator.previewMoodOverride == mood ? "✓ \(title)" : title,
+                action: #selector(selectPreviewMoodAction(_:)),
+                keyEquivalent: ""
+            )
+            entry.target = self
+            entry.representedObject = mood.rawValue
+            previewSubmenu.addItem(entry)
+        }
+        previewMenuItem.submenu = previewSubmenu
+        menu.addItem(previewMenuItem)
+
+        menu.addItem(.separator())
+
+        // Dock mode controls
         let hasNotch = findNotchScreen() != nil
         let notchItem = NSMenuItem(
-            title: coordinator.dockMode == .notch ? "✓ 固定在刘海屏" : "固定在刘海屏",
+            title: coordinator.dockMode == .notch ? "✓ 刘海屏融合模式" : "刘海屏融合模式",
             action: #selector(selectNotchModeAction),
             keyEquivalent: ""
         )
@@ -148,17 +383,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         notchItem.isEnabled = hasNotch
         menu.addItem(notchItem)
 
+        let topIslandItem = NSMenuItem(
+            title: coordinator.dockMode == .topIsland ? "✓ 屏幕顶部灵动岛" : "屏幕顶部灵动岛",
+            action: #selector(selectTopIslandModeAction),
+            keyEquivalent: ""
+        )
+        topIslandItem.target = self
+        menu.addItem(topIslandItem)
+
         let floatingItem = NSMenuItem(
-            title: coordinator.dockMode == .floating ? "✓ 自由拖动悬浮" : "自由拖动悬浮",
+            title: coordinator.dockMode == .floating ? "✓ 自由拖动悬浮岛" : "自由拖动悬浮岛",
             action: #selector(selectFloatingModeAction),
             keyEquivalent: ""
         )
         floatingItem.target = self
         menu.addItem(floatingItem)
 
-        let resetItem = NSMenuItem(title: "重置悬浮位置到左上角", action: #selector(resetToTopLeftAction), keyEquivalent: "")
-        resetItem.target = self
-        menu.addItem(resetItem)
+        let hoverItem = NSMenuItem(
+            title: coordinator.hoverToExpand ? "✓ 鼠标滑入自动展开" : "鼠标滑入自动展开",
+            action: #selector(toggleHoverExpandAction),
+            keyEquivalent: ""
+        )
+        hoverItem.target = self
+        menu.addItem(hoverItem)
+
+        let autoReadItem = NSMenuItem(
+            title: coordinator.autoReadGreen ? "✓ 看完自动消除绿色提醒" : "看完自动消除绿色提醒",
+            action: #selector(toggleAutoReadGreenAction),
+            keyEquivalent: ""
+        )
+        autoReadItem.target = self
+        menu.addItem(autoReadItem)
+
+        if coordinator.dockMode == .floating {
+            let resetItem = NSMenuItem(title: "重置悬浮位置到顶部居中", action: #selector(resetFloatingPositionAction), keyEquivalent: "")
+            resetItem.target = self
+            menu.addItem(resetItem)
+        }
 
         menu.addItem(.separator())
 
@@ -182,7 +443,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let axTrusted = CodexAccessibilityMonitor.isTrusted()
         let axItem = NSMenuItem(
-            title: axTrusted ? "✓ 已开启 Codex 云端辅助检测" : "开启 Codex 云端辅助检测（需授权）",
+            title: axTrusted ? "✓ 已开启辅助功能（精确跳转 & 云端检测）" : "开启辅助功能（精确跳转 & 云端检测）",
             action: #selector(requestAccessibilityPermissionAction),
             keyEquivalent: ""
         )
@@ -201,21 +462,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(.separator())
 
-        let quitItem = NSMenuItem(title: "退出 AITrafficLight", action: #selector(quitAction), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: "退出 AI 灵动岛", action: #selector(quitAction), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
     }
 
+    // MARK: - Reactive Bindings
+
     private func bindCoordinator() {
         coordinator.$tasks
+            .removeDuplicates()
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 guard let self else { return }
-                self.applyCapsuleLayout()
                 self.updateStatusBarIcon()
-                if self.coordinator.isDrawerOpen {
-                    self.positionDrawerRelativeToCapsule()
-                }
+                self.applyPanelLayout(immediate: false)
+            }
+            .store(in: &cancellables)
+
+        coordinator.$previewMoodOverride
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.updateStatusBarIcon()
+                self.applyPanelLayout(immediate: false)
             }
             .store(in: &cancellables)
 
@@ -223,7 +493,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 guard let self, self.coordinator.isDrawerOpen else { return }
-                self.positionDrawerRelativeToCapsule()
+                self.applyPanelLayout(immediate: false)
+            }
+            .store(in: &cancellables)
+
+        coordinator.$isPlatformPickerOpen
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self, self.coordinator.isDrawerOpen else { return }
+                self.applyPanelLayout(immediate: false)
+            }
+            .store(in: &cancellables)
+
+        coordinator.$isUsagePopoverOpen
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self, self.coordinator.isDrawerOpen else { return }
+                self.applyPanelLayout(immediate: false)
+            }
+            .store(in: &cancellables)
+
+        coordinator.$isPushSettingsOpen
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] open in
+                guard let self, self.coordinator.isDrawerOpen else { return }
+                self.applyPanelLayout(immediate: false)
+                if open {
+                    self.islandPanel.allowKeyWindow = true
+                    NSApp.activate(ignoringOtherApps: true)
+                    self.islandPanel.makeKeyAndOrderFront(nil)
+                }
+            }
+            .store(in: &cancellables)
+
+        coordinator.$theme
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.updateStatusBarIcon()
+                self.syncPerimeterOverlay(display: true)
             }
             .store(in: &cancellables)
     }
@@ -233,11 +544,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 guard let self else { return }
-                self.coordinator.hasNotchScreen = (self.findNotchScreen() != nil)
-                self.applyCapsuleLayout()
-                if self.coordinator.isDrawerOpen {
-                    self.positionDrawerRelativeToCapsule()
+                self.refreshScreenNotchMetrics()
+                if self.coordinator.dockMode == .notch && !self.coordinator.hasNotchScreen {
+                    self.coordinator.dockMode = .topIsland
                 }
+                self.applyPanelLayout(immediate: true)
             }
             .store(in: &cancellables)
     }
@@ -249,144 +560,553 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 guard let self else { return }
+                self.coordinator.handleFrontmostAppChanged()
                 self.coordinator.refreshNow()
-                if self.capsulePanel.isVisible {
-                    self.capsulePanel.orderFrontRegardless()
+                if self.islandPanel.isVisible {
+                    self.islandPanel.orderFrontRegardless()
+                    self.syncPerimeterOverlay(display: false)
+                    self.refreshPointerHitTest()
                 }
             }
             .store(in: &cancellables)
     }
 
-    private func applyCapsuleLayout() {
-        let notchScreen = findNotchScreen()
-        coordinator.hasNotchScreen = (notchScreen != nil)
+    // MARK: - Dynamic Island Frame & Spring Choreography
 
-        if coordinator.dockMode == .notch, let screen = notchScreen, let auxRight = screen.auxiliaryTopRightArea {
-            let notchHeight = max(28, screen.safeAreaInsets.top)
-            let totalWidth = TrafficLightCapsuleView.requiredWidth(
-                isNotch: true,
-                red: coordinator.redCount,
-                yellow: coordinator.yellowCount,
-                green: coordinator.greenCount,
-                notchOverlap: notchOverlap
-            )
-            let x = auxRight.minX - notchOverlap
-            let y = screen.frame.maxY - notchHeight
+    private func targetScreen() -> NSScreen? {
+        if coordinator.isNotchActive, let notchScreen = findNotchScreen() {
+            return notchScreen
+        }
+        return islandPanel?.screen ?? NSScreen.main ?? NSScreen.screens.first
+    }
 
-            capsulePanel.level = notchScreenLevel
-            capsulePanel.hasShadow = false
-            capsulePanel.isDragEnabled = false
-            capsulePanel.setFrame(NSRect(x: x, y: y, width: totalWidth, height: notchHeight), display: true)
+    private func compactPanelFrame() -> NSRect {
+        let compact = IslandMetrics.compactIslandSize(for: coordinator)
 
-            drawerPanel.level = notchDrawerLevel
-        } else {
-            let width = TrafficLightCapsuleView.requiredWidth(
-                isNotch: false,
-                red: coordinator.redCount,
-                yellow: coordinator.yellowCount,
-                green: coordinator.greenCount
-            )
-            capsulePanel.level = .floating
-            capsulePanel.hasShadow = true
-            capsulePanel.isDragEnabled = true
+        if coordinator.isNotchActive,
+           let screen = findNotchScreen(),
+           let auxLeft = screen.auxiliaryTopLeftArea,
+           let auxRight = screen.auxiliaryTopRightArea {
+            let panelW = compact.width
+            let panelH = compact.height + 6
+            // Lock left/right wing edges directly to auxLeft.maxX and auxRight.minX with zero rounding drift
+            let x = auxLeft.maxX - IslandMetrics.notchWingWidth - IslandMetrics.topEarCompact
+            let y = screen.frame.maxY - panelH
+            _ = auxRight
+            return NSRect(x: x, y: y, width: panelW, height: panelH)
+        }
 
-            var frame = capsulePanel.frame
-            let targetOrigin: NSPoint
-            if abs(frame.size.height - floatingCapsuleHeight) > 1 || frame.origin == .zero {
-                targetOrigin = loadSavedOrigin() ?? defaultTopLeftOrigin()
-            } else {
-                targetOrigin = capsulePanel.clampOriginToScreen(frame.origin)
+        if coordinator.dockMode == .topIsland, let screen = targetScreen() {
+            let panelW = compact.width + 8
+            let panelH = compact.height + 8
+            let x = round(screen.frame.midX - panelW * 0.5)
+            let y = screen.frame.maxY - panelH
+            return NSRect(x: x, y: y, width: panelW, height: panelH)
+        }
+
+        // Free floating pill
+        let pad = IslandMetrics.floatingCompactPad
+        let panelW = compact.width + pad * 2
+        let panelH = compact.height + pad * 2
+        let topCenter = currentFloatingTopCenter()
+        let x = round(topCenter.x - panelW * 0.5)
+        let y = round(topCenter.y - panelH)
+        let clampedOrigin = clampRectOrigin(NSPoint(x: x, y: y), size: NSSize(width: panelW, height: panelH))
+        return NSRect(origin: clampedOrigin, size: NSSize(width: panelW, height: panelH))
+    }
+
+    private func expandedPanelFrame() -> NSRect {
+        let expanded = IslandMetrics.expandedIslandSize(for: coordinator)
+        let hPad = IslandMetrics.expandedHorizontalPad
+        let bPad = IslandMetrics.expandedBottomPad
+        let topPad: CGFloat = coordinator.isFusedToTop ? 0 : 8
+        let panelW = expanded.width + hPad * 2
+        let panelH = expanded.height + bPad + topPad
+
+        if coordinator.isNotchActive,
+           let screen = findNotchScreen(),
+           let auxLeft = screen.auxiliaryTopLeftArea,
+           let auxRight = screen.auxiliaryTopRightArea {
+            let notchCenterX = (auxLeft.maxX + auxRight.minX) * 0.5
+            let x = round(notchCenterX - panelW * 0.5)
+            let y = screen.frame.maxY - panelH
+            return NSRect(x: x, y: y, width: panelW, height: panelH)
+        }
+
+        if coordinator.dockMode == .topIsland, let screen = targetScreen() {
+            let x = round(screen.frame.midX - panelW * 0.5)
+            let y = screen.frame.maxY - panelH
+            return NSRect(x: x, y: y, width: panelW, height: panelH)
+        }
+
+        // Free floating expanded card anchored to pill's top-center
+        let topCenter = currentFloatingTopCenter()
+        let x = round(topCenter.x - panelW * 0.5)
+        let y = round(topCenter.y - panelH)
+        let clampedOrigin = clampRectOrigin(NSPoint(x: x, y: y), size: NSSize(width: panelW, height: panelH))
+        return NSRect(origin: clampedOrigin, size: NSSize(width: panelW, height: panelH))
+    }
+
+    private var usesPersistentStage: Bool {
+        coordinator.isFusedToTop
+    }
+
+    /// Pre-sized transparent stage canvas for `.notch` and `.topIsland` modes.
+    /// Eliminates main-thread WindowServer `setFrame` & `NSVisualEffectView` backing-store reallocations
+    /// on hover expand/collapse so morphs run purely on CoreAnimation / ProMotion 120Hz.
+    private func persistentStageFrame() -> NSRect {
+        let stageW = IslandMetrics.expandedFusedWidth + IslandMetrics.expandedHorizontalPad * 2
+        let stageH = IslandMetrics.maxStageHeight(for: coordinator)
+
+        if coordinator.isNotchActive,
+           let screen = findNotchScreen(),
+           let auxLeft = screen.auxiliaryTopLeftArea,
+           let auxRight = screen.auxiliaryTopRightArea {
+            let notchCenterX = (auxLeft.maxX + auxRight.minX) * 0.5
+            let x = round(notchCenterX - stageW * 0.5)
+            let y = screen.frame.maxY - stageH
+            return NSRect(x: x, y: y, width: stageW, height: stageH)
+        }
+
+        if let screen = targetScreen() {
+            let x = round(screen.frame.midX - stageW * 0.5)
+            let y = screen.frame.maxY - stageH
+            return NSRect(x: x, y: y, width: stageW, height: stageH)
+        }
+
+        return NSRect(x: 400, y: 300, width: stageW, height: stageH)
+    }
+
+    /// Exact screen-space rect of the currently visible island body inside `islandPanel`.
+    private func visibleIslandScreenRect() -> NSRect {
+        guard islandPanel != nil else { return .zero }
+        let panelFrame = islandPanel.frame
+        let size = coordinator.isDrawerOpen
+            ? IslandMetrics.expandedIslandSize(for: coordinator)
+            : IslandMetrics.compactIslandSize(for: coordinator)
+        let topPad: CGFloat = coordinator.isFusedToTop ? 0 : 8
+        let x = panelFrame.midX - size.width * 0.5
+        let maxY = panelFrame.maxY - topPad
+        let minY = maxY - size.height
+        return NSRect(x: x, y: minY, width: size.width, height: size.height)
+    }
+
+    private func compactHitRect() -> NSRect {
+        let base = visibleIslandScreenRect()
+        let topExtension: CGFloat = coordinator.isFusedToTop ? 10 : 3
+        // Keep bottom tightly clipped (-1pt) so browser tabs sitting below the menu bar are never stolen
+        return NSRect(
+            x: base.minX - 3,
+            y: base.minY - 1,
+            width: base.width + 6,
+            height: base.height + 1 + topExtension
+        )
+    }
+
+    private func expandedHysteresisRect() -> NSRect {
+        let base = visibleIslandScreenRect()
+        return NSRect(
+            x: base.minX - 14,
+            y: base.minY - 14,
+            width: base.width + 28,
+            height: base.height + 14 + 10
+        )
+    }
+
+    private func installMouseTrackingMonitors() {
+        if globalMouseMonitor == nil {
+            globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.handlePointerMoved(at: NSEvent.mouseLocation)
+                }
             }
-            frame = NSRect(origin: targetOrigin, size: NSSize(width: width, height: floatingCapsuleHeight))
-            capsulePanel.setFrame(frame, display: true)
-
-            drawerPanel.level = .floating
+        }
+        if localMouseMonitor == nil {
+            localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] event in
+                MainActor.assumeIsolated {
+                    self?.handlePointerMoved(at: NSEvent.mouseLocation)
+                }
+                return event
+            }
         }
     }
 
-    private func handleLightTapped(filter: DrawerFilter) {
-        if coordinator.isDrawerOpen && coordinator.selectedFilter == filter {
-            closeDrawer()
+    private func refreshPointerHitTest() {
+        guard islandPanel != nil, islandPanel.isVisible else { return }
+        let point = NSEvent.mouseLocation
+        updatePanelMouseCapture(at: point)
+    }
+
+    private func updatePanelMouseCapture(at point: NSPoint) {
+        guard islandPanel != nil else { return }
+        if !usesPersistentStage {
+            if islandPanel.ignoresMouseEvents {
+                islandPanel.ignoresMouseEvents = false
+            }
+            return
+        }
+        let captureRect: NSRect = coordinator.isDrawerOpen
+            ? visibleIslandScreenRect().insetBy(dx: -2, dy: -2)
+            : compactHitRect()
+        let shouldIgnore = !captureRect.contains(point)
+        if islandPanel.ignoresMouseEvents != shouldIgnore {
+            islandPanel.ignoresMouseEvents = shouldIgnore
+        }
+    }
+
+    /// Apple-grade velocity-aware HID pointer intent detector (0% CPU when mouse is stationary).
+    /// - 0ms instant magnetic-wake visual cue on entry
+    /// - 45ms near-instant open when stopping / hitting Fitts's Law top screen wall
+    /// - 130ms fast-pass guard when sweeping rapidly across the menu bar (>620 pt/s), auto-accelerating if cursor brakes
+    /// - 0ms interruptible mid-collapse spring reversal on re-entry
+    private func handlePointerMoved(at point: NSPoint) {
+        guard islandPanel != nil, islandPanel.isVisible else { return }
+
+        // Keep dynamic click-through accurate at native mouse polling rate (120Hz–240Hz)
+        updatePanelMouseCapture(at: point)
+
+        // Update exponentially smoothed pointer velocity (pt/s)
+        let now = CACurrentMediaTime()
+        if let prev = lastMouseSamplePoint {
+            let dt = now - lastMouseSampleTime
+            if dt > 0.16 {
+                smoothedMouseSpeed = 0
+            } else if dt >= 0.002 {
+                let dist = hypot(point.x - prev.x, point.y - prev.y)
+                let instant = dist / CGFloat(dt)
+                smoothedMouseSpeed = instant * 0.65 + smoothedMouseSpeed * 0.35
+            }
+        }
+        lastMouseSamplePoint = point
+        lastMouseSampleTime = now
+
+        let activeZone = coordinator.isDrawerOpen ? expandedHysteresisRect() : compactHitRect()
+        let isInside = activeZone.contains(point)
+        let wasInside = isPointerInIslandZone
+        isPointerInIslandZone = isInside
+
+        if isInside {
+            hoverCloseWorkItem?.cancel()
+            hoverCloseWorkItem = nil
+
+            guard coordinator.hoverToExpand, !coordinator.isDrawerOpen else { return }
+
+            // 0ms immediate tactile anticipation cue ("magnetic wake")
+            if !coordinator.isHoverAnticipating {
+                coordinator.isHoverAnticipating = true
+            }
+
+            // Interruptible mid-collapse re-entry: spring straight back open immediately (0ms)
+            if now - lastCollapseStartedAt < 0.35 {
+                hoverOpenWorkItem?.cancel()
+                hoverOpenWorkItem = nil
+                pendingFastSweepUpgrade = false
+                openIsland(pinned: false)
+                return
+            }
+
+            let atTopWall = coordinator.isFusedToTop && point.y >= (islandPanel.frame.maxY - 2.0)
+
+            // If cursor entered fast (130ms guard) and then braked to a stop inside the island, accelerate immediately!
+            if hoverOpenWorkItem != nil && pendingFastSweepUpgrade && (atTopWall || smoothedMouseSpeed < 190) {
+                pendingFastSweepUpgrade = false
+                scheduleHoverOpen(delay: 0.030)
+                return
+            }
+
+            if !wasInside || hoverOpenWorkItem == nil {
+                if atTopWall || smoothedMouseSpeed < 260 {
+                    pendingFastSweepUpgrade = false
+                    scheduleHoverOpen(delay: 0.045)
+                } else if smoothedMouseSpeed < 620 {
+                    pendingFastSweepUpgrade = false
+                    scheduleHoverOpen(delay: 0.080)
+                } else {
+                    pendingFastSweepUpgrade = true
+                    scheduleHoverOpen(delay: 0.130)
+                }
+            }
+        } else {
+            hoverOpenWorkItem?.cancel()
+            hoverOpenWorkItem = nil
+            pendingFastSweepUpgrade = false
+
+            if coordinator.isHoverAnticipating {
+                coordinator.isHoverAnticipating = false
+            }
+
+            guard coordinator.isDrawerOpen,
+                  !isPinnedOpen,
+                  !coordinator.isPlatformPickerOpen,
+                  !coordinator.isUsagePopoverOpen,
+                  !coordinator.isPushSettingsOpen else { return }
+
+            if hoverCloseWorkItem == nil {
+                let work = DispatchWorkItem { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self,
+                              !self.isPointerInIslandZone,
+                              self.coordinator.isDrawerOpen,
+                              !self.isPinnedOpen,
+                              !self.coordinator.isPlatformPickerOpen,
+                              !self.coordinator.isUsagePopoverOpen,
+                              !self.coordinator.isPushSettingsOpen else { return }
+                        self.hoverCloseWorkItem = nil
+                        self.closeIsland()
+                    }
+                }
+                hoverCloseWorkItem = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.22, execute: work)
+            }
+        }
+    }
+
+    private func scheduleHoverOpen(delay: TimeInterval) {
+        hoverOpenWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self,
+                      self.isPointerInIslandZone,
+                      self.coordinator.hoverToExpand,
+                      !self.coordinator.isDrawerOpen else { return }
+                self.hoverOpenWorkItem = nil
+                self.pendingFastSweepUpgrade = false
+                self.openIsland(pinned: false)
+            }
+        }
+        hoverOpenWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func applyPanelLayout(immediate: Bool) {
+        guard islandPanel != nil else { return }
+        if !immediate && isTransitioningDrawer {
+            return
+        }
+        refreshScreenNotchMetrics()
+
+        islandPanel.level = coordinator.isFusedToTop ? notchScreenLevel : .floating
+        islandPanel.isDragEnabled = (coordinator.dockMode == .floating && !coordinator.isDrawerOpen)
+        islandPanel.allowKeyWindow = coordinator.isDrawerOpen
+
+        let targetFrame: NSRect = usesPersistentStage
+            ? persistentStageFrame()
+            : (coordinator.isDrawerOpen ? expandedPanelFrame() : compactPanelFrame())
+
+        if immediate || abs(islandPanel.frame.width - targetFrame.width) > 0.5 || abs(islandPanel.frame.height - targetFrame.height) > 0.5 || abs(islandPanel.frame.minX - targetFrame.minX) > 0.5 || abs(islandPanel.frame.minY - targetFrame.minY) > 0.5 {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            islandPanel.setFrame(targetFrame, display: true)
+            CATransaction.commit()
+        }
+        syncPerimeterOverlay(display: true)
+        refreshPointerHitTest()
+    }
+
+    private func handleTapExpand(filter: DrawerFilter) {
+        hoverOpenWorkItem?.cancel()
+        hoverOpenWorkItem = nil
+        hoverCloseWorkItem?.cancel()
+        hoverCloseWorkItem = nil
+        pendingFastSweepUpgrade = false
+
+        if coordinator.isDrawerOpen && isPinnedOpen && coordinator.selectedFilter == filter {
+            closeIsland()
             return
         }
         coordinator.selectedFilter = filter
-        openDrawer()
+        openIsland(pinned: true)
     }
 
-    private func openDrawer() {
-        coordinator.isDrawerOpen = true
-        positionDrawerRelativeToCapsule()
-        drawerPanel.orderFrontRegardless()
-        installGlobalClickMonitor()
+    private func openIsland(pinned: Bool) {
+        collapseShrinkWorkItem?.cancel()
+        collapseShrinkWorkItem = nil
+        hoverOpenWorkItem?.cancel()
+        hoverOpenWorkItem = nil
+        hoverCloseWorkItem?.cancel()
+        hoverCloseWorkItem = nil
+        pendingFastSweepUpgrade = false
+
+        if pinned {
+            isPinnedOpen = true
+        }
+
+        if !coordinator.isDrawerOpen {
+            if usesPersistentStage {
+                // Zero-resize 120Hz path: canvas is already pre-sized; morph synchronously with zero frame drop!
+                islandPanel.level = notchScreenLevel
+                islandPanel.isDragEnabled = false
+                islandPanel.allowKeyWindow = true
+                islandPanel.ignoresMouseEvents = false
+                islandPanel.orderFrontRegardless()
+                coordinator.isHoverAnticipating = false
+                coordinator.isDrawerOpen = true
+                installGlobalClickMonitor()
+                syncPerimeterOverlay(display: false)
+                refreshPointerHitTest()
+            } else {
+                // Floating mode: expand window canvas synchronously without AppKit animation, commit layout, then spring
+                isTransitioningDrawer = true
+                let targetFrame = expandedPanelFrame()
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                islandPanel.level = .floating
+                islandPanel.isDragEnabled = false
+                islandPanel.allowKeyWindow = true
+                islandPanel.ignoresMouseEvents = false
+                islandPanel.setFrame(targetFrame, display: false)
+                islandPanel.contentView?.layoutSubtreeIfNeeded()
+                CATransaction.commit()
+                islandPanel.orderFrontRegardless()
+                syncPerimeterOverlay(display: false)
+
+                coordinator.isHoverAnticipating = false
+                coordinator.isDrawerOpen = true
+                isTransitioningDrawer = false
+                installGlobalClickMonitor()
+            }
+        } else {
+            isTransitioningDrawer = false
+            applyPanelLayout(immediate: false)
+        }
     }
 
-    private func closeDrawer() {
+    private func closeIsland() {
+        hoverOpenWorkItem?.cancel()
+        hoverOpenWorkItem = nil
+        hoverCloseWorkItem?.cancel()
+        hoverCloseWorkItem = nil
+        collapseShrinkWorkItem?.cancel()
+        collapseShrinkWorkItem = nil
+        pendingFastSweepUpgrade = false
+        isPinnedOpen = false
+        coordinator.isHoverAnticipating = false
+
+        guard coordinator.isDrawerOpen else { return }
+        lastCollapseStartedAt = CACurrentMediaTime()
+        coordinator.isPlatformPickerOpen = false
+        coordinator.isUsagePopoverOpen = false
+        coordinator.isPushSettingsOpen = false
         coordinator.isDrawerOpen = false
-        drawerPanel.orderOut(nil)
+
         if let globalClickMonitor {
             NSEvent.removeMonitor(globalClickMonitor)
             self.globalClickMonitor = nil
+        }
+
+        if usesPersistentStage {
+            // Zero-resize collapse: immediately restore click-through outside compact pill while spring smoothly tucks in
+            islandPanel.allowKeyWindow = false
+            isTransitioningDrawer = false
+            refreshPointerHitTest()
+        } else {
+            // Floating mode: wait for brisk 0.24s spring collapse to finish before shrinking NSPanel
+            isTransitioningDrawer = true
+            let shrink = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.isTransitioningDrawer = false
+                    guard !self.coordinator.isDrawerOpen else { return }
+                    self.islandPanel.allowKeyWindow = false
+                    self.islandPanel.isDragEnabled = (self.coordinator.dockMode == .floating)
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    self.islandPanel.setFrame(self.compactPanelFrame(), display: true)
+                    CATransaction.commit()
+                    self.syncPerimeterOverlay(display: true)
+                }
+            }
+            collapseShrinkWorkItem = shrink
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.24, execute: shrink)
         }
     }
 
     private func installGlobalClickMonitor() {
         if globalClickMonitor != nil { return }
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self, self.coordinator.isDrawerOpen else { return }
+                // Keep drawer open while configuring push settings so user can click DingTalk/Bark/Browser to copy Webhook URLs
+                if self.coordinator.isPushSettingsOpen { return }
                 let mouse = NSEvent.mouseLocation
-                let inCapsule = self.capsulePanel.frame.contains(mouse)
-                let inDrawer = self.drawerPanel.frame.contains(mouse)
-                if !inCapsule && !inDrawer {
-                    self.closeDrawer()
+                if !self.visibleIslandScreenRect().insetBy(dx: -4, dy: -4).contains(mouse) {
+                    self.closeIsland()
                 }
             }
         }
     }
 
-    private func positionDrawerRelativeToCapsule() {
-        let count = coordinator.filteredTasks.count
-        let desiredHeight: CGFloat
-        if count == 0 {
-            desiredHeight = 228
-        } else {
-            desiredHeight = min(460, max(196, 98 + CGFloat(count) * 62))
-        }
+    // MARK: - Floating Position Persistence
 
-        let capsuleFrame = capsulePanel.frame
-        let screen = capsulePanel.screen ?? NSScreen.main
-        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-
-        var x: CGFloat
-        if coordinator.isNotchActive, let notchScreen = findNotchScreen(),
-           let auxLeft = notchScreen.auxiliaryTopLeftArea,
-           let auxRight = notchScreen.auxiliaryTopRightArea {
-            let notchCenterX = (auxLeft.maxX + auxRight.minX) * 0.5
-            x = notchCenterX - drawerWidth * 0.5 + 36
-        } else {
-            x = capsuleFrame.minX
-        }
-
-        if x + drawerWidth > visible.maxX - 8 {
-            x = visible.maxX - drawerWidth - 8
-        }
-        if x < visible.minX + 8 {
-            x = visible.minX + 8
-        }
-
-        let gap: CGFloat = coordinator.isNotchActive ? 6 : 8
-        var y = capsuleFrame.minY - gap - desiredHeight
-        if y < visible.minY + 8 {
-            y = min(visible.maxY - desiredHeight - 8, capsuleFrame.maxY + gap)
-        }
-
-        drawerPanel.setFrame(NSRect(x: x, y: y, width: drawerWidth, height: desiredHeight), display: true)
+    private func defaultFloatingTopCenter() -> NSPoint {
+        let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        return NSPoint(x: round(visible.midX), y: visible.maxY - 6)
     }
+
+    private func currentFloatingTopCenter() -> NSPoint {
+        if let anchor = floatingAnchorTopCenter {
+            return anchor
+        }
+        let resolved = loadSavedFloatingTopCenter() ?? defaultFloatingTopCenter()
+        floatingAnchorTopCenter = resolved
+        return resolved
+    }
+
+    private func saveFloatingTopCenter(_ point: NSPoint) {
+        let dict: [String: Double] = ["x": point.x, "y": point.y]
+        UserDefaults.standard.set(dict, forKey: positionDefaultsKey)
+    }
+
+    private func loadSavedFloatingTopCenter() -> NSPoint? {
+        guard let dict = UserDefaults.standard.dictionary(forKey: positionDefaultsKey),
+              let x = dict["x"] as? Double,
+              let y = dict["y"] as? Double else {
+            return nil
+        }
+        let point = NSPoint(x: x, y: y)
+        let onAnyScreen = NSScreen.screens.contains { $0.visibleFrame.insetBy(dx: -60, dy: -60).contains(point) }
+        return onAnyScreen ? point : nil
+    }
+
+    private func clampRectOrigin(_ origin: NSPoint, size: NSSize) -> NSPoint {
+        let screen = targetScreen() ?? NSScreen.main
+        guard let visible = screen?.visibleFrame else { return origin }
+        let minX = visible.minX + 6
+        let maxX = max(minX, visible.maxX - size.width - 6)
+        let minY = visible.minY + 6
+        let maxY = max(minY, visible.maxY - size.height - 4)
+        return NSPoint(
+            x: min(max(origin.x, minX), maxX),
+            y: min(max(origin.y, minY), maxY)
+        )
+    }
+
+    private func resetFloatingPosition() {
+        let pt = defaultFloatingTopCenter()
+        floatingAnchorTopCenter = pt
+        saveFloatingTopCenter(pt)
+        coordinator.dockMode = .floating
+        saveDockMode(.floating)
+        let compact = IslandMetrics.compactIslandSize(for: coordinator)
+        let pad = IslandMetrics.floatingCompactPad
+        let panelW = compact.width + pad * 2
+        let panelH = compact.height + pad * 2
+        let frame = NSRect(x: round(pt.x - panelW * 0.5), y: round(pt.y - panelH), width: panelW, height: panelH)
+        if coordinator.isDrawerOpen {
+            applyPanelLayout(immediate: true)
+        } else {
+            islandPanel.setFrame(frame, display: true)
+            syncPerimeterOverlay(display: true)
+        }
+    }
+
+    // MARK: - Status Bar Icon
 
     private func updateStatusBarIcon() {
         guard let button = statusItem?.button else { return }
-        let image = NSImage(systemSymbolName: "trafficlight", accessibilityDescription: "AI 红绿灯")
-            ?? NSImage(systemSymbolName: "circle.grid.3x3.fill", accessibilityDescription: "AI 红绿灯")
+        let symbol = coordinator.theme.symbolName
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "AI 灵动岛")
+            ?? NSImage(systemSymbolName: "sparkles", accessibilityDescription: "AI 灵动岛")
         image?.isTemplate = true
         button.image = image
 
@@ -394,46 +1114,85 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         button.title = alertCount > 0 ? " \(alertCount)" : ""
     }
 
-    private func defaultTopLeftOrigin() -> NSPoint {
-        let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        return NSPoint(x: visible.minX + 16, y: visible.maxY - floatingCapsuleHeight - 12)
+    // MARK: - Actions
+
+    @objc private func selectDailyBudgetMenuAction(_ sender: NSMenuItem) {
+        coordinator.setDailyTokenBudget(sender.tag)
     }
 
-    private func saveOrigin(_ origin: NSPoint) {
-        let dict: [String: Double] = ["x": origin.x, "y": origin.y]
-        UserDefaults.standard.set(dict, forKey: positionDefaultsKey)
-    }
-
-    private func loadSavedOrigin() -> NSPoint? {
-        guard let dict = UserDefaults.standard.dictionary(forKey: positionDefaultsKey),
-              let x = dict["x"] as? Double,
-              let y = dict["y"] as? Double else {
-            return nil
+    @objc private func openPushSettingsMenuAction() {
+        if !islandPanel.isVisible {
+            coordinator.isIslandVisible = true
+            islandPanel.orderFrontRegardless()
+            syncPerimeterOverlay(display: true)
         }
-        let point = NSPoint(x: x, y: y)
-        let onAnyScreen = NSScreen.screens.contains { $0.visibleFrame.insetBy(dx: -40, dy: -40).contains(point) }
-        return onAnyScreen ? point : nil
-    }
-
-    private func resetToTopLeft() {
-        coordinator.dockMode = .floating
-        saveDockMode(.floating)
-        let origin = defaultTopLeftOrigin()
-        saveOrigin(origin)
-        applyCapsuleLayout()
-        capsulePanel.setFrameOrigin(origin)
-        if coordinator.isDrawerOpen {
-            positionDrawerRelativeToCapsule()
+        openIsland(pinned: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+            guard let self else { return }
+            self.coordinator.isPlatformPickerOpen = false
+            self.coordinator.isUsagePopoverOpen = false
+            self.coordinator.isPushSettingsOpen = true
         }
     }
 
-    @objc private func toggleCapsuleVisibility() {
-        if capsulePanel.isVisible {
-            closeDrawer()
-            capsulePanel.orderOut(nil)
+    @objc private func toggleIslandVisibility() {
+        if islandPanel.isVisible {
+            closeIsland()
+            islandPanel.orderOut(nil)
+            coordinator.isIslandVisible = false
+            syncPerimeterOverlay(display: false)
         } else {
-            applyCapsuleLayout()
-            capsulePanel.orderFrontRegardless()
+            coordinator.isIslandVisible = true
+            applyPanelLayout(immediate: true)
+            islandPanel.orderFrontRegardless()
+            syncPerimeterOverlay(display: true)
+        }
+    }
+
+    @objc private func toggleExpandAction() {
+        if !islandPanel.isVisible {
+            coordinator.isIslandVisible = true
+            islandPanel.orderFrontRegardless()
+            syncPerimeterOverlay(display: true)
+        }
+        if coordinator.isDrawerOpen {
+            closeIsland()
+        } else {
+            openIsland(pinned: true)
+        }
+    }
+
+    @objc private func selectThemeMenuAction(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let theme = IslandTheme(rawValue: raw) else { return }
+        coordinator.selectTheme(theme)
+    }
+
+    @objc private func enableAllPlatformsMenuAction() {
+        coordinator.enableAllApps()
+    }
+
+    @objc private func disableAllPlatformsMenuAction() {
+        coordinator.setDisabledApps(Set(AIApp.allCases))
+    }
+
+    @objc private func togglePlatformMenuAction(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let app = AIApp(rawValue: raw) else { return }
+        coordinator.toggleAppEnabled(app)
+    }
+
+    @objc private func selectPreviewMoodAction(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String else { return }
+        if raw == "real" {
+            coordinator.previewMoodOverride = nil
+        } else if let mood = IslandMood(rawValue: raw) {
+            coordinator.previewMoodOverride = mood
+            if !islandPanel.isVisible {
+                coordinator.isIslandVisible = true
+                islandPanel.orderFrontRegardless()
+                syncPerimeterOverlay(display: true)
+            }
         }
     }
 
@@ -441,34 +1200,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard findNotchScreen() != nil else { return }
         coordinator.dockMode = .notch
         saveDockMode(.notch)
-        applyCapsuleLayout()
-        if coordinator.isDrawerOpen {
-            positionDrawerRelativeToCapsule()
-        }
+        applyPanelLayout(immediate: true)
+    }
+
+    @objc private func selectTopIslandModeAction() {
+        coordinator.dockMode = .topIsland
+        saveDockMode(.topIsland)
+        applyPanelLayout(immediate: true)
     }
 
     @objc private func selectFloatingModeAction() {
         coordinator.dockMode = .floating
         saveDockMode(.floating)
-        applyCapsuleLayout()
-        if coordinator.isDrawerOpen {
-            positionDrawerRelativeToCapsule()
-        }
+        applyPanelLayout(immediate: true)
     }
 
-    private func toggleDockModeAction() {
-        if coordinator.dockMode == .notch {
-            selectFloatingModeAction()
-        } else {
-            selectNotchModeAction()
-        }
+    private func cycleDockModeAction() {
+        let modes: [DockMode] = coordinator.hasNotchScreen
+            ? [.notch, .topIsland, .floating]
+            : [.topIsland, .floating]
+        let idx = modes.firstIndex(of: coordinator.dockMode) ?? 0
+        let next = modes[(idx + 1) % modes.count]
+        coordinator.dockMode = next
+        saveDockMode(next)
+        applyPanelLayout(immediate: true)
     }
 
-    @objc private func resetToTopLeftAction() {
-        if !capsulePanel.isVisible {
-            capsulePanel.orderFrontRegardless()
+    @objc private func toggleHoverExpandAction() {
+        coordinator.setHoverToExpand(!coordinator.hoverToExpand)
+    }
+
+    @objc private func toggleAutoReadGreenAction() {
+        coordinator.setAutoReadGreen(!coordinator.autoReadGreen)
+    }
+
+    @objc private func resetFloatingPositionAction() {
+        if !islandPanel.isVisible {
+            coordinator.isIslandVisible = true
+            islandPanel.orderFrontRegardless()
         }
-        resetToTopLeft()
+        resetFloatingPosition()
     }
 
     @objc private func markAllGreenReadAction() {

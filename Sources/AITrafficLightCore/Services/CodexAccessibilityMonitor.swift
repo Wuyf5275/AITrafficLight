@@ -97,6 +97,9 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
         lock.lock()
         let isFresh = lastNonEmptySnapshotsAt.map { now.timeIntervalSince($0) <= snapshotCacheTTL } ?? false
         let cached = isFresh ? lastNonEmptySnapshots : []
+        if !isFresh {
+            lastNonEmptySnapshots.removeAll()
+        }
         lock.unlock()
         guard !cached.isEmpty else {
             return existingCodexConversations
@@ -128,7 +131,7 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
         for snap in sidebarSnapshots {
             let normTitle = Self.normalizeTitle(snap.title)
             guard !normTitle.isEmpty else { continue }
-            seenTitles.insert(normTitle)
+            guard seenTitles.insert(normTitle).inserted else { continue }
 
             if let existingIdx = indexByTitle[normTitle] {
                 let existing = merged[existingIdx]
@@ -281,11 +284,17 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
 
     @MainActor
     public static func focusSidebarConversation(titled targetTitle: String) -> Bool {
-        guard isTrusted(),
-              let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.openai.codex" }) else {
+        guard let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.openai.codex" }) else {
             return false
         }
-        let windows = resolveCandidateWindows(for: app.processIdentifier, enableManualAX: true)
+        return focusSidebarConversation(pid: app.processIdentifier, titled: targetTitle)
+    }
+
+    public static func focusSidebarConversation(pid: pid_t, titled targetTitle: String) -> Bool {
+        guard isTrusted() else {
+            return false
+        }
+        let windows = resolveCandidateWindows(for: pid, enableManualAX: true)
         guard !windows.isEmpty else {
             return false
         }
@@ -431,8 +440,8 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
         var statusLabels: [String] = []
         var visited = 0
 
-        func collect(_ el: AXUIElement) {
-            guard visited < 64, Date() < deadline else { return }
+        func collect(_ el: AXUIElement, depth: Int) {
+            guard depth <= 16, visited < 64, Date() < deadline else { return }
             visited += 1
             let role = attrString(el, kAXRoleAttribute)
             let title = attrString(el, kAXTitleAttribute)
@@ -452,11 +461,11 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
 
             for child in childrenOf(el) {
                 guard visited < 64, Date() < deadline else { break }
-                collect(child)
+                collect(child, depth: depth + 1)
             }
         }
 
-        collect(group)
+        collect(group, depth: 0)
         let cleanedTitle = titleCandidate.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanedTitle.isEmpty else { return nil }
         let status = classifySidebarLabels(statusLabels)
@@ -471,7 +480,10 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
         var titleCandidate = attrString(group, kAXTitleAttribute)
         var primaryButton: AXUIElement?
 
-        func collect(_ el: AXUIElement) {
+        var visited = 0
+        func collect(_ el: AXUIElement, depth: Int) {
+            if depth > 16 || visited > 200 || primaryButton != nil { return }
+            visited += 1
             let role = attrString(el, kAXRoleAttribute)
             let title = attrString(el, kAXTitleAttribute)
             if role == kAXButtonRole as String, !title.isEmpty, !actionButtons.contains(title) {
@@ -484,11 +496,11 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
                 return
             }
             for child in childrenOf(el) {
-                collect(child)
+                collect(child, depth: depth + 1)
             }
         }
 
-        collect(group)
+        collect(group, depth: 0)
         let cleaned = titleCandidate.trimmingCharacters(in: .whitespacesAndNewlines)
         return (cleaned.isEmpty ? nil : cleaned, primaryButton)
     }

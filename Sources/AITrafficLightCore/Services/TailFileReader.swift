@@ -6,6 +6,7 @@ public final class TailFileReader: @unchecked Sendable {
         let mtime: TimeInterval
         let size: UInt64
         let maxBytes: UInt64
+        let isHead: Bool
     }
 
     private struct CacheEntry {
@@ -74,7 +75,7 @@ public final class TailFileReader: @unchecked Sendable {
 
     private func readTailLines(atPath path: String, mtime: TimeInterval, size: UInt64, maxBytes: UInt64) -> (lines: [String], mtime: TimeInterval?) {
         let effectiveMaxBytes = min(maxBytes, max(size, 1))
-        let key = CacheKey(path: path, mtime: mtime, size: size, maxBytes: effectiveMaxBytes)
+        let key = CacheKey(path: path, mtime: mtime, size: size, maxBytes: effectiveMaxBytes, isHead: false)
 
         lock.lock()
         if var cached = cache[key] {
@@ -144,8 +145,26 @@ public final class TailFileReader: @unchecked Sendable {
         return (lines, mtime)
     }
 
-    /// Reads the first few KB of a file for title/metadata fallback if needed.
+    /// Reads the first few KB of a file for title/metadata fallback if needed (cached by path/mtime/size).
     public func readHeadLines(atPath path: String, maxBytes: Int = 16_384) -> [String] {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path) else {
+            return []
+        }
+        let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let size = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
+        let cap = UInt64(max(1, maxBytes))
+        let key = CacheKey(path: path, mtime: mtime, size: size, maxBytes: min(cap, max(size, 1)), isHead: true)
+
+        lock.lock()
+        if var cached = cache[key] {
+            accessCounter &+= 1
+            cached.lastAccessTick = accessCounter
+            cache[key] = cached
+            lock.unlock()
+            return cached.lines
+        }
+        lock.unlock()
+
         guard let handle = FileHandle(forReadingAtPath: path) else {
             return []
         }
@@ -165,6 +184,24 @@ public final class TailFileReader: @unchecked Sendable {
         if data.count == maxBytes, !trimmedPartialLast, !lines.isEmpty {
             lines.removeLast()
         }
+
+        let entryBytes = slice.count
+        if entryBytes <= maxCachedBytes / 2 {
+            lock.lock()
+            accessCounter &+= 1
+            if let existing = cache[key] {
+                totalCachedBytes = max(0, totalCachedBytes - existing.estimatedBytes)
+            }
+            while (totalCachedBytes + entryBytes > maxCachedBytes || cache.count >= maxCachedFiles),
+                  let victim = cache.min(by: { $0.value.lastAccessTick < $1.value.lastAccessTick }) {
+                totalCachedBytes = max(0, totalCachedBytes - victim.value.estimatedBytes)
+                cache.removeValue(forKey: victim.key)
+            }
+            cache[key] = CacheEntry(lines: lines, estimatedBytes: entryBytes, lastAccessTick: accessCounter)
+            totalCachedBytes += entryBytes
+            lock.unlock()
+        }
+
         return lines
     }
 }

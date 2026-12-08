@@ -1,0 +1,73 @@
+{
+  "name": "ai-notch-island-windows",
+  "version": "1.0.0",
+  "description": "AI 灵动岛 (Windows 版) — Antigravity / Codex / Claude Code 顶部桌面灵动岛监控与 5 款桌宠皮肤",
+  "main": "src/main/main.js",
+  "author": "AINotchIsland",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dump": "node src/main/dumpOnce.js",
+    "test": "node --test test/*.test.js",
+    "dist:win": "electron-builder --win --x64",
+    "dist:win:portable": "electron-builder --win portable --x64"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.ainotchisland.windows",
+    "productName": "AINotchIsland",
+    "executableName": "AINotchIsland",
+    "copyright": "Copyright © 2026 AINotchIsland",
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "artifactName": "AINotchIsland-Windows-${version}-${arch}.${ext}",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "AINotchIsland-Windows-${version}-Portable.exe"
+    },
+    "nsis": {
+      "artifactName": "AINotchIsland-Windows-${version}-Setup.exe",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "AI 灵动岛"
+    }
+  }
+}

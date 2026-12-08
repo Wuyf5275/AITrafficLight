@@ -5,6 +5,10 @@ public enum AIApp: String, Codable, CaseIterable, Sendable {
     case codex
     case claude
     case workBuddy = "workbuddy"
+    case cursor
+    case qwenWork = "qwenwork"
+    case openCode = "opencode"
+    case cline
 
     public var displayName: String {
         switch self {
@@ -12,6 +16,10 @@ public enum AIApp: String, Codable, CaseIterable, Sendable {
         case .codex: return "Codex"
         case .claude: return "Claude Code"
         case .workBuddy: return "WorkBuddy"
+        case .cursor: return "Cursor"
+        case .qwenWork: return "千问办公"
+        case .openCode: return "OpenCode"
+        case .cline: return "Cline / Roo Code"
         }
     }
 
@@ -21,6 +29,23 @@ public enum AIApp: String, Codable, CaseIterable, Sendable {
         case .codex: return "Codex"
         case .claude: return "Claude"
         case .workBuddy: return "WorkBuddy"
+        case .cursor: return "Cursor"
+        case .qwenWork: return "千问办公"
+        case .openCode: return "OpenCode"
+        case .cline: return "Cline/Roo"
+        }
+    }
+
+    public var selectorTitle: String {
+        switch self {
+        case .antigravity: return "Gemini (AGY)"
+        case .codex: return "Codex (GPT)"
+        case .claude: return "Claude Code"
+        case .workBuddy: return "WorkBuddy"
+        case .cursor: return "Cursor"
+        case .qwenWork: return "千问办公"
+        case .openCode: return "OpenCode"
+        case .cline: return "Cline / Roo"
         }
     }
 }

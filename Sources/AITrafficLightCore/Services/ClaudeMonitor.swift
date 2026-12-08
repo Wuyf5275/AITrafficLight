@@ -43,7 +43,7 @@ public final class ClaudeMonitor: @unchecked Sendable {
 
         for file in jsonlFiles {
             let sessionId = file.url.deletingPathExtension().lastPathComponent
-            seenIds.insert(sessionId)
+            guard seenIds.insert(sessionId).inserted else { continue }
 
             let (lines, mtime) = tailReader.readTailLines(atPath: file.url.path)
             let effectiveMtime = mtime ?? file.mtime
@@ -62,7 +62,7 @@ public final class ClaudeMonitor: @unchecked Sendable {
             var finalUpdatedAt = Date(timeIntervalSince1970: effectiveMtime)
 
             if let hook = hookMap[sessionId], hook.ts >= effectiveMtime - 2.0 {
-                let hookResolved = Self.statusFromHookEvent(hook)
+                let hookResolved = Self.statusFromHookEvent(hook, now: now)
                 finalStatus = hookResolved.status
                 finalSubtitle = hookResolved.subtitle
                 finalUpdatedAt = Date(timeIntervalSince1970: max(effectiveMtime, hook.ts))
@@ -81,7 +81,7 @@ public final class ClaudeMonitor: @unchecked Sendable {
 
         // Also include active hook sessions whose JSONL wasn't in the top 30 scan
         for (sessionId, hook) in hookMap where !seenIds.contains(sessionId) {
-            let resolved = Self.statusFromHookEvent(hook)
+            let resolved = Self.statusFromHookEvent(hook, now: now)
             let project = hook.cwd.flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0).lastPathComponent }
             results.append(ObservedConversation(
                 app: .claude,
@@ -168,7 +168,8 @@ public final class ClaudeMonitor: @unchecked Sendable {
         return map
     }
 
-    public static func statusFromHookEvent(_ hook: ClaudeHookEvent) -> (status: RawConversationStatus, subtitle: String) {
+    public static func statusFromHookEvent(_ hook: ClaudeHookEvent, now: Date = Date()) -> (status: RawConversationStatus, subtitle: String) {
+        let age = now.timeIntervalSince1970 - hook.ts
         switch hook.event {
         case "PermissionRequest":
             let tool = hook.toolName.flatMap { $0.isEmpty ? nil : " (\($0))" } ?? ""
@@ -186,7 +187,11 @@ public final class ClaudeMonitor: @unchecked Sendable {
             }
             return (.idle(stamp: hook.ts), "")
         case "UserPromptSubmit", "PreToolUse", "PostToolUse":
-            return (.running, "正在运行中")
+            // Guard against orphaned running hooks when Claude Code crashes or is terminated abruptly
+            if age <= 600 {
+                return (.running, "正在运行中")
+            }
+            return (.idle(stamp: hook.ts), "")
         case "Stop":
             return (.completed(stamp: hook.ts), "已完成，待查看")
         case "SessionEnd":

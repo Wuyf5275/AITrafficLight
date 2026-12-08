@@ -95,7 +95,6 @@ public final class ClaudeHookManager {
         try FileManager.default.createDirectory(at: supportDirectory, withIntermediateDirectories: true)
         try withHookLock {
             let loaded = try loadExistingSettingsForMutation()
-
             var root = loaded.root
             var hooks: [String: Any] = [:]
             if let existingHooks = root["hooks"] {
@@ -286,9 +285,21 @@ public final class ClaudeHookManager {
             "tool_name": d.get("tool_name") or "",
         }
         if out["session_id"]:
-            fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            path = sys.argv[1]
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
             with os.fdopen(fd, "a", encoding="utf-8") as f:
                 f.write(json.dumps(out, ensure_ascii=False) + "\\n")
+            try:
+                if os.path.getsize(path) > 262144:
+                    with open(path, "r", encoding="utf-8", errors="ignore") as rf:
+                        lines = rf.readlines()[-400:]
+                    tmp = path + ".tmp"
+                    tfd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                    with os.fdopen(tfd, "w", encoding="utf-8") as wf:
+                        wf.writelines(lines)
+                    os.replace(tmp, path)
+            except Exception:
+                pass
         ' "$EVENTS_FILE" >/dev/null 2>&1 || true
         """
         try writeDataAtomically(Data(script.utf8), to: reporterScriptURL, mode: 0o755)

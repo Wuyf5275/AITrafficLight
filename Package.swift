@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "AITrafficLight",
+    name: "AINotchIsland",
     platforms: [
         .macOS(.v14)
     ],
@@ -12,8 +12,8 @@ let package = Package(
             targets: ["AITrafficLightCore"]
         ),
         .executable(
-            name: "AITrafficLight",
-            targets: ["AITrafficLight"]
+            name: "AINotchIsland",
+            targets: ["AINotchIsland"]
         )
     ],
     targets: [
@@ -25,9 +25,12 @@ let package = Package(
             ]
         ),
         .executableTarget(
-            name: "AITrafficLight",
+            name: "AINotchIsland",
             dependencies: ["AITrafficLightCore"],
-            path: "Sources/AITrafficLightApp"
+            path: "Sources/AITrafficLightApp",
+            resources: [
+                .process("Resources")
+            ]
         ),
         .testTarget(
             name: "AITrafficLightTests",

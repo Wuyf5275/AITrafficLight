@@ -1,0 +1,64 @@
+name: Build Windows App
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'windows/**'
+      - '.github/workflows/build-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: windows/package-lock.json
+
+      - name: Install dependencies
+        working-directory: windows
+        run: npm ci
+
+      - name: Run core unit tests
+        working-directory: windows
+        run: npm test
+
+      - name: Build Windows Portable & Setup EXE
+        working-directory: windows
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: npm run dist:win
+
+      - name: Upload Windows EXE artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: AINotchIsland-Windows-x64
+          path: |
+            windows/dist/*.exe
+          if-no-files-found: error
+
+      - name: Publish rolling Windows Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: windows-latest
+          name: AI 灵动岛 Windows 版（最新构建）
+          body: |
+            自动构建自 `main` 分支最新代码：
+            - **便携版（免安装，推荐）**：下载 `AINotchIsland-Windows-*-Portable.exe` 双击直接运行
+            - **安装版**：下载 `AINotchIsland-Windows-*-Setup.exe` 安装到桌面和开始菜单
+          draft: false
+          prerelease: false
+          make_latest: true
+          files: |
+            windows/dist/*.exe
