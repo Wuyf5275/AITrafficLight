@@ -115,27 +115,21 @@ struct TaskDrawerView: View {
 
             Spacer(minLength: 4)
 
-            if coordinator.greenCount > 0 {
-                Button {
-                    coordinator.markAllGreenRead()
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 11))
-                        Text("全部已读")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: true)
+            if coordinator.greenCount > 1 && (coordinator.selectedFilter == .all || coordinator.selectedFilter == .green) {
+                Menu {
+                    Button("将 \(coordinator.greenCount) 项完成提醒标为已读") {
+                        coordinator.markAllGreenRead()
                     }
-                    .foregroundStyle(Color(red: 0.34, green: 0.92, blue: 0.48))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(Color.green.opacity(0.20), in: Capsule())
-                    .overlay(
-                        Capsule().strokeBorder(Color.green.opacity(0.45), lineWidth: 0.75)
-                    )
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .frame(width: 28, height: 24)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .accessibilityLabel("更多完成提醒操作")
+                .help("批量处理完成提醒")
             }
         }
         .padding(.horizontal, 12)
@@ -307,7 +301,7 @@ struct TaskDrawerView: View {
         switch coordinator.selectedFilter {
         case .all: return "当前没有进行中或未读的对话"
         case .red: return "没有等待审批、选择或输入的对话"
-        case .green: return "没有已完成未读的对话"
+        case .green: return "没有待查看的完成提醒"
         case .yellow: return "没有正在运行的对话"
         }
     }
@@ -406,19 +400,11 @@ private struct TaskRowView: View {
             .disabled(!canJump)
 
             if task.state == .green {
-                Button(action: onMarkRead) {
-                    Text("已读")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color.green.opacity(0.28), in: Capsule())
-                        .overlay(
-                            Capsule().strokeBorder(Color.green.opacity(0.55), lineWidth: 0.75)
-                        )
-                }
-                .buttonStyle(.plain)
-                .help("标记为已读（仅点击此按钮才会消除绿灯）")
+                Button("标为已读", action: onMarkRead)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .fixedSize()
+                    .help("从待查看列表移除这条完成提醒")
             } else if task.state == .red {
                 Button(action: onMarkRead) {
                     Image(systemName: "xmark.circle.fill")

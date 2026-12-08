@@ -178,7 +178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let greenCount = coordinator.greenCount
         let markAllItem = NSMenuItem(
-            title: greenCount > 0 ? "全部已完成标为已读 (\(greenCount))" : "全部已完成标为已读",
+            title: greenCount > 0 ? "将 \(greenCount) 项完成提醒标为已读" : "将完成提醒标为已读",
             action: #selector(markAllGreenReadAction),
             keyEquivalent: ""
         )
