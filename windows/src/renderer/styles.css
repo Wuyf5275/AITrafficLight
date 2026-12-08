@@ -33,11 +33,19 @@ html, body {
 
 #stage-root.dock-leftEdge {
   justify-content: flex-start;
+  align-items: center;
+}
+
+#stage-root.dock-leftEdge.stage-expanded {
   align-items: flex-start;
 }
 
 #stage-root.dock-rightEdge {
   justify-content: flex-end;
+  align-items: center;
+}
+
+#stage-root.dock-rightEdge.stage-expanded {
   align-items: flex-start;
 }
 
@@ -114,15 +122,137 @@ html, body {
 }
 
 .island-shell.mode-leftEdge {
-  margin: 10px 0 0 0;
+  margin: 0;
   border-left: none;
   border-radius: 0 22px 22px 0;
 }
 
 .island-shell.mode-rightEdge {
-  margin: 10px 0 0 0;
+  margin: 0;
   border-right: none;
   border-radius: 22px 0 0 22px;
+}
+
+/* Flush Magnetic Bezel Contact Line (subtle glass-weld anchor + vivid magnetic lock-in glow) */
+.island-shell.compact::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+  z-index: 5;
+}
+
+.island-shell.compact.mode-topEdge::before {
+  top: 0;
+  left: 22px;
+  right: 22px;
+  height: 2px;
+  border-radius: 0 0 99px 99px;
+  background: linear-gradient(90deg, transparent, rgba(160, 210, 255, 0.55), transparent);
+  opacity: 0.65;
+}
+
+.island-shell.compact.mode-bottomEdge::before {
+  bottom: 0;
+  left: 22px;
+  right: 22px;
+  height: 2px;
+  border-radius: 99px 99px 0 0;
+  background: linear-gradient(90deg, transparent, rgba(160, 210, 255, 0.55), transparent);
+  opacity: 0.65;
+}
+
+.island-shell.compact.mode-leftEdge::before {
+  left: 0;
+  top: 20px;
+  bottom: 20px;
+  width: 2.5px;
+  border-radius: 0 99px 99px 0;
+  background: linear-gradient(180deg, transparent, rgba(160, 210, 255, 0.58), transparent);
+  opacity: 0.72;
+}
+
+.island-shell.compact.mode-rightEdge::before {
+  right: 0;
+  top: 20px;
+  bottom: 20px;
+  width: 2.5px;
+  border-radius: 99px 0 0 99px;
+  background: linear-gradient(180deg, transparent, rgba(160, 210, 255, 0.58), transparent);
+  opacity: 0.72;
+}
+
+/* Live Magnetic Attraction & Rail Lock-In Glow while Dragging */
+.island-shell.compact.magnet-pull-top,
+.island-shell.compact.magnet-pull-bottom,
+.island-shell.compact.magnet-pull-left,
+.island-shell.compact.magnet-pull-right {
+  border-color: rgba(120, 200, 255, 0.72);
+  box-shadow:
+    0 12px 30px rgba(0, 0, 0, 0.52),
+    0 0 22px rgba(92, 186, 255, 0.36),
+    inset 0 1px 0 rgba(200, 236, 255, 0.34);
+}
+
+.island-shell.compact.magnet-locked::before {
+  opacity: 1;
+  background: linear-gradient(180deg, rgba(110, 210, 255, 0.25), #78d2ff, rgba(110, 210, 255, 0.25));
+  box-shadow: 0 0 14px rgba(100, 205, 255, 0.95);
+}
+
+.island-shell.compact.magnet-locked.mode-topEdge::before,
+.island-shell.compact.magnet-locked.mode-bottomEdge::before {
+  background: linear-gradient(90deg, rgba(110, 210, 255, 0.2), #78d2ff, rgba(110, 210, 255, 0.2));
+}
+
+/* Tactile Elastic Touchdown Squish & Rebound when Snapping onto Screen Edges */
+.island-shell.compact.snap-settle-top {
+  transform-origin: center top;
+  animation: snapSettleTop 0.32s cubic-bezier(0.22, 1.28, 0.36, 1);
+}
+
+.island-shell.compact.snap-settle-bottom {
+  transform-origin: center bottom;
+  animation: snapSettleBottom 0.32s cubic-bezier(0.22, 1.28, 0.36, 1);
+}
+
+.island-shell.compact.snap-settle-left {
+  transform-origin: left center;
+  animation: snapSettleLeft 0.32s cubic-bezier(0.22, 1.28, 0.36, 1);
+}
+
+.island-shell.compact.snap-settle-right {
+  transform-origin: right center;
+  animation: snapSettleRight 0.32s cubic-bezier(0.22, 1.28, 0.36, 1);
+}
+
+@keyframes snapSettleTop {
+  0%   { transform: translateY(3px) scaleX(0.97) scaleY(1.04); }
+  36%  { transform: translateY(0) scaleX(1.045) scaleY(0.91); }
+  72%  { transform: translateY(0.5px) scaleX(0.988) scaleY(1.022); }
+  100% { transform: translateY(0) scaleX(1) scaleY(1); }
+}
+
+@keyframes snapSettleBottom {
+  0%   { transform: translateY(-3px) scaleX(0.97) scaleY(1.04); }
+  36%  { transform: translateY(0) scaleX(1.045) scaleY(0.91); }
+  72%  { transform: translateY(-0.5px) scaleX(0.988) scaleY(1.022); }
+  100% { transform: translateY(0) scaleX(1) scaleY(1); }
+}
+
+@keyframes snapSettleLeft {
+  0%   { transform: translateX(4px) scaleX(1.04) scaleY(0.97); }
+  36%  { transform: translateX(0) scaleX(0.89) scaleY(1.042); }
+  72%  { transform: translateX(1px) scaleX(1.025) scaleY(0.988); }
+  100% { transform: translateX(0) scaleX(1) scaleY(1); }
+}
+
+@keyframes snapSettleRight {
+  0%   { transform: translateX(-4px) scaleX(1.04) scaleY(0.97); }
+  36%  { transform: translateX(0) scaleX(0.89) scaleY(1.042); }
+  72%  { transform: translateX(-1px) scaleX(1.025) scaleY(0.988); }
+  100% { transform: translateX(0) scaleX(1) scaleY(1); }
 }
 
 .island-shell.mode-floating {

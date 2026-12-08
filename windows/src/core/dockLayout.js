@@ -233,6 +233,172 @@ function presetToDockPatch(presetId, workArea) {
 }
 
 /**
+ * Real-time magnetic edge-dock physics while dragging:
+ * - Approach zone (<118px): smooth gravitational pull toward the nearest screen border + soft approach glow
+ * - Snap-in zone (<58px top/bottom, <66px left/right): live morph into horizontal/vertical traffic light riding a flush magnetic rail
+ * - Hysteresis break-free zone (>88px top/bottom, >96px left/right): zero boundary flicker when sliding along an edge
+ */
+function evaluateLiveDragMagneticState({
+  cursorX,
+  cursorY,
+  workArea,
+  currentPreviewMode = DOCK_MODES.floating,
+}) {
+  const wa = workArea || { x: 0, y: 0, width: 1920, height: 1040 };
+  const distTop = Math.max(0, cursorY - wa.y);
+  const distBottom = Math.max(0, (wa.y + wa.height) - cursorY);
+  const distLeft = Math.max(0, cursorX - wa.x);
+  const distRight = Math.max(0, (wa.x + wa.width) - cursorX);
+
+  const ENTER_TB = 58;
+  const EXIT_TB = 88;
+  const ENTER_LR = 66;
+  const EXIT_LR = 96;
+  const APPROACH_RANGE = 118;
+
+  const cur = normalizeDockMode(currentPreviewMode);
+
+  // Hysteresis check: if already magnetically locked onto an edge, stay locked until pulled past exit threshold
+  let lockedEdge = null;
+  if (cur === DOCK_MODES.topEdge && distTop <= EXIT_TB) lockedEdge = 'top';
+  else if (cur === DOCK_MODES.bottomEdge && distBottom <= EXIT_TB) lockedEdge = 'bottom';
+  else if (cur === DOCK_MODES.leftEdge && distLeft <= EXIT_LR) lockedEdge = 'left';
+  else if (cur === DOCK_MODES.rightEdge && distRight <= EXIT_LR) lockedEdge = 'right';
+
+  // Even while locked, allow smooth corner handoff if the cursor enters another edge much closer
+  const enterCandidates = [];
+  if (distTop <= ENTER_TB) enterCandidates.push({ edge: 'top', dist: distTop });
+  if (distBottom <= ENTER_TB) enterCandidates.push({ edge: 'bottom', dist: distBottom });
+  if (distLeft <= ENTER_LR) enterCandidates.push({ edge: 'left', dist: distLeft });
+  if (distRight <= ENTER_LR) enterCandidates.push({ edge: 'right', dist: distRight });
+
+  if (enterCandidates.length > 0) {
+    enterCandidates.sort((a, b) => a.dist - b.dist);
+    if (!lockedEdge || enterCandidates[0].dist + 10 < (
+      lockedEdge === 'top' ? distTop
+        : lockedEdge === 'bottom' ? distBottom
+          : lockedEdge === 'left' ? distLeft : distRight
+    )) {
+      lockedEdge = enterCandidates[0].edge;
+    }
+  }
+
+  const minCenterX = wa.x + COMPACT_H_WIN.width * 0.5;
+  const maxCenterX = Math.max(minCenterX, wa.x + wa.width - COMPACT_H_WIN.width * 0.5);
+  const minCenterY = wa.y + COMPACT_SIDE_WIN.height * 0.5;
+  const maxCenterY = Math.max(minCenterY, wa.y + wa.height - COMPACT_SIDE_WIN.height * 0.5);
+
+  if (lockedEdge === 'top' || lockedEdge === 'bottom') {
+    const mode = lockedEdge === 'bottom' ? DOCK_MODES.bottomEdge : DOCK_MODES.topEdge;
+    let ratio = maxCenterX > minCenterX
+      ? clamp((cursorX - minCenterX) / (maxCenterX - minCenterX), 0, 1)
+      : 0.5;
+    // Gentle center/corner magnetic detent on horizontal rail
+    if (Math.abs(ratio - 0.5) <= 0.028) ratio = 0.5;
+    else if (ratio <= 0.022) ratio = 0.0;
+    else if (ratio >= 0.978) ratio = 1.0;
+
+    const snappedCenterX = minCenterX + ratio * (maxCenterX - minCenterX);
+    const x = Math.round(clamp(snappedCenterX - COMPACT_H_WIN.width * 0.5, wa.x, wa.x + wa.width - COMPACT_H_WIN.width));
+    const y = mode === DOCK_MODES.bottomEdge
+      ? Math.round(wa.y + wa.height - COMPACT_H_WIN.height)
+      : wa.y;
+    return {
+      previewMode: mode,
+      snappedEdge: lockedEdge,
+      approachingEdge: lockedEdge,
+      magnetStrength: 1,
+      targetBounds: { x, y, width: COMPACT_H_WIN.width, height: COMPACT_H_WIN.height },
+      dockPatch: { dockMode: mode, topAnchorRatio: Number(ratio.toFixed(4)) },
+    };
+  }
+
+  if (lockedEdge === 'left' || lockedEdge === 'right') {
+    const mode = lockedEdge === 'left' ? DOCK_MODES.leftEdge : DOCK_MODES.rightEdge;
+    const ratio = maxCenterY > minCenterY
+      ? clamp((cursorY - minCenterY) / (maxCenterY - minCenterY), 0.04, 0.96)
+      : 0.36;
+    const snappedCenterY = minCenterY + ratio * (maxCenterY - minCenterY);
+    const x = mode === DOCK_MODES.leftEdge
+      ? wa.x
+      : Math.round(wa.x + wa.width - COMPACT_SIDE_WIN.width);
+    const y = Math.round(clamp(snappedCenterY - COMPACT_SIDE_WIN.height * 0.5, wa.y, wa.y + wa.height - COMPACT_SIDE_WIN.height));
+    return {
+      previewMode: mode,
+      snappedEdge: lockedEdge,
+      approachingEdge: lockedEdge,
+      magnetStrength: 1,
+      targetBounds: { x, y, width: COMPACT_SIDE_WIN.width, height: COMPACT_SIDE_WIN.height },
+      dockPatch: { dockMode: mode, sideAnchorRatio: Number(ratio.toFixed(4)) },
+    };
+  }
+
+  // Free floating mode: apply smooth gravitational tug as cursor enters the outer 118px magnetic field
+  let pullX = 0;
+  let pullY = 0;
+  let approachingEdge = null;
+  let magnetStrength = 0;
+
+  const nearest = [
+    { edge: 'top', dist: distTop, enter: ENTER_TB },
+    { edge: 'bottom', dist: distBottom, enter: ENTER_TB },
+    { edge: 'left', dist: distLeft, enter: ENTER_LR },
+    { edge: 'right', dist: distRight, enter: ENTER_LR },
+  ].sort((a, b) => a.dist - b.dist)[0];
+
+  if (nearest && nearest.dist < APPROACH_RANGE) {
+    const norm = clamp(1 - (nearest.dist - nearest.enter) / Math.max(1, APPROACH_RANGE - nearest.enter), 0, 1);
+    const easePull = norm * norm;
+    const pullPx = easePull * 14;
+    approachingEdge = nearest.edge;
+    magnetStrength = Number((easePull * 0.85).toFixed(3));
+    if (nearest.edge === 'top') pullY = -pullPx;
+    else if (nearest.edge === 'bottom') pullY = pullPx;
+    else if (nearest.edge === 'left') pullX = -pullPx;
+    else if (nearest.edge === 'right') pullX = pullPx;
+  }
+
+  const rawX = cursorX - COMPACT_H_WIN.width * 0.5 + pullX;
+  const rawY = cursorY - 26 + pullY;
+  const x = Math.round(clamp(rawX, wa.x + 2, wa.x + wa.width - COMPACT_H_WIN.width - 2));
+  const y = Math.round(clamp(rawY, wa.y + 2, wa.y + wa.height - COMPACT_H_WIN.height - 2));
+  return {
+    previewMode: DOCK_MODES.floating,
+    snappedEdge: null,
+    approachingEdge,
+    magnetStrength,
+    targetBounds: { x, y, width: COMPACT_H_WIN.width, height: COMPACT_H_WIN.height },
+    dockPatch: {
+      dockMode: DOCK_MODES.floating,
+      floatingTopCenter: {
+        x: Math.round(clamp(x + COMPACT_H_WIN.width * 0.5, wa.x + 114, wa.x + wa.width - 114)),
+        y: Math.round(clamp(y, wa.y + 4, wa.y + wa.height - COMPACT_H_WIN.height)),
+      },
+    },
+  };
+}
+
+/**
+ * Smooth ease-out glide frames for elastic snap-to-edge window transitions.
+ */
+function computeSpringGlideFrames(from, to, steps = 11) {
+  const n = Math.max(1, Math.round(steps));
+  const frames = [];
+  for (let i = 1; i <= n; i += 1) {
+    const t = i / n;
+    // Crisp Apple ease-out quintic curve (fast departure, silky magnetic settle, zero window-border overflow)
+    const e = 1 - Math.pow(1 - t, 3.4);
+    frames.push({
+      x: i === n ? Math.round(to.x) : Math.round(from.x + (to.x - from.x) * e),
+      y: i === n ? Math.round(to.y) : Math.round(from.y + (to.y - from.y) * e),
+      width: Math.round(to.width),
+      height: Math.round(to.height),
+    });
+  }
+  return frames;
+}
+
+/**
  * Exact integer-divisor VSync stride so animation NEVER hits 3:2 pulldown judder:
  * - Active on AC: 1:1 native VSync up to 165Hz; caps 240Hz/360Hz gaming monitors smoothly at 120 FPS (stride 2 / 3)
  * - Battery or calm idle: exact integer divisor targeting ~60 FPS (60/75/90Hz -> 1:1, 120Hz -> 60, 144Hz -> 72, 240/360Hz -> 60)
@@ -261,5 +427,7 @@ module.exports = {
   resolveSnapFromPoint,
   getActiveDockPresetId,
   presetToDockPatch,
+  evaluateLiveDragMagneticState,
+  computeSpringGlideFrames,
   computeAdaptiveFrameStride,
 };

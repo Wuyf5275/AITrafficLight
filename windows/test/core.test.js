@@ -1212,3 +1212,49 @@ test('4-edge traffic-light dockLayout: top/bottom horizontal, left/right vertica
   assert.equal(patchBottomRight.dockMode, 'bottomEdge');
   assert.equal(patchBottomRight.topAnchorRatio, 1.0);
 });
+
+test('evaluateLiveDragMagneticState provides approach pull, live 4-edge morph lock, hysteresis stability, and spring glide frames', () => {
+  const {
+    COMPACT_H_WIN,
+    COMPACT_SIDE_WIN,
+    evaluateLiveDragMagneticState,
+    computeSpringGlideFrames,
+  } = require('../src/core/dockLayout');
+
+  const wa = { x: 0, y: 0, width: 1920, height: 1040 };
+
+  // 1. Approach pull zone (~85px from right edge while floating): stays floating, gently tugs right
+  const approachRight = evaluateLiveDragMagneticState({ cursorX: 1835, cursorY: 420, workArea: wa, currentPreviewMode: 'floating' });
+  assert.equal(approachRight.previewMode, 'floating');
+  assert.equal(approachRight.approachingEdge, 'right');
+  assert.ok(approachRight.magnetStrength > 0 && approachRight.magnetStrength < 1);
+
+  // 2. Enter right snap zone (<66px): live-morphs into flush vertical rightEdge beacon
+  const lockRight = evaluateLiveDragMagneticState({ cursorX: 1875, cursorY: 420, workArea: wa, currentPreviewMode: 'floating' });
+  assert.equal(lockRight.previewMode, 'rightEdge');
+  assert.equal(lockRight.snappedEdge, 'right');
+  assert.equal(lockRight.magnetStrength, 1);
+  assert.equal(lockRight.targetBounds.width, COMPACT_SIDE_WIN.width);
+  assert.equal(lockRight.targetBounds.x + lockRight.targetBounds.width, wa.width);
+
+  // 3. Hysteresis check: pulling out to 82px (<96px exit) stays cleanly locked on rightEdge rail
+  const holdRight = evaluateLiveDragMagneticState({ cursorX: 1838, cursorY: 460, workArea: wa, currentPreviewMode: 'rightEdge' });
+  assert.equal(holdRight.previewMode, 'rightEdge');
+
+  // 4. Break free (>96px): releases back to floating horizontal pill
+  const breakFree = evaluateLiveDragMagneticState({ cursorX: 1790, cursorY: 460, workArea: wa, currentPreviewMode: 'rightEdge' });
+  assert.equal(breakFree.previewMode, 'floating');
+  assert.equal(breakFree.targetBounds.width, COMPACT_H_WIN.width);
+
+  // 5. Bottom edge live lock with center detent
+  const lockBottom = evaluateLiveDragMagneticState({ cursorX: 966, cursorY: 1005, workArea: wa, currentPreviewMode: 'floating' });
+  assert.equal(lockBottom.previewMode, 'bottomEdge');
+  assert.equal(lockBottom.dockPatch.topAnchorRatio, 0.5);
+  assert.equal(lockBottom.targetBounds.y + lockBottom.targetBounds.height, wa.height);
+
+  // 6. Spring glide frames converge monotonically to exact target bounds
+  const frames = computeSpringGlideFrames({ x: 800, y: 400, width: 228, height: 108 }, { x: 1842, y: 380, width: 78, height: 186 }, 10);
+  assert.equal(frames.length, 10);
+  assert.deepEqual(frames[frames.length - 1], { x: 1842, y: 380, width: 78, height: 186 });
+  assert.ok(frames[0].x > 800 && frames[4].x > frames[0].x);
+});

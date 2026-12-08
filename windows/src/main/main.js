@@ -44,6 +44,8 @@ const {
   resolveSnapFromPoint,
   getActiveDockPresetId,
   presetToDockPatch,
+  evaluateLiveDragMagneticState,
+  computeSpringGlideFrames,
 } = require('../core/dockLayout');
 
 const THEMES = [
@@ -192,7 +194,57 @@ function computeWindowBounds(expanded) {
   });
 }
 
+let glideTimer = null;
+
+function cancelWindowGlide() {
+  if (glideTimer) {
+    clearInterval(glideTimer);
+    glideTimer = null;
+  }
+}
+
+function glideWindowToBounds(target, onDone) {
+  cancelWindowGlide();
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const current = mainWindow.getBounds();
+  const dist = Math.hypot(current.x - target.x, current.y - target.y);
+  const sizeChanged = Math.abs(current.width - target.width) > 1 || Math.abs(current.height - target.height) > 1;
+  if (dist <= 3 && !sizeChanged) {
+    mainWindow.setBounds(target, false);
+    if (onDone) onDone();
+    return;
+  }
+  const steps = dist > 260 ? 12 : (dist > 80 ? 9 : 6);
+  const frames = computeSpringGlideFrames(current, target, steps);
+  let idx = 0;
+  // Apply final dimensions on frame 0 so horizontal <-> vertical morph starts cleanly with zero frame-size wobble
+  const first = frames[0];
+  mainWindow.setBounds(first, false);
+  idx = 1;
+  if (idx >= frames.length) {
+    if (onDone) onDone();
+    return;
+  }
+  glideTimer = setInterval(() => {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      cancelWindowGlide();
+      return;
+    }
+    const f = frames[idx];
+    idx += 1;
+    if (f) {
+      mainWindow.setPosition(f.x, f.y, false);
+    }
+    if (idx >= frames.length) {
+      cancelWindowGlide();
+      mainWindow.setBounds(target, false);
+      if (onDone) onDone();
+    }
+  }, 14);
+}
+
 function applyWindowBounds(expanded, immediate = false) {
+  cancelWindowGlide();
   if (!mainWindow || mainWindow.isDestroyed()) return;
   if (!immediate && isTransitioningDrawer) return;
   const target = computeWindowBounds(expanded);
@@ -685,8 +737,17 @@ function setDockPreset(presetId) {
     runtime.isIslandVisible = true;
     mainWindow.showInactive();
   }
-  applyWindowBounds(runtime.isDrawerOpen, true);
   pushStateToRenderer();
+  const target = computeWindowBounds(runtime.isDrawerOpen);
+  if (!runtime.isDrawerOpen) {
+    glideWindowToBounds(target, () => {
+      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
+        mainWindow.webContents.send('island:snap-settle', { dockMode: normalizeDockMode(patch.dockMode) });
+      }
+    });
+  } else {
+    applyWindowBounds(true, true);
+  }
 }
 
 function cycleDockMode() {
@@ -704,7 +765,7 @@ function resetFloatingPosition() {
   prefsStore.update({
     dockMode: 'topEdge',
     topAnchorRatio: 0.5,
-    sideAnchorRatio: 0.32,
+    sideAnchorRatio: 0.36,
     dockDisplayId: primary.id,
     floatingTopCenter: pt,
   });
@@ -712,8 +773,17 @@ function resetFloatingPosition() {
     runtime.isIslandVisible = true;
     mainWindow.showInactive();
   }
-  applyWindowBounds(runtime.isDrawerOpen, true);
   pushStateToRenderer();
+  const target = computeWindowBounds(runtime.isDrawerOpen);
+  if (!runtime.isDrawerOpen) {
+    glideWindowToBounds(target, () => {
+      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
+        mainWindow.webContents.send('island:snap-settle', { dockMode: 'topEdge' });
+      }
+    });
+  } else {
+    applyWindowBounds(true, true);
+  }
 }
 
 function toggleIslandVisibility() {
@@ -1372,10 +1442,12 @@ function registerIPC() {
 
   ipcMain.on('island:drag-start', () => {
     if (!mainWindow || mainWindow.isDestroyed() || runtime.isDrawerOpen) return;
+    cancelWindowGlide();
     const bounds = mainWindow.getBounds();
     const cursor = screen.getCursorScreenPoint();
     const prefs = prefsStore.getAll();
     const pillOffset = getCompactPillCenterOffset(prefs.dockMode, bounds);
+    const startMode = normalizeDockMode(prefs.dockMode);
     runtime.dragState = {
       startCursorX: cursor.x,
       startCursorY: cursor.y,
@@ -1384,6 +1456,12 @@ function registerIPC() {
       width: bounds.width,
       height: bounds.height,
       pillOffset,
+      previewMode: startMode,
+      lastSnappedEdge: startMode === 'floating' ? null : startMode.replace('Edge', ''),
+      lastApproachingEdge: null,
+      lastMagnetBucket: -1,
+      lastDockPatch: null,
+      lastDisplayId: prefs.dockDisplayId || null,
     };
   });
 
@@ -1391,17 +1469,44 @@ function registerIPC() {
     if (!mainWindow || mainWindow.isDestroyed() || !runtime.dragState) return;
     const d = runtime.dragState;
     const cursor = screen.getCursorScreenPoint();
-    const nextX = d.startWinX + (cursor.x - d.startCursorX);
-    const nextY = d.startWinY + (cursor.y - d.startCursorY);
     const display = screen.getDisplayNearestPoint(cursor) || screen.getPrimaryDisplay();
-    const clamped = clampDragPosition({
-      x: nextX,
-      y: nextY,
-      width: d.width,
-      height: d.height,
+    const live = evaluateLiveDragMagneticState({
+      cursorX: cursor.x,
+      cursorY: cursor.y,
       workArea: display.workArea,
+      currentPreviewMode: d.previewMode,
     });
-    mainWindow.setPosition(clamped.x, clamped.y, false);
+
+    const curBounds = mainWindow.getBounds();
+    const sizeChanged = curBounds.width !== live.targetBounds.width || curBounds.height !== live.targetBounds.height;
+    if (sizeChanged) {
+      mainWindow.setBounds(live.targetBounds, false);
+    } else if (curBounds.x !== live.targetBounds.x || curBounds.y !== live.targetBounds.y) {
+      mainWindow.setPosition(live.targetBounds.x, live.targetBounds.y, false);
+    }
+
+    const bucket = Math.round((live.magnetStrength || 0) * 10);
+    const previewChanged = live.previewMode !== d.previewMode
+      || live.snappedEdge !== d.lastSnappedEdge
+      || live.approachingEdge !== d.lastApproachingEdge
+      || bucket !== d.lastMagnetBucket;
+
+    d.previewMode = live.previewMode;
+    d.lastSnappedEdge = live.snappedEdge;
+    d.lastApproachingEdge = live.approachingEdge;
+    d.lastMagnetBucket = bucket;
+    d.lastDockPatch = live.dockPatch;
+    d.lastDisplayId = display.id;
+
+    if (previewChanged && mainWindow.webContents) {
+      mainWindow.webContents.send('island:drag-preview', {
+        active: true,
+        previewMode: live.previewMode,
+        snappedEdge: live.snappedEdge,
+        approachingEdge: live.approachingEdge,
+        magnetStrength: live.magnetStrength,
+      });
+    }
   });
 
   ipcMain.on('island:drag-end', () => {
@@ -1410,17 +1515,35 @@ function registerIPC() {
     const bounds = mainWindow.getBounds();
     runtime.dragState = null;
 
-    const centerX = bounds.x + d.pillOffset.x;
-    const centerY = bounds.y + d.pillOffset.y;
-    const display = screen.getDisplayNearestPoint({ x: Math.round(centerX), y: Math.round(centerY) })
-      || screen.getPrimaryDisplay();
-    const snap = resolveSnapFromPoint({ centerX, centerY, workArea: display.workArea });
+    const cursor = screen.getCursorScreenPoint();
+    const display = screen.getDisplayNearestPoint(cursor) || screen.getPrimaryDisplay();
+    const snap = d.lastDockPatch || resolveSnapFromPoint({
+      centerX: bounds.x + d.pillOffset.x,
+      centerY: bounds.y + d.pillOffset.y,
+      workArea: display.workArea,
+    });
     if (snap.floatingTopCenter) {
       runtime.floatingAnchorTopCenter = snap.floatingTopCenter;
     }
-    prefsStore.update({ ...snap, dockDisplayId: display.id });
-    applyWindowBounds(false, true);
+    prefsStore.update({ ...snap, dockDisplayId: d.lastDisplayId || display.id });
+
+    if (mainWindow.webContents) {
+      mainWindow.webContents.send('island:drag-preview', {
+        active: false,
+        previewMode: null,
+        snappedEdge: null,
+        approachingEdge: null,
+        magnetStrength: 0,
+      });
+    }
+
     pushStateToRenderer();
+    const target = computeWindowBounds(false);
+    glideWindowToBounds(target, () => {
+      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) {
+        mainWindow.webContents.send('island:snap-settle', { dockMode: normalizeDockMode(snap.dockMode) });
+      }
+    });
   });
 }
 
@@ -1530,6 +1653,7 @@ app.on('will-quit', () => {
 });
 
 app.on('before-quit', () => {
+  cancelWindowGlide();
   if (pollTimer) clearInterval(pollTimer);
   if (shrinkTimer) clearTimeout(shrinkTimer);
   try { sharedWin32Helper.dispose(); } catch {}

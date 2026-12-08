@@ -38,6 +38,16 @@ contextBridge.exposeInMainWorld('islandAPI', {
   startDrag: (screenX, screenY) => ipcRenderer.send('island:drag-start', { screenX, screenY }),
   moveDrag: (screenX, screenY) => ipcRenderer.send('island:drag-move', { screenX, screenY }),
   endDrag: () => ipcRenderer.send('island:drag-end'),
+  onDragPreview: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('island:drag-preview', handler);
+    return () => ipcRenderer.removeListener('island:drag-preview', handler);
+  },
+  onSnapSettle: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('island:snap-settle', handler);
+    return () => ipcRenderer.removeListener('island:snap-settle', handler);
+  },
   onStateUpdate: (callback) => {
     const handler = (_event, payload) => callback(payload);
     ipcRenderer.on('island:state', handler);

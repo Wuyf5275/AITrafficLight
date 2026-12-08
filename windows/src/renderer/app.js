@@ -230,9 +230,11 @@
     return active;
   }
 
-  // Drag tracking for floating mode
+  // Drag tracking for floating / 4-edge live magnetic docking
   let dragCandidate = null;
   let didDragMove = false;
+  let dragPreviewState = null;
+  let snapSettleTimer = null;
 
   // Click-through hit testing: only capture mouse when inside .island-shell
   let lastInteractive = false;
@@ -255,6 +257,9 @@
   }
 
   function normalizedDockMode() {
+    if (dragPreviewState && dragPreviewState.active && dragPreviewState.previewMode) {
+      return dragPreviewState.previewMode;
+    }
     const m = state.dockMode;
     if (m === 'topIsland' || m === 'topEdge') return 'topEdge';
     if (m === 'bottomEdge' || m === 'leftEdge' || m === 'rightEdge' || m === 'floating') return m;
@@ -1486,6 +1491,16 @@
     shellEl.classList.remove('mood-idle', 'mood-working', 'mood-done', 'mood-attention');
     shellEl.classList.add(`mood-${mood}`);
 
+    // Live magnetic edge pull & lock-in classes during drag
+    shellEl.classList.remove('magnet-locked', 'magnet-pull-top', 'magnet-pull-bottom', 'magnet-pull-left', 'magnet-pull-right');
+    if (dragPreviewState && dragPreviewState.active) {
+      if (dragPreviewState.snappedEdge) {
+        shellEl.classList.add('magnet-locked', `magnet-pull-${dragPreviewState.snappedEdge}`);
+      } else if (dragPreviewState.approachingEdge && (dragPreviewState.magnetStrength || 0) > 0.12) {
+        shellEl.classList.add(`magnet-pull-${dragPreviewState.approachingEdge}`);
+      }
+    }
+
     compactBarEl.classList.toggle('hidden', state.isDrawerOpen);
     expandedContentEl.classList.toggle('hidden', !state.isDrawerOpen);
 
@@ -1867,6 +1882,35 @@
       }
     }
     renderUI();
+  }
+
+  if (api.onDragPreview) {
+    api.onDragPreview((preview) => {
+      if (preview && preview.active) {
+        dragPreviewState = preview;
+      } else {
+        dragPreviewState = null;
+      }
+      renderUI();
+    });
+  }
+
+  if (api.onSnapSettle) {
+    api.onSnapSettle((info) => {
+      const mode = info && info.dockMode ? info.dockMode : normalizedDockMode();
+      const edge = mode === 'topEdge' ? 'top'
+        : mode === 'bottomEdge' ? 'bottom'
+          : mode === 'leftEdge' ? 'left'
+            : mode === 'rightEdge' ? 'right' : null;
+      shellEl.classList.remove('snap-settle-top', 'snap-settle-bottom', 'snap-settle-left', 'snap-settle-right');
+      if (!edge || state.isDrawerOpen) return;
+      void shellEl.offsetWidth;
+      shellEl.classList.add(`snap-settle-${edge}`);
+      clearTimeout(snapSettleTimer);
+      snapSettleTimer = setTimeout(() => {
+        shellEl.classList.remove('snap-settle-top', 'snap-settle-bottom', 'snap-settle-left', 'snap-settle-right');
+      }, 360);
+    });
   }
 
   api.onStateUpdate(applyIncomingState);
