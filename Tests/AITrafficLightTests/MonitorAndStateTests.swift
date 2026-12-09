@@ -11,6 +11,32 @@ struct MonitorAndStateTests {
     }
 
     @Test
+    func drawerOrdersByStatusThenMostRecentUpdate() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let store = StateStore(storageURL: tempDir.appendingPathComponent("state.json"), initialNow: .distantPast)
+
+        func chat(_ id: String, _ status: RawConversationStatus, updated: TimeInterval) -> ObservedConversation {
+            ObservedConversation(app: .codex, conversationId: id, title: id, subtitle: "",
+                                 rawStatus: status, updatedAt: Date(timeIntervalSince1970: updated))
+        }
+
+        let observed = [
+            chat("green-new", .completed(stamp: 90), updated: 90),
+            chat("yellow-older", .running, updated: 30),
+            chat("red-older", .needsInput(reason: "审批", stamp: 10), updated: 10),
+            chat("yellow-b", .running, updated: 40),
+            chat("green-older", .completed(stamp: 70), updated: 70),
+            chat("yellow-a", .running, updated: 40),
+            chat("red-new", .needsInput(reason: "审批", stamp: 20), updated: 20)
+        ]
+        let ids = ["red-new", "red-older", "yellow-a", "yellow-b", "yellow-older", "green-new", "green-older"]
+        #expect(store.reconcile(observed: observed).map(\.conversationId) == ids)
+        #expect(store.reconcile(observed: Array(observed.reversed())).map(\.conversationId) == ids)
+        #expect(DrawerFilter.allCases == [.all, .red, .yellow, .green])
+    }
+
+    @Test
     func stateStoreBaselineAndManualMarkReadLifecycle() throws {
         let tempDir = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -395,6 +421,32 @@ struct MonitorAndStateTests {
         if case .needsInput = resolvedElicit.status {} else {
             Issue.record("Expected needsInput for elicitation_dialog")
         }
+    }
+
+    @Test
+    func unchangedRunningSidebarKeepsTaskTimestampsAndOrder() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let monitor = CodexAccessibilityMonitor()
+        let store = StateStore(storageURL: dir.appendingPathComponent("state.json"), initialNow: now)
+        let local = ObservedConversation(app: .codex, conversationId: "local", title: "本地",
+                                         subtitle: "", rawStatus: .idle(stamp: 0), updatedAt: .distantPast)
+        let sidebar: [CodexAccessibilityMonitor.SidebarThreadSnapshot] = [
+            .init(title: "云端", status: .running), .init(title: "本地", status: .running)
+        ]
+        func tasks(_ snapshots: [CodexAccessibilityMonitor.SidebarThreadSnapshot], after seconds: Int) -> [TaskItem] {
+            let observed = monitor.merge(existingCodexConversations: [local], sidebarSnapshots: snapshots,
+                                         now: now.addingTimeInterval(Double(seconds)))
+            return store.reconcile(observed: Array(observed.reversed()))
+        }
+        let first = tasks(sidebar, after: 0)
+        #expect(first.count == 2)
+        #expect(first.map(\.uniqueKey) == first.map(\.uniqueKey).sorted())
+        #expect(tasks(sidebar, after: 2) == first)
+        let waiting = tasks([.init(title: "云端", status: .needsInput(reason: "需要确认")), sidebar[1]], after: 4)
+        #expect(waiting.first?.state == .red)
+        #expect(waiting != first)
     }
 
     @Test

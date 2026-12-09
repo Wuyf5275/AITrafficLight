@@ -48,15 +48,15 @@ As **multi-agent workflows** and **parallel AI coding sessions** become part of 
 | AI App | Local Read-Only Sources | State Signals | Jump Target |
 | :--- | :--- | :--- | :--- |
 | **Gemini (Antigravity)** | `~/.gemini/antigravity/conversation_summaries.db`<br>`~/.gemini/antigravity/brain/*/transcript.jsonl` | Running / pending tool calls → 🟡<br>`ask_question` / `WAITING` / `APPROVAL` → 🔴<br>Settled idle after turn → 🟢 | Direct Accessibility sidebar click (`AXURL` `/c/<id>`) |
-| **Codex Desktop** | `~/.codex/state_*.sqlite`<br>`~/.codex/sessions/**/rollout-*.jsonl`<br>Optional macOS Accessibility (`AXUIElement`) | `task_started` / tool calls / `commentary` → 🟡<br>`request_user_input*` / approval / Cloud sidebar `需要用户输入` → 🔴<br>Settled `task_complete` / Cloud completion → 🟢 | `codex://threads/<id>`<br>Direct sidebar AX click for Cloud (`☁️`) / fallback |
+| **Codex Desktop** | `~/.codex/state_*.sqlite`<br>`~/.codex/sessions/**/rollout-*.jsonl`<br>Optional macOS Accessibility (`AXUIElement`) | `task_started` / tool calls / `commentary` → 🟡<br>`request_user_input*` / approval / sidebar approval badges → 🔴<br>Settled `task_complete` / Cloud completion → 🟢 | `codex://threads/<id>`<br>Direct sidebar AX click for Cloud (`☁️`) / fallback |
 | **Claude Code Desktop** | `~/.claude/projects/*/*.jsonl`<br>Optional real-time hook stream | `UserPromptSubmit` / `tool_use` → 🟡<br>`PermissionRequest` / `AskUserQuestion` / `ExitPlanMode` → 🔴<br>`Stop` / `end_turn` → 🟢 | `claude://resume?session=<uuid>`<br>`claude://code/continue?session=<local_id>`<br>`claude://code/needs-input?session=<local_id>` |
 
 > 💡 **Claude Code Real-Time Approval Hook (Optional — Why only Claude has this?)**:
-> - **Gemini (Antigravity)** and local **Codex** write approval/input-waiting states directly into their local SQLite/JSONL logs (and **Codex Cloud `☁️`** is read via macOS Accessibility), so no extra hook is needed.
+> - **Gemini (Antigravity)** and local **Codex** expose input requests in their logs. Some Codex command approvals appear only in its desktop interface. Enable macOS Accessibility to detect these in the sidebar.
 > - **Claude Code** logs normal turns, questions (`AskUserQuestion`), and plan reviews (`ExitPlanMode`), but **does not flush `PermissionRequest` confirmation prompts to `~/.claude/projects/*/*.jsonl` until you click Allow or Deny** — reading logs alone cannot tell "still running" apart from "blocked on a permission dialog".
 > - Fortunately, Claude Code provides an official local **Hooks API** (`PermissionRequest`, `Notification`, `Stop`). Clicking **"Enable Claude Real-Time Hook"** in the drawer footer or menu bar safely appends a purely local, non-intercepting, reversible hook to `~/.claude/settings.json` (preserving all existing settings) for instant Red alerts without silently modifying your config.
 >
-> ☁️ **Accessibility Permission (for Codex Cloud `☁️` & Exact Sidebar Jump)**: Codex local threads are monitored automatically from SQLite and rollout logs. Granting macOS Accessibility permission (click **"开启云端检测 / Enable Cloud Detection"** in the drawer footer) enables both **Codex Cloud (`☁️`)** status monitoring & jumping and **Gemini (Antigravity)** exact conversation jumping (clicking directly selects the matching sidebar conversation instead of only bringing the app to the front).
+> ☁️ **Accessibility Permission (for Codex Approvals, Cloud Chats & Exact Sidebar Jump)**: Codex local threads are monitored automatically from SQLite and rollout logs. Granting macOS Accessibility permission (click **"开启审批检测 / Enable Approval Detection"** in the drawer footer) enables detection of sidebar approval badges, **Codex Cloud (`☁️`)** status monitoring & jumping and **Gemini (Antigravity)** exact conversation jumping (clicking directly selects the matching sidebar conversation instead of only bringing the app to the front).
 
 ---
 
@@ -114,8 +114,8 @@ open /Applications/AITrafficLight.app
 From the menu bar icon, you can toggle **Launch at Login** and switch between **Pin to Notch** and **Free Floating**.
 
 ### 3. Enable macOS Accessibility Permission (for Codex Cloud `☁️` & Antigravity Exact Jump)
-If you want to monitor **Codex Cloud (`☁️`)** conversations and jump directly to exact sidebar conversations in **Codex Cloud** and **Gemini (Antigravity)**:
-1. Open **System Settings → Privacy & Security → Accessibility** (or click **「● 开启云端检测 / Enable Cloud Detection」** in the drawer footer to jump straight to this settings pane).
+To detect Codex sidebar approval requests, monitor **Codex Cloud (`☁️`)** conversations and jump directly to exact sidebar conversations in **Codex Cloud** and **Gemini (Antigravity)**:
+1. Open **System Settings → Privacy & Security → Accessibility** (or click **「● 开启审批检测 / Enable Approval Detection」** in the drawer footer to jump straight to this settings pane).
 2. Enable the toggle for **`AITrafficLight`** (if it is not listed yet, click **`+`** at the bottom-left and select `/Applications/AITrafficLight.app`).
 3. **Updating (`git pull`) & rebuilding**: because ad-hoc code signatures change on every rebuild, macOS TCC stays bound to the old binary's signature hash. **Simply toggling the switch off and back on will NOT work** — you must select the old `AITrafficLight` entry, click **`-`** to remove it completely, and click **`+`** to re-add `/Applications/AITrafficLight.app`.
 

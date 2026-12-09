@@ -24,14 +24,14 @@ public enum AIApp: String, Codable, CaseIterable, Sendable {
 
 public enum TaskLightState: String, Codable, CaseIterable, Sendable {
     case red
-    case green
     case yellow
+    case green
 
     public var priority: Int {
         switch self {
         case .red: return 0
-        case .green: return 1
-        case .yellow: return 2
+        case .yellow: return 1
+        case .green: return 2
         }
     }
 

@@ -46,15 +46,15 @@
 | AI 应用 | 本地只读数据源 | 状态识别信号 | 直达方式 |
 | :--- | :--- | :--- | :--- |
 | **Gemini (Antigravity)** | `~/.gemini/antigravity/conversation_summaries.db`<br>`~/.gemini/antigravity/brain/*/transcript.jsonl` | 运行中 / 未完成工具调用 → 🟡<br>`ask_question` / `WAITING` / `APPROVAL` → 🔴<br>已结束且过缓冲期 → 🟢 | 辅助功能侧边栏精确点击（匹配 `AXURL` `/c/<id>`） |
-| **Codex Desktop** | `~/.codex/state_*.sqlite`<br>`~/.codex/sessions/**/rollout-*.jsonl`<br>可选 macOS 辅助功能（`AXUIElement`） | `task_started` / 工具执行 / `commentary` → 🟡<br>`request_user_input*` / 审批 / 云端侧边栏「需要用户输入」→ 🔴<br>`task_complete` / 云端收尾 → 🟢 | `codex://threads/<id>`<br>云端（`☁️`）对话及兜底采用 AX 侧边栏直达 |
+| **Codex Desktop** | `~/.codex/state_*.sqlite`<br>`~/.codex/sessions/**/rollout-*.jsonl`<br>可选 macOS 辅助功能（`AXUIElement`） | `task_started` / 工具执行 / `commentary` → 🟡<br>`request_user_input*` / 审批 / 侧边栏「待审批」「等待批准」→ 🔴<br>`task_complete` / 云端收尾 → 🟢 | `codex://threads/<id>`<br>云端（`☁️`）对话及兜底采用 AX 侧边栏直达 |
 | **Claude Code Desktop** | `~/.claude/projects/*/*.jsonl`<br>可选实时 Hook 事件流 | `UserPromptSubmit` / `tool_use` → 🟡<br>`PermissionRequest` / `AskUserQuestion` / `ExitPlanMode` → 🔴<br>`Stop` / `end_turn` → 🟢 | `claude://resume?session=<uuid>`<br>`claude://code/continue?session=<local_id>`<br>`claude://code/needs-input?session=<local_id>` |
 
 > 💡 **Claude Code 实时审批 Hook（可选 —— 为什么只有 Claude 需要它？）**：
-> - **Gemini (Antigravity)** 与本地 **Codex** 的审批、提问状态都会直接写入本地 SQLite 或 JSONL 日志（**Codex 云端 `☁️`** 则通过辅助功能读取侧边栏），因此无需 Hook 即可亮红灯。
+> - **Gemini (Antigravity)** 和本地 **Codex** 可从日志识别等待输入的任务。部分 Codex 命令审批只在桌面界面显示，需开启辅助功能才能从侧边栏识别。
 > - **Claude Code** 的普通对话、多选提问（`AskUserQuestion`）和确认计划（`ExitPlanMode`）会写入 `.jsonl` 日志，但**弹出权限审批框（`PermissionRequest`）在你点击允许/拒绝之前不会写入日志**，仅读文件无法区分「还在执行」和「正卡在权限弹窗等你点」。
 > - 好在 Claude Code 官方提供了标准本地 **Hooks 机制**（`PermissionRequest`、`Notification`、`Stop`）。点击弹窗左下角或菜单栏的 **「开启 Claude 实时审批 Hook」**，程序会安全无损地向 `~/.claude/settings.json` 追加纯本地、不拦截操作的通知钩子（保留原有配置，可随时一键取消），绝不静默篡改用户配置。
 >
-> ☁️ **辅助功能权限说明（支持 Codex 云端 `☁️` 检测与 Antigravity 精确跳转）**：Codex 本地会话无需权限即可自动监控；点击弹窗右下角或菜单栏的 **「开启云端检测」** 并授予 macOS 辅助功能权限后，即可同时解锁 **Codex 云端（`☁️`）** 状态检测与直达，以及 **Gemini (Antigravity)** 点击卡片精确切换到对应侧边栏对话（而不只是把应用切到前台）。
+> ☁️ **辅助功能权限说明（支持 Codex 审批与云端检测、Antigravity 精确跳转）**：Codex 本地日志可用于监控任务进度；点击弹窗右下角或菜单栏的 **「开启审批检测」** 并授予 macOS 辅助功能权限后，即可识别侧边栏中的待审批聊天，并支持 **Codex 云端（`☁️`）** 状态检测与直达，以及 **Gemini (Antigravity)** 点击卡片精确切换到对应侧边栏对话（而不只是把应用切到前台）。
 
 ---
 
@@ -112,8 +112,8 @@ open /Applications/AITrafficLight.app
 之后可以在顶部菜单栏图标中一键开启 **「开机自动启动」** 与切换 **「固定在刘海屏 / 自由拖动悬浮」**。
 
 ### 3. 开启 macOS 辅助功能权限（支持 Codex 云端 `☁️` 与 Antigravity 精确直达）
-如果需要监控 **Codex 云端（`☁️`）** 对话状态，并在 **Codex 云端** 和 **Gemini (Antigravity)** 中点击直接切换到对应对话框：
-1. 打开 **系统设置 → 隐私与安全性 → 辅助功能**（也可以直接在弹窗右下角点击橙色按钮 **「● 开启云端检测」** 自动跳到该设置页）。
+如果需要识别 Codex 侧边栏的审批、监控 **Codex 云端（`☁️`）** 对话状态，并在 **Codex 云端** 和 **Gemini (Antigravity)** 中点击直接切换到对应对话框：
+1. 打开 **系统设置 → 隐私与安全性 → 辅助功能**（也可以直接在弹窗右下角点击橙色按钮 **「● 开启审批检测」** 自动跳到该设置页）。
 2. 打开列表中 **`AITrafficLight`** 的开关（若列表里还没有，点击左下角 **`+`** 号从 `/Applications` 中添加 `AITrafficLight.app`）。
 3. **拉取更新重新编译覆盖后必须“先删后加”**：由于应用采用本地 ad-hoc 签名，每次 `git pull` 更新并重编译后二进制签名哈希都会变化，macOS 隐私授权仍绑定旧版本签名。此时**仅把开关关掉再打开是无效的**——请务必在辅助功能列表里选中旧的 `AITrafficLight`，点击左下角 **`-`** 彻底删除，再点击 **`+`** 重新添加 `/Applications/AITrafficLight.app` 并开启开关。
 

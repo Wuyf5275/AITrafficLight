@@ -22,6 +22,8 @@ public final class ClaudeMonitor: @unchecked Sendable {
     public let claudeDirectory: URL
     public let hookEventsURL: URL
     private let tailReader: TailFileReader
+    private let parsedSessions = ParsedLogCache<SessionEvidence>(limit: 64)
+    private let parsedHooks = ParsedLogCache<[String: ClaudeHookEvent]>(limit: 1)
 
     public init(
         claudeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude", isDirectory: true),
@@ -45,17 +47,21 @@ public final class ClaudeMonitor: @unchecked Sendable {
             let sessionId = file.url.deletingPathExtension().lastPathComponent
             seenIds.insert(sessionId)
 
-            let (lines, mtime) = tailReader.readTailLines(atPath: file.url.path)
-            let effectiveMtime = mtime ?? file.mtime
-            let parsed = Self.parseSessionTail(lines: lines, fileMtime: effectiveMtime, now: now)
+            let path = file.url.path
+            let evidence = parsedSessions.read(path) { revision in
+                let (lines, mtime) = tailReader.readTailLines(atPath: path, revision: revision, maxBytes: 65_536)
+                guard let mtime else { return nil }
+                var parsed = Self.parseSessionEvidence(lines: lines, fileMtime: mtime)
+                if parsed.title == nil {
+                    parsed.title = Self.extractTitleFromLines(tailReader.readHeadLines(atPath: path))
+                }
+                return parsed
+            }
+            let effectiveMtime = evidence?.fileMtime ?? file.mtime
+            let parsed = evidence?.resolve(now: now) ?? (.idle(stamp: effectiveMtime), "", nil)
 
             let fallbackProject = Self.prettyProjectName(folderName: file.projectFolderName)
-            var title = parsed.title
-            if title == nil {
-                let headLines = tailReader.readHeadLines(atPath: file.url.path)
-                title = Self.extractTitleFromLines(headLines)
-            }
-            let displayTitle = DateParsing.cleanTitle(title, fallback: fallbackProject ?? "Claude Code 对话")
+            let displayTitle = DateParsing.cleanTitle(parsed.title, fallback: fallbackProject ?? "Claude Code 对话")
 
             var finalStatus = parsed.status
             var finalSubtitle = parsed.subtitle
@@ -138,17 +144,24 @@ public final class ClaudeMonitor: @unchecked Sendable {
     }
 
     private func loadLatestHookEvents(now: Date) -> [String: ClaudeHookEvent] {
-        let (lines, _) = tailReader.readTailLines(atPath: hookEventsURL.path, maxBytes: 131_072)
-        guard !lines.isEmpty else { return [:] }
+        let path = hookEventsURL.path
+        let events = parsedHooks.read(path) { revision -> [String: ClaudeHookEvent]? in
+            let (lines, mtime) = tailReader.readTailLines(atPath: path, revision: revision, maxBytes: 131_072)
+            guard mtime != nil else { return nil }
+            return Self.parseLatestHookEvents(lines)
+        } ?? [:]
         let cutoff = now.timeIntervalSince1970 - 24 * 3600
+        return events.filter { $0.value.ts >= cutoff }
+    }
+
+    private static func parseLatestHookEvents(_ lines: [String]) -> [String: ClaudeHookEvent] {
         let decoder = JSONDecoder()
         var map: [String: ClaudeHookEvent] = [:]
 
         for line in lines {
             guard let data = line.data(using: .utf8),
                   let ev = try? decoder.decode(ClaudeHookEvent.self, from: data),
-                  !ev.sessionId.isEmpty,
-                  ev.ts >= cutoff else {
+                  !ev.sessionId.isEmpty else {
                 continue
             }
             if ev.event == "Notification" {
@@ -201,6 +214,25 @@ public final class ClaudeMonitor: @unchecked Sendable {
         fileMtime: TimeInterval,
         now: Date = Date()
     ) -> (status: RawConversationStatus, subtitle: String, title: String?) {
+        parseSessionEvidence(lines: lines, fileMtime: fileMtime).resolve(now: now)
+    }
+
+    private struct SessionEvidence: Sendable {
+        let status: RawConversationStatus
+        let subtitle: String
+        var title: String?
+        let fileMtime: TimeInterval
+        let lastTimestamp: TimeInterval
+
+        func resolve(now: Date) -> (status: RawConversationStatus, subtitle: String, title: String?) {
+            if case .running = status, now.timeIntervalSince1970 - fileMtime > 600 {
+                return (.idle(stamp: lastTimestamp), "", title)
+            }
+            return (status, subtitle, title)
+        }
+    }
+
+    private static func parseSessionEvidence(lines: [String], fileMtime: TimeInterval) -> SessionEvidence {
         var title: String? = extractTitleFromLines(lines)
         var lastMeaningfulType: String?
         var lastSubtype: String?
@@ -246,33 +278,33 @@ public final class ClaudeMonitor: @unchecked Sendable {
             }
         }
 
+        func result(_ status: RawConversationStatus, _ subtitle: String) -> SessionEvidence {
+            SessionEvidence(status: status, subtitle: subtitle, title: title,
+                            fileMtime: fileMtime, lastTimestamp: lastTs)
+        }
+
         if lastMeaningfulType == "assistant" {
             if lastToolNames.contains(where: { $0 == "AskUserQuestion" || $0 == "ExitPlanMode" }) {
                 let reason = lastToolNames.contains("ExitPlanMode") ? "等待你审批计划" : "等待你选择/回答"
-                return (.needsInput(reason: reason, stamp: lastTs), reason, title)
+                return result(.needsInput(reason: reason, stamp: lastTs), reason)
             }
             if lastStopReason == "end_turn" || lastStopReason == "stop_sequence" {
-                return (.completed(stamp: lastTs), "已完成，待查看", title)
+                return result(.completed(stamp: lastTs), "已完成，待查看")
             }
             if lastStopReason == "tool_use" || lastStopReason == nil {
-                if now.timeIntervalSince1970 - fileMtime <= 600 {
-                    return (.running, "正在执行工具", title)
-                }
-                return (.idle(stamp: lastTs), "", title)
+                return result(.running, "正在执行工具")
             }
         }
 
         if lastMeaningfulType == "system" && lastSubtype == "stop_hook_summary" {
-            return (.completed(stamp: lastTs), "已完成，待查看", title)
+            return result(.completed(stamp: lastTs), "已完成，待查看")
         }
 
         if lastMeaningfulType == "user" {
-            if now.timeIntervalSince1970 - fileMtime <= 600 {
-                return (.running, "正在生成回复", title)
-            }
+            return result(.running, "正在生成回复")
         }
 
-        return (.idle(stamp: lastTs), "", title)
+        return result(.idle(stamp: lastTs), "")
     }
 
     public static func extractTitleFromLines(_ lines: [String]) -> String? {

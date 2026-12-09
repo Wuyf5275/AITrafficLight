@@ -4,6 +4,7 @@ public final class CodexMonitor: @unchecked Sendable {
     public let baseDirectory: URL
     private let sqliteReader: SQLiteReader
     private let tailReader: TailFileReader
+    private let parsedRollouts = ParsedLogCache<RolloutEvidence>(limit: 64)
     private let cacheLock = NSLock()
     private var lastSuccessfulResults: [ObservedConversation] = []
     private var lastSuccessfulAt: Date?
@@ -72,20 +73,15 @@ public final class CodexMonitor: @unchecked Sendable {
             var subtitle = ""
 
             if isRecent, !rolloutPath.isEmpty {
-                let (lines, fileMtime) = tailReader.readTailLinesUntilMatch(
-                    atPath: rolloutPath,
-                    initialBytes: 65_536,
-                    maxBytes: 16_777_216,
-                    matchAnyOf: ["\"task_started\"", "\"task_complete\"", "\"turn_aborted\""]
-                )
-                let parsed = Self.parseRolloutTail(
-                    lines: lines,
-                    fileMtime: fileMtime ?? updatedSeconds,
-                    now: now,
-                    fallbackUpdatedAt: updatedSeconds
-                )
-                rawStatus = parsed.status
-                subtitle = parsed.subtitle
+                let evidence = parsedRollouts.read(rolloutPath) { revision in
+                    let (lines, mtime) = tailReader.readTailLinesUntilMatch(
+                        atPath: rolloutPath, revision: revision, initialBytes: 65_536, maxBytes: 16_777_216,
+                        matchAnyOf: ["\"task_started\"", "\"task_complete\"", "\"turn_aborted\""]
+                    )
+                    guard let mtime else { return nil }
+                    return Self.parseEvidence(lines: lines, fileMtime: mtime)
+                }
+                (rawStatus, subtitle) = (evidence ?? .idle).resolve(now: now, fallbackUpdatedAt: updatedSeconds)
             }
 
             results.append(ObservedConversation(
@@ -129,6 +125,31 @@ public final class CodexMonitor: @unchecked Sendable {
         now: Date = Date(),
         fallbackUpdatedAt: TimeInterval
     ) -> (status: RawConversationStatus, subtitle: String) {
+        parseEvidence(lines: lines, fileMtime: fileMtime).resolve(now: now, fallbackUpdatedAt: fallbackUpdatedAt)
+    }
+
+    private enum RolloutEvidence: Sendable {
+        case needsInput(reason: String, stamp: TimeInterval)
+        case active(modifiedAt: TimeInterval)
+        case finished(stamp: TimeInterval)
+        case idle
+
+        func resolve(now: Date, fallbackUpdatedAt: TimeInterval) -> (status: RawConversationStatus, subtitle: String) {
+            switch self {
+            case let .needsInput(reason, stamp):
+                return (.needsInput(reason: reason, stamp: stamp), reason)
+            case let .active(modifiedAt) where now.timeIntervalSince1970 - modifiedAt <= 2 * 3600:
+                return (.running, "正在执行任务")
+            case let .finished(stamp):
+                if now.timeIntervalSince1970 - stamp < 3 { return (.running, "正在收尾") }
+                return (.completed(stamp: stamp), "已完成，待查看")
+            case .active, .idle:
+                return (.idle(stamp: fallbackUpdatedAt), "")
+            }
+        }
+    }
+
+    private static func parseEvidence(lines: [String], fileMtime: TimeInterval) -> RolloutEvidence {
         var lastTaskStartedIdx: Int?
         var lastTaskCompleteIdx: Int?
         var lastTaskCompleteTs: TimeInterval?
@@ -215,7 +236,7 @@ public final class CodexMonitor: @unchecked Sendable {
         if let pendingCall = allPendingInputs.max(by: { $0.idx < $1.idx }) {
             let maxEndIdx = max(lastTaskCompleteIdx ?? -1, lastTurnAbortedIdx ?? -1)
             if pendingCall.idx > maxEndIdx {
-                return (.needsInput(reason: pendingCall.reason, stamp: pendingCall.ts), pendingCall.reason)
+                return .needsInput(reason: pendingCall.reason, stamp: pendingCall.ts)
             }
         }
 
@@ -223,7 +244,7 @@ public final class CodexMonitor: @unchecked Sendable {
             let maxEndIdx = max(lastTaskCompleteIdx ?? -1, lastTurnAbortedIdx ?? -1)
             if approvalIdx > maxEndIdx {
                 let reason = lastApprovalReason ?? "等待你审批确认"
-                return (.needsInput(reason: reason, stamp: lastApprovalTs ?? fileMtime), reason)
+                return .needsInput(reason: reason, stamp: lastApprovalTs ?? fileMtime)
             }
         }
 
@@ -232,26 +253,16 @@ public final class CodexMonitor: @unchecked Sendable {
         let completeIdx = lastTaskCompleteIdx ?? -1
         let abortIdx = lastTurnAbortedIdx ?? -1
         let activeWorkIdx = lastActiveWorkIdx ?? -1
-        let recentlyModified = now.timeIntervalSince1970 - fileMtime <= 2 * 3600
-
         if (startIdx > completeIdx && startIdx > abortIdx) || (activeWorkIdx > completeIdx && activeWorkIdx > abortIdx) {
-            if recentlyModified {
-                return (.running, "正在执行任务")
-            } else {
-                return (.idle(stamp: fallbackUpdatedAt), "")
-            }
+            return .active(modifiedAt: fileMtime)
         }
 
         // 3. Completed only when task_complete is the final terminal event and settled >= 3s
         if completeIdx >= 0 && completeIdx > abortIdx {
-            let stamp = lastTaskCompleteTs ?? fileMtime
-            if now.timeIntervalSince1970 - stamp < 3.0 {
-                return (.running, "正在收尾")
-            }
-            return (.completed(stamp: stamp), "已完成，待查看")
+            return .finished(stamp: lastTaskCompleteTs ?? fileMtime)
         }
 
-        return (.idle(stamp: fallbackUpdatedAt), "")
+        return .idle
     }
 
     private static func isAcceptedAsyncAck(_ output: Any?) -> Bool {

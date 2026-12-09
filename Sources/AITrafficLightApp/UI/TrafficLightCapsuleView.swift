@@ -2,26 +2,17 @@ import AITrafficLightCore
 import SwiftUI
 
 struct TrafficLightCapsuleView: View {
+    private static let floatingSpacing: CGFloat = 4
     @ObservedObject var coordinator: MonitorCoordinator
     let onTapLight: (DrawerFilter) -> Void
 
+    @State private var hoveredFilter: DrawerFilter?
     @State private var redPulse = false
     @State private var yellowBreathe = false
     @State private var greenPulse = false
 
-    static func requiredWidth(
-        isNotch: Bool,
-        red: Int,
-        yellow: Int,
-        green: Int,
-        notchOverlap: CGFloat = 14
-    ) -> CGFloat {
-        if isNotch {
-            // 18pt leading + 6pt inner pad + 3*(17+2)pt buttons + 2*7pt spacing + 6pt inner pad + 8pt trailing + buffer
-            return notchOverlap + 98
-        } else {
-            return 126
-        }
+    static func floatingWidth(for size: InstrumentSize) -> CGFloat {
+        ((126 + floatingSpacing) * size.scale).rounded() + size.preferredWidth
     }
 
     var body: some View {
@@ -30,7 +21,11 @@ struct TrafficLightCapsuleView: View {
             if isNotch {
                 notchBody
             } else {
-                floatingBody
+                HStack(spacing: Self.floatingSpacing * coordinator.instrumentScale) {
+                    floatingBody
+                    QuotaCapsuleView(coordinator: coordinator, inFloatingCapsule: true)
+                        .frame(width: coordinator.displaySize.preferredWidth)
+                }
             }
         }
         .onAppear {
@@ -46,35 +41,38 @@ struct TrafficLightCapsuleView: View {
         }
     }
 
+    private func hoverHousing(_ filter: DrawerFilter?) {
+        hoveredFilter = filter
+        coordinator.detailInteraction.hoverTaskHousing(filter)
+    }
+
     private var notchBody: some View {
-        lightsRow(compact: true)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2.5)
-            .background(Color.white.opacity(0.075), in: Capsule())
-            .overlay(
-                Capsule()
-                    .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75)
-            )
-            .padding(.leading, 18)
-            .padding(.trailing, 8)
-            .frame(height: 32)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        let isLeft = coordinator.notchSide == .left
+        return lightsRow(compact: true)
+            .background { NotchControlRow().accessibilityHidden(true) }
+            .padding(.horizontal, coordinator.compactNotchLights ? 2 : 4)
+            .notchInstrumentHousing(scale: coordinator.instrumentScale)
+            .padding(isLeft ? .trailing : .leading, 14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.black)
             .clipShape(
                 UnevenRoundedRectangle(
                     topLeadingRadius: 0,
-                    bottomLeadingRadius: 0,
-                    bottomTrailingRadius: 11,
+                    bottomLeadingRadius: isLeft ? 11 : 0,
+                    bottomTrailingRadius: isLeft ? 0 : 11,
                     topTrailingRadius: 0,
                     style: .continuous
                 )
             )
+            .environment(\.layoutDirection, .leftToRight)
+            .modifier(TaskHousingHover(onChange: hoverHousing))
+            .instrumentSizeMenu($coordinator.displaySize)
     }
 
     private var floatingBody: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 8 * coordinator.instrumentScale) {
             Image(systemName: "line.3.horizontal")
-                .font(.system(size: 9, weight: .semibold))
+                .font(.system(size: 9 * coordinator.instrumentScale, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.32))
                 .padding(.leading, 2)
                 .onTapGesture {
@@ -83,9 +81,9 @@ struct TrafficLightCapsuleView: View {
 
             lightsRow(compact: false)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .frame(height: 36)
+        .padding(.horizontal, 10 * coordinator.instrumentScale)
+        .padding(.vertical, 7 * coordinator.instrumentScale)
+        .frame(height: (36 * coordinator.instrumentScale).rounded())
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         .background(
             ZStack {
@@ -99,11 +97,14 @@ struct TrafficLightCapsuleView: View {
             Capsule()
                 .strokeBorder(Color.white.opacity(0.22), lineWidth: 1)
         )
+        .modifier(TaskHousingHover(onChange: hoverHousing))
+        .instrumentSizeMenu($coordinator.displaySize)
     }
 
     @ViewBuilder
     private func lightsRow(compact: Bool) -> some View {
-        HStack(spacing: compact ? 7 : 8) {
+        let narrow = compact && coordinator.compactNotchLights
+        HStack(spacing: compact ? 0 : 8 * coordinator.instrumentScale) {
             LightPillButton(
                 color: Color(red: 1.0, green: 0.27, blue: 0.23),
                 numberColor: .white,
@@ -112,10 +113,15 @@ struct TrafficLightCapsuleView: View {
                 isAnimating: redPulse && coordinator.redCount > 0,
                 isSelected: coordinator.isDrawerOpen && coordinator.selectedFilter == .red,
                 compact: compact,
-                helpText: "待处理（待审批 / 待选择 / 待输入）"
+                narrow: narrow,
+                sizeScale: coordinator.instrumentScale,
+                helpText: "待处理（待审批 / 待选择 / 待输入）",
+                isHovered: hoveredFilter == .red
             ) {
                 onTapLight(.red)
             }
+            .anchorPreference(key: LampBounds.self, value: .bounds) { [.red: $0] }
+            if compact { Spacer(minLength: 0) }
 
             LightPillButton(
                 color: Color(red: 1.0, green: 0.84, blue: 0.04),
@@ -125,10 +131,15 @@ struct TrafficLightCapsuleView: View {
                 isAnimating: yellowBreathe && coordinator.yellowCount > 0,
                 isSelected: coordinator.isDrawerOpen && coordinator.selectedFilter == .yellow,
                 compact: compact,
-                helpText: "进行中"
+                narrow: narrow,
+                sizeScale: coordinator.instrumentScale,
+                helpText: "进行中",
+                isHovered: hoveredFilter == .yellow
             ) {
                 onTapLight(.yellow)
             }
+            .anchorPreference(key: LampBounds.self, value: .bounds) { [.yellow: $0] }
+            if compact { Spacer(minLength: 0) }
 
             LightPillButton(
                 color: Color(red: 0.19, green: 0.82, blue: 0.35),
@@ -138,12 +149,16 @@ struct TrafficLightCapsuleView: View {
                 isAnimating: greenPulse && coordinator.greenCount > 0,
                 isSelected: coordinator.isDrawerOpen && coordinator.selectedFilter == .green,
                 compact: compact,
-                helpText: "已完成 · 未读"
+                narrow: narrow,
+                sizeScale: coordinator.instrumentScale,
+                helpText: "已完成 · 未读",
+                isHovered: hoveredFilter == .green
             ) {
                 onTapLight(.green)
             }
+            .anchorPreference(key: LampBounds.self, value: .bounds) { [.green: $0] }
         }
-        .fixedSize(horizontal: true, vertical: false)
+        .padding(.horizontal, compact && !narrow ? 2 : 0)
     }
 }
 
@@ -155,14 +170,17 @@ private struct LightPillButton: View {
     let isAnimating: Bool
     let isSelected: Bool
     let compact: Bool
+    let narrow: Bool
+    let sizeScale: CGFloat
     let helpText: String
+    let isHovered: Bool
     let action: () -> Void
 
-    @State private var isHovered = false
-
     var body: some View {
-        let dotSize: CGFloat = compact ? 17 : 19
-        let glowSize: CGFloat = compact ? 22 : 24
+        let buttonSize: CGFloat = (narrow ? 18 : (compact ? 22 : 21)) * sizeScale
+        let dotSize = buttonSize - 2 * sizeScale
+        let glowSize: CGFloat = (narrow ? 20 : 24) * sizeScale
+        let countFontSize: CGFloat = (compact ? (narrow ? 11 : 12) : 11.5) * sizeScale
 
         Button(action: action) {
             ZStack {
@@ -188,7 +206,7 @@ private struct LightPillButton: View {
                     .overlay {
                         if count > 0 {
                             Text(count > 99 ? "99+" : "\(count)")
-                                .font(.system(size: compact ? 10.5 : 11.5, weight: .heavy, design: .rounded))
+                                .font(.system(size: countFontSize, weight: compact ? .bold : .heavy, design: .rounded))
                                 .monospacedDigit()
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.7)
@@ -198,7 +216,7 @@ private struct LightPillButton: View {
                     }
                     .scaleEffect(isAnimating ? 1.07 : 1.0)
             }
-            .frame(width: dotSize + 2, height: dotSize + 2)
+            .frame(width: buttonSize, height: buttonSize)
             .background(
                 Circle()
                     .fill(
@@ -209,9 +227,7 @@ private struct LightPillButton: View {
             )
         }
         .buttonStyle(.plain)
-        .help(helpText)
-        .onHover { hovering in
-            isHovered = hovering
-        }
+        .accessibilityLabel(helpText)
+        .accessibilityValue(Text("\(count)"))
     }
 }

@@ -3,8 +3,7 @@ import Foundation
 public final class TailFileReader: @unchecked Sendable {
     private struct CacheKey: Hashable {
         let path: String
-        let mtime: TimeInterval
-        let size: UInt64
+        let revision: LogFileRevision
         let maxBytes: UInt64
     }
 
@@ -33,12 +32,10 @@ public final class TailFileReader: @unchecked Sendable {
     }
 
     public func readTailLines(atPath path: String, maxBytes: UInt64 = 65_536) -> (lines: [String], mtime: TimeInterval?) {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path) else {
+        guard let revision = LogFileRevision(path: path) else {
             return ([], nil)
         }
-        let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-        let size = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
-        return readTailLines(atPath: path, mtime: mtime, size: size, maxBytes: maxBytes)
+        return (readTailLines(atPath: path, revision: revision, maxBytes: maxBytes).lines, revision.mtime)
     }
 
     /// Expands backward (`initialBytes` -> 4x -> ... -> `maxBytes`) only when none of `matchAnyOf`
@@ -49,17 +46,21 @@ public final class TailFileReader: @unchecked Sendable {
         maxBytes: UInt64 = 16_777_216,
         matchAnyOf markers: [String]
     ) -> (lines: [String], mtime: TimeInterval?) {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path) else {
+        guard let revision = LogFileRevision(path: path) else {
             return ([], nil)
         }
-        let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-        let size = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
+        let tail = readTailLinesUntilMatch(atPath: path, revision: revision, initialBytes: initialBytes,
+                                           maxBytes: maxBytes, matchAnyOf: markers)
+        return (tail.lines, revision.mtime)
+    }
 
+    func readTailLinesUntilMatch(atPath path: String, revision: LogFileRevision, initialBytes: UInt64,
+                                 maxBytes: UInt64, matchAnyOf markers: [String]) -> (lines: [String], mtime: TimeInterval?) {
         var window = initialBytes
         while true {
             let cappedWindow = min(window, maxBytes)
-            let result = readTailLines(atPath: path, mtime: mtime, size: size, maxBytes: cappedWindow)
-            if size <= cappedWindow || cappedWindow >= maxBytes || markers.isEmpty {
+            let result = readTailLines(atPath: path, revision: revision, maxBytes: cappedWindow)
+            if result.mtime == nil || revision.size <= cappedWindow || cappedWindow >= maxBytes || markers.isEmpty {
                 return result
             }
             let matched = result.lines.contains { line in
@@ -72,9 +73,11 @@ public final class TailFileReader: @unchecked Sendable {
         }
     }
 
-    private func readTailLines(atPath path: String, mtime: TimeInterval, size: UInt64, maxBytes: UInt64) -> (lines: [String], mtime: TimeInterval?) {
+    func readTailLines(atPath path: String, revision: LogFileRevision, maxBytes: UInt64) -> (lines: [String], mtime: TimeInterval?) {
+        let size = revision.size
+        let mtime = revision.mtime
         let effectiveMaxBytes = min(maxBytes, max(size, 1))
-        let key = CacheKey(path: path, mtime: mtime, size: size, maxBytes: effectiveMaxBytes)
+        let key = CacheKey(path: path, revision: revision, maxBytes: effectiveMaxBytes)
 
         lock.lock()
         if var cached = cache[key] {
@@ -87,7 +90,7 @@ public final class TailFileReader: @unchecked Sendable {
         lock.unlock()
 
         guard let handle = FileHandle(forReadingAtPath: path) else {
-            return ([], mtime)
+            return ([], nil)
         }
         defer { try? handle.close() }
 
@@ -96,7 +99,7 @@ public final class TailFileReader: @unchecked Sendable {
             do {
                 try handle.seek(toOffset: offset)
             } catch {
-                return ([], mtime)
+                return ([], nil)
             }
         }
 
@@ -104,7 +107,7 @@ public final class TailFileReader: @unchecked Sendable {
         do {
             data = try handle.readToEnd() ?? Data()
         } catch {
-            return ([], mtime)
+            return ([], nil)
         }
 
         // Slice past the first newline at byte level BEFORE UTF-8 decoding so seeking into
@@ -125,7 +128,7 @@ public final class TailFileReader: @unchecked Sendable {
         }
 
         let entryBytes = slice.count
-        if entryBytes <= maxCachedBytes / 2 {
+        if entryBytes <= maxCachedBytes / 2, LogFileRevision(path: path) == revision {
             lock.lock()
             accessCounter &+= 1
             if let existing = cache[key] {

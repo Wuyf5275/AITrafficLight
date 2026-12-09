@@ -31,7 +31,18 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
     public init() {}
 
     public static func isTrusted() -> Bool {
-        AXIsProcessTrusted()
+        // macOS can grant accessibility for just the Codex desktop app.
+        guard #available(macOS 27, *),
+              let codex = NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.codex").first
+        else { return AXIsProcessTrusted() }
+        let target = AXUIElementCreateApplication(codex.processIdentifier)
+        AXUIElementSetMessagingTimeout(target, 0.15)
+        var count: CFIndex = 0
+        switch AXUIElementGetAttributeValueCount(target, kAXWindowsAttribute as CFString, &count) {
+        case .success: return true
+        case .apiDisabled: return false
+        default: return AXIsProcessTrusted()
+        }
     }
 
     @MainActor
@@ -52,9 +63,11 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
             "needs user input", "waiting for input", "needs approval", "waiting for approval",
             "needs confirmation", "awaiting input", "requires approval"
         ]
+        // Current Codex uses short, localized badges on both local and aggregate chat rows.
+        let needsInputBadges: Set<String> = ["待审批", "等待批准", "awaiting approval", "needs input"]
         for label in joined {
             let lower = label.lowercased()
-            if needsInputPatterns.contains(where: { lower.contains($0) }) {
+            if needsInputBadges.contains(lower) || needsInputPatterns.contains(where: { lower.contains($0) }) {
                 return .needsInput(reason: label)
             }
         }
@@ -65,7 +78,7 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
         ]
         for label in joined {
             let lower = label.lowercased()
-            if runningPatterns.contains(where: { lower.contains($0) }) {
+            if lower == "处理中" || runningPatterns.contains(where: { lower.contains($0) }) {
                 return .running
             }
         }
@@ -155,9 +168,8 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
 
                 case .running:
                     activeNeedsInputStamps.removeValue(forKey: normTitle)
-                    if runningSince[normTitle] == nil {
-                        runningSince[normTitle] = nowTs
-                    }
+                    let startedAt = runningSince[normTitle] ?? nowTs
+                    runningSince[normTitle] = startedAt
                     cloudFinishedStamps.removeValue(forKey: normTitle)
 
                     if case .idle = existing.rawStatus {
@@ -167,7 +179,7 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
                             title: existing.title,
                             subtitle: "正在执行任务",
                             rawStatus: .running,
-                            updatedAt: now,
+                            updatedAt: max(existing.updatedAt, Date(timeIntervalSince1970: startedAt)),
                             projectName: existing.projectName
                         )
                     }
@@ -199,9 +211,8 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
 
             case .running:
                 activeNeedsInputStamps.removeValue(forKey: normTitle)
-                if runningSince[normTitle] == nil {
-                    runningSince[normTitle] = nowTs
-                }
+                let startedAt = runningSince[normTitle] ?? nowTs
+                runningSince[normTitle] = startedAt
                 cloudFinishedStamps.removeValue(forKey: normTitle)
 
                 merged.append(ObservedConversation(
@@ -210,7 +221,7 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
                     title: snap.title,
                     subtitle: "云端 · 正在执行",
                     rawStatus: .running,
-                    updatedAt: now,
+                    updatedAt: Date(timeIntervalSince1970: startedAt),
                     projectName: "云端"
                 ))
 
@@ -447,6 +458,12 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
             } else if role == kAXStaticTextRole as String, !value.isEmpty {
                 if normalizeTitle(value) != normalizeTitle(titleCandidate) {
                     statusLabels.append(value)
+                }
+            } else if role == kAXImageRole as String || attrString(el, kAXSubroleAttribute) == "AXApplicationStatus" {
+                // Chromium exposes aria-labelled status icons separately from static badge text.
+                let label = title.isEmpty ? attrString(el, kAXDescriptionAttribute) : title
+                if !label.isEmpty, normalizeTitle(label) != normalizeTitle(titleCandidate) {
+                    statusLabels.append(label)
                 }
             }
 

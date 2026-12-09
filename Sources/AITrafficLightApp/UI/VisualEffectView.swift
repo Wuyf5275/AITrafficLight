@@ -34,3 +34,18 @@ struct VisualEffectView: NSViewRepresentable {
         nsView.appearance = NSAppearance(named: .darkAqua)
     }
 }
+
+extension View {
+    func detailPanelSurface() -> some View {
+        let outline = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return background {
+            ZStack {
+                VisualEffectView(material: .hudWindow, blendingMode: .behindWindow, emphasized: true)
+                Color(red: 0.08, green: 0.09, blue: 0.11).opacity(0.84)
+            }
+        }
+        .preferredColorScheme(.dark)
+        .clipShape(outline)
+        .overlay { outline.strokeBorder(Color.white.opacity(0.20), lineWidth: 1).allowsHitTesting(false) }
+    }
+}

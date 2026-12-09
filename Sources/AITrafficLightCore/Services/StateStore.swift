@@ -100,7 +100,8 @@ public final class StateStore: @unchecked Sendable {
             if lhs.state.priority != rhs.state.priority {
                 return lhs.state.priority < rhs.state.priority
             }
-            return lhs.updatedAt > rhs.updatedAt
+            if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt > rhs.updatedAt }
+            return lhs.uniqueKey < rhs.uniqueKey
         }
         return result
     }

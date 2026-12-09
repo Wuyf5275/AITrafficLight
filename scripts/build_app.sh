@@ -17,6 +17,7 @@ rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
 cp "$BIN_PATH" "$MACOS_DIR/AITrafficLight"
+cp "$ROOT_DIR/Sources/AITrafficLightApp/Resources/"*.png "$RESOURCES_DIR/"
 chmod +x "$MACOS_DIR/AITrafficLight"
 
 cat > "$CONTENTS_DIR/Info.plist" << 'PLIST'

@@ -4,6 +4,7 @@ import SwiftUI
 struct TaskDrawerView: View {
     @ObservedObject var coordinator: MonitorCoordinator
     let onToggleDockMode: () -> Void
+    let onToggleNotchSide: () -> Void
     let onResetPosition: () -> Void
     let onClose: () -> Void
 
@@ -21,18 +22,7 @@ struct TaskDrawerView: View {
         }
         .frame(width: 424)
         .frame(maxHeight: .infinity)
-        .background(
-            ZStack {
-                VisualEffectView(material: .hudWindow, blendingMode: .behindWindow, emphasized: true)
-                Color(red: 0.08, green: 0.09, blue: 0.11).opacity(0.84)
-            }
-        )
-        .preferredColorScheme(.dark)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.20), lineWidth: 1)
-        )
+        .detailPanelSurface()
     }
 
     private var headerBar: some View {
@@ -44,7 +34,10 @@ struct TaskDrawerView: View {
                     dotColor: colorFor(filter),
                     isSelected: coordinator.selectedFilter == filter
                 ) {
-                    coordinator.selectedFilter = filter
+                    let interaction = coordinator.detailInteraction
+                    if interaction.presentation != .pinned(.tasks(filter)) {
+                        interaction.click(.tasks(filter))
+                    }
                 }
             }
 
@@ -91,24 +84,27 @@ struct TaskDrawerView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            ScrollView {
-                LazyVStack(spacing: 6) {
-                    ForEach(items) { task in
-                        TaskRowView(
-                            task: task,
-                            justJumped: coordinator.jumpedTaskKey == task.uniqueKey,
-                            onJump: {
-                                coordinator.jump(to: task)
-                                onClose()
-                            },
-                            onMarkRead: {
-                                coordinator.markRead(task)
-                            }
-                        )
+            TimelineView(.animation(minimumInterval: 30, paused: !coordinator.isDrawerOpen)) { clock in
+                ScrollView {
+                    LazyVStack(spacing: 6) {
+                        ForEach(items) { task in
+                            TaskRowView(
+                                task: task,
+                                now: clock.date,
+                                justJumped: coordinator.jumpedTaskKey == task.uniqueKey,
+                                onJump: {
+                                    coordinator.jump(to: task)
+                                    onClose()
+                                },
+                                onMarkRead: {
+                                    coordinator.markRead(task)
+                                }
+                            )
+                        }
                     }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -145,7 +141,7 @@ struct TaskDrawerView: View {
                     Circle()
                         .fill(coordinator.isAccessibilityTrusted ? Color.green : Color.orange)
                         .frame(width: 6, height: 6)
-                    Text(coordinator.isAccessibilityTrusted ? "云端已开启" : "开启云端检测")
+                    Text(coordinator.isAccessibilityTrusted ? "检测已开启" : "开启审批检测")
                         .font(.system(size: 10.5))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: true)
@@ -156,7 +152,7 @@ struct TaskDrawerView: View {
                 .background(Color.white.opacity(0.10), in: Capsule())
             }
             .buttonStyle(.plain)
-            .help("授予系统辅助功能权限后，可检测 Codex 云端(☁️)对话状态，并支持 Gemini (Antigravity) 与云端对话精确跳转")
+            .help("允许辅助功能后，红灯可识别 Codex 侧栏中的待审批聊天，也可检测云端聊天并跳转到对应对话")
 
             Spacer(minLength: 4)
 
@@ -176,10 +172,23 @@ struct TaskDrawerView: View {
                     .background(Color.white.opacity(0.10), in: Capsule())
                 }
                 .buttonStyle(.plain)
-                .help(coordinator.isNotchActive ? "切换为自由拖动悬浮" : "固定到刘海屏右侧")
+                .help(coordinator.isNotchActive ? "切换为自由拖动悬浮" : "固定到刘海\(coordinator.notchSide.label)")
             }
 
-            if !coordinator.isNotchActive {
+            if coordinator.isNotchActive {
+                let moveTitle = "移到\(coordinator.notchSide.opposite.label)"
+                Button(action: onToggleNotchSide) {
+                    Text(moveTitle)
+                        .font(.system(size: 10.5))
+                        .fixedSize()
+                        .foregroundStyle(.white.opacity(0.84))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3.5)
+                        .background(Color.white.opacity(0.10), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("将红绿灯\(moveTitle)")
+            } else {
                 Button(action: onResetPosition) {
                     Image(systemName: "arrow.up.left.square")
                         .font(.system(size: 12))
@@ -277,11 +286,14 @@ private struct FilterPill: View {
             .fixedSize(horizontal: true, vertical: true)
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityValue(isSelected ? Text("已选中") : Text(""))
     }
 }
 
 private struct TaskRowView: View {
     let task: TaskItem
+    let now: Date
     let justJumped: Bool
     let onJump: () -> Void
     let onMarkRead: () -> Void
@@ -292,27 +304,28 @@ private struct TaskRowView: View {
         HStack(spacing: 10) {
             Button(action: onJump) {
                 HStack(spacing: 9) {
-                    Circle()
-                        .fill(stateColor)
-                        .frame(width: 9, height: 9)
-                        .shadow(color: stateColor.opacity(0.6), radius: 3)
+                    ServiceLogoBadge(app: task.app, tint: task.app.displayTint)
+                        .overlay(alignment: .bottomTrailing) {
+                            Circle()
+                                .fill(stateColor)
+                                .frame(width: 7, height: 7)
+                                .padding(1.5)
+                                .background(Color(white: 0.16), in: Circle())
+                                .offset(x: 1, y: 1)
+                        }
+                        .accessibilityHidden(true)
 
                     VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text(task.app.shortTag)
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(appTint)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1.5)
-                                .background(appTint.opacity(0.22), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-
-                            Text(task.title)
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.96))
-                                .lineLimit(1)
-                        }
+                        Text(task.title)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.96))
+                            .lineLimit(1)
 
                         HStack(spacing: 6) {
+                            Text(task.app.displayName)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(task.app.displayTint)
+                                .fixedSize()
                             Text(justJumped ? "已打开对应应用" : task.subtitle)
                                 .font(.system(size: 11))
                                 .foregroundStyle(justJumped ? Color(red: 0.34, green: 0.92, blue: 0.48) : .white.opacity(0.72))
@@ -336,6 +349,9 @@ private struct TaskRowView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text("\(task.app.displayName)，\(task.title)，\(task.state.displayTitle)"))
+            .accessibilityValue(Text([justJumped ? "已打开对应应用" : task.subtitle, task.projectName,
+                                      relativeTimeString(from: task.updatedAt)].compactMap { $0 }.joined(separator: "，")))
 
             if task.state == .green {
                 Button(action: onMarkRead) {
@@ -388,17 +404,9 @@ private struct TaskRowView: View {
         }
     }
 
-    private var appTint: Color {
-        switch task.app {
-        case .antigravity: return Color(red: 0.48, green: 0.68, blue: 1.0)
-        case .codex: return Color(red: 0.30, green: 0.90, blue: 0.84)
-        case .claude: return Color(red: 1.0, green: 0.68, blue: 0.42)
-        }
-    }
-
     private func relativeTimeString(from date: Date) -> String {
-        let seconds = max(0, Int(Date().timeIntervalSince(date)))
-        if seconds < 45 { return "刚刚" }
+        let seconds = max(0, Int(now.timeIntervalSince(date)))
+        if seconds < 60 { return "刚刚" }
         if seconds < 3600 { return "\(seconds / 60)分钟前" }
         if seconds < 86_400 { return "\(seconds / 3600)小时前" }
         return "\(seconds / 86_400)天前"
