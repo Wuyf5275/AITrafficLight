@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private let positionDefaultsKey = "AITrafficLight.CapsuleOrigin"
     private let dockModeDefaultsKey = "AITrafficLight.DockMode"
+    private let notchSideDefaultsKey = "AITrafficLight.NotchSide"
     private let launchAgentLabel = "com.aitrafficlight.app"
 
     private let floatingCapsuleHeight: CGFloat = 36
@@ -54,6 +55,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func loadDockModePreference() {
         let notchedScreen = findNotchScreen()
         coordinator.hasNotchScreen = (notchedScreen != nil)
+        if let raw = UserDefaults.standard.string(forKey: notchSideDefaultsKey),
+           let side = NotchSide(rawValue: raw) {
+            coordinator.notchSide = side
+        }
         if let raw = UserDefaults.standard.string(forKey: dockModeDefaultsKey),
            let saved = DockMode(rawValue: raw) {
             coordinator.dockMode = saved
@@ -124,6 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateStatusBarIcon()
 
         let menu = NSMenu()
+        menu.autoenablesItems = false
         menu.delegate = self
         statusItem.menu = menu
     }
@@ -139,21 +145,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
 
         let hasNotch = findNotchScreen() != nil
-        let notchItem = NSMenuItem(
-            title: coordinator.dockMode == .notch ? "✓ 固定在刘海屏" : "固定在刘海屏",
-            action: #selector(selectNotchModeAction),
-            keyEquivalent: ""
-        )
-        notchItem.target = self
-        notchItem.isEnabled = hasNotch
-        menu.addItem(notchItem)
+        for side in NotchSide.allCases {
+            let notchItem = NSMenuItem(
+                title: side == .left ? "固定在刘海左侧" : "固定在刘海右侧",
+                action: #selector(selectNotchSideAction(_:)),
+                keyEquivalent: ""
+            )
+            notchItem.target = self
+            notchItem.representedObject = side.rawValue
+            notchItem.isEnabled = hasNotch
+            notchItem.state = coordinator.dockMode == .notch && coordinator.notchSide == side ? .on : .off
+            menu.addItem(notchItem)
+        }
 
         let floatingItem = NSMenuItem(
-            title: coordinator.dockMode == .floating ? "✓ 自由拖动悬浮" : "自由拖动悬浮",
+            title: "自由拖动悬浮",
             action: #selector(selectFloatingModeAction),
             keyEquivalent: ""
         )
         floatingItem.target = self
+        floatingItem.state = coordinator.dockMode == .floating ? .on : .off
         menu.addItem(floatingItem)
 
         let resetItem = NSMenuItem(title: "重置悬浮位置到左上角", action: #selector(resetToTopLeftAction), keyEquivalent: "")
@@ -261,7 +272,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let notchScreen = findNotchScreen()
         coordinator.hasNotchScreen = (notchScreen != nil)
 
-        if coordinator.dockMode == .notch, let screen = notchScreen, let auxRight = screen.auxiliaryTopRightArea {
+        if coordinator.dockMode == .notch, let screen = notchScreen,
+           let auxLeft = screen.auxiliaryTopLeftArea, let auxRight = screen.auxiliaryTopRightArea {
             let notchHeight = max(28, screen.safeAreaInsets.top)
             let totalWidth = TrafficLightCapsuleView.requiredWidth(
                 isNotch: true,
@@ -270,7 +282,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 green: coordinator.greenCount,
                 notchOverlap: notchOverlap
             )
-            let x = auxRight.minX - notchOverlap
+            let x = coordinator.notchSide == .left
+                ? auxLeft.maxX + notchOverlap - totalWidth
+                : auxRight.minX - notchOverlap
             let y = screen.frame.maxY - notchHeight
 
             capsulePanel.level = notchScreenLevel
@@ -362,7 +376,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
            let auxLeft = notchScreen.auxiliaryTopLeftArea,
            let auxRight = notchScreen.auxiliaryTopRightArea {
             let notchCenterX = (auxLeft.maxX + auxRight.minX) * 0.5
-            x = notchCenterX - drawerWidth * 0.5 + 36
+            let sideOffset: CGFloat = coordinator.notchSide == .left ? -36 : 36
+            x = notchCenterX - drawerWidth * 0.5 + sideOffset
         } else {
             x = capsuleFrame.minX
         }
@@ -437,9 +452,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    @objc private func selectNotchModeAction() {
+    @objc private func selectNotchSideAction(_ item: NSMenuItem) {
+        guard let raw = item.representedObject as? String, let side = NotchSide(rawValue: raw) else { return }
+        selectNotchMode(side: side)
+    }
+
+    private func selectNotchMode(side: NotchSide) {
         guard findNotchScreen() != nil else { return }
+        coordinator.notchSide = side
         coordinator.dockMode = .notch
+        UserDefaults.standard.set(side.rawValue, forKey: notchSideDefaultsKey)
         saveDockMode(.notch)
         applyCapsuleLayout()
         if coordinator.isDrawerOpen {
@@ -460,7 +482,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if coordinator.dockMode == .notch {
             selectFloatingModeAction()
         } else {
-            selectNotchModeAction()
+            selectNotchMode(side: coordinator.notchSide)
         }
     }
 
