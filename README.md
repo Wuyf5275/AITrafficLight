@@ -27,7 +27,7 @@ As **multi-agent workflows** and **parallel AI coding sessions** become part of 
 ## 🚀 Key Features
 
 - **MacBook Notch Dock + Free Floating Dual Modes**
-  - **Notch Mode (Default)**: Seamlessly fuses onto the right side of the MacBook Pro physical notch (`32pt` tall) in matte black — **zero extra screen space consumed**.
+  - **Notch Mode (Default)** places the matte-black light capsule against either edge of the MacBook notch. The menu bar lets you choose left or right.
   - **Floating Mode**: Frosted glass HUD capsule that can be dragged anywhere and remembers its position, with one-click reset to top-left.
 - **High-Contrast Counts Inside Each Light**
   - Counts render directly centered inside each circular light (white on red, crisp dark text on yellow/green), never truncating.
@@ -114,7 +114,7 @@ This builds the release binary and produces `build/AITrafficLight.app` (ad-hoc s
 cp -R build/AITrafficLight.app /Applications/AITrafficLight.app
 open /Applications/AITrafficLight.app
 ```
-From the menu bar icon, you can toggle **Launch at Login** and switch between **Pin to Notch** and **Free Floating**.
+Use the menu bar icon to choose **Pin Left of Notch**, **Pin Right of Notch**, or **Free Floating**. The app remembers which side you used last.
 
 ### 3. Enable macOS Accessibility Permission (for Codex Cloud `☁️` & Antigravity Exact Jump)
 If you want to monitor **Codex Cloud (`☁️`)** conversations and jump directly to exact sidebar conversations in **Codex Cloud** and **Gemini (Antigravity)**:

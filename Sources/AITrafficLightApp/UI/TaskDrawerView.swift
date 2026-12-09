@@ -176,7 +176,7 @@ struct TaskDrawerView: View {
                     .background(Color.white.opacity(0.10), in: Capsule())
                 }
                 .buttonStyle(.plain)
-                .help(coordinator.isNotchActive ? "切换为自由拖动悬浮" : "固定到刘海屏右侧")
+                .help(coordinator.isNotchActive ? "切换为自由拖动悬浮" : "固定到上次使用的刘海侧")
             }
 
             if !coordinator.isNotchActive {

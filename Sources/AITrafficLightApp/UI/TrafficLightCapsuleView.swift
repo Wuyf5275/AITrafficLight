@@ -47,7 +47,8 @@ struct TrafficLightCapsuleView: View {
     }
 
     private var notchBody: some View {
-        lightsRow(compact: true)
+        let isLeft = coordinator.notchSide == .left
+        return lightsRow(compact: true)
             .padding(.horizontal, 6)
             .padding(.vertical, 2.5)
             .background(Color.white.opacity(0.075), in: Capsule())
@@ -55,20 +56,21 @@ struct TrafficLightCapsuleView: View {
                 Capsule()
                     .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75)
             )
-            .padding(.leading, 18)
-            .padding(.trailing, 8)
+            .padding(.leading, isLeft ? 8 : 18)
+            .padding(.trailing, isLeft ? 18 : 8)
             .frame(height: 32)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: isLeft ? .trailing : .leading)
             .background(Color.black)
             .clipShape(
                 UnevenRoundedRectangle(
                     topLeadingRadius: 0,
-                    bottomLeadingRadius: 0,
-                    bottomTrailingRadius: 11,
+                    bottomLeadingRadius: isLeft ? 11 : 0,
+                    bottomTrailingRadius: isLeft ? 0 : 11,
                     topTrailingRadius: 0,
                     style: .continuous
                 )
             )
+            .environment(\.layoutDirection, .leftToRight)
     }
 
     private var floatingBody: some View {
