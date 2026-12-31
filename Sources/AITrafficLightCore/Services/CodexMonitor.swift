@@ -1,6 +1,32 @@
 import Foundation
 
 public final class CodexMonitor: @unchecked Sendable {
+    private struct RolloutCacheKey: Hashable {
+        let path: String
+        let stat: FileStat
+    }
+
+    private struct RolloutSummary: Sendable {
+        let pendingInput: (reason: String, stamp: TimeInterval)?
+        let lastApproval: (reason: String, stamp: TimeInterval)?
+        let isActiveAfterEnd: Bool
+        let completedStamp: TimeInterval?
+        let fileMtime: TimeInterval
+    }
+
+    private struct RolloutCacheEntry {
+        let summary: RolloutSummary
+        var lastAccessTick: UInt64
+    }
+
+    private struct CachedThreadRow: Sendable {
+        let id: String
+        let title: String
+        let updatedSeconds: TimeInterval
+        let projectName: String?
+        let rolloutPath: String
+    }
+
     public let baseDirectory: URL
     private let sqliteReader: SQLiteReader
     private let tailReader: TailFileReader
@@ -8,6 +34,17 @@ public final class CodexMonitor: @unchecked Sendable {
     private var lastSuccessfulResults: [ObservedConversation] = []
     private var lastSuccessfulAt: Date?
     private let cacheTTL: TimeInterval = 30.0
+
+    private var cachedDBPath: String?
+    private var cachedDBPathResolvedAt: Date?
+    private var cachedDBFingerprint: SQLiteDatabaseFingerprint?
+    private var cachedDBRows: [CachedThreadRow]?
+    private var cachedDBFetchedAt: Date?
+    private let dbFingerprintSafetyTTL: TimeInterval = 15.0
+
+    private var rolloutCache: [RolloutCacheKey: RolloutCacheEntry] = [:]
+    private var rolloutAccessCounter: UInt64 = 0
+    private let maxCachedRollouts = 128
 
     public init(
         baseDirectory: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex", isDirectory: true),
@@ -20,10 +57,72 @@ public final class CodexMonitor: @unchecked Sendable {
     }
 
     public func poll(now: Date = Date()) -> [ObservedConversation] {
-        guard let dbPath = resolveStateDatabasePath() else {
+        guard let dbPath = resolveStateDatabasePath(now: now) else {
             return []
         }
 
+        guard let threadRows = loadThreadRows(dbPath: dbPath, now: now) else {
+            cacheLock.lock()
+            let isFresh = lastSuccessfulAt.map { now.timeIntervalSince($0) <= cacheTTL } ?? false
+            let cached = isFresh ? lastSuccessfulResults : []
+            cacheLock.unlock()
+            return cached
+        }
+
+        var results: [ObservedConversation] = []
+        results.reserveCapacity(threadRows.count)
+
+        for (index, row) in threadRows.enumerated() {
+            let updatedAt = Date(timeIntervalSince1970: row.updatedSeconds)
+            let isRecent = index < 20 || now.timeIntervalSince(updatedAt) < 24 * 3600
+
+            var rawStatus: RawConversationStatus = .idle(stamp: row.updatedSeconds)
+            var subtitle = ""
+
+            if isRecent, !row.rolloutPath.isEmpty {
+                let parsed = parseOrUseCachedRollout(
+                    atPath: row.rolloutPath,
+                    now: now,
+                    fallbackUpdatedAt: row.updatedSeconds
+                )
+                rawStatus = parsed.status
+                subtitle = parsed.subtitle
+            }
+
+            results.append(ObservedConversation(
+                app: .codex,
+                conversationId: row.id,
+                title: row.title,
+                subtitle: subtitle,
+                rawStatus: rawStatus,
+                updatedAt: updatedAt,
+                projectName: row.projectName
+            ))
+        }
+
+        cacheLock.lock()
+        lastSuccessfulResults = results
+        lastSuccessfulAt = now
+        cacheLock.unlock()
+        return results
+    }
+
+    private func loadThreadRows(dbPath: String, now: Date) -> [CachedThreadRow]? {
+        let currentFP = sqliteReader.fingerprint(forDatabasePath: dbPath)
+        cacheLock.lock()
+        if let currentFP,
+           let cachedFP = cachedDBFingerprint,
+           cachedFP == currentFP,
+           let cachedRows = cachedDBRows,
+           let fetchedAt = cachedDBFetchedAt,
+           now.timeIntervalSince(fetchedAt) < dbFingerprintSafetyTTL {
+            cacheLock.unlock()
+            return cachedRows
+        }
+        cacheLock.unlock()
+
+        // `+archived = 0` prevents SQLite from choosing the low-selectivity `idx_threads_archived`
+        // + TEMP B-TREE full table sort, forcing an O(LIMIT) walk on `idx_threads_updated_at` (~13x faster).
         let sql = """
         SELECT id,
                coalesce(nullif(name,''), nullif(title,''), preview, first_user_message) AS display_title,
@@ -32,7 +131,7 @@ public final class CodexMonitor: @unchecked Sendable {
                updated_at_ms,
                cwd
         FROM threads
-        WHERE archived = 0
+        WHERE +archived = 0
           AND (attached_thread_parent_id IS NULL OR attached_thread_parent_id = '')
           AND (thread_source IS NULL OR thread_source != 'subagent')
           AND source NOT LIKE '{"subagent"%'
@@ -40,16 +139,12 @@ public final class CodexMonitor: @unchecked Sendable {
         LIMIT 35
         """
         guard let rows = sqliteReader.queryOptional(databasePath: dbPath, sql: sql) else {
-            cacheLock.lock()
-            let isFresh = lastSuccessfulAt.map { now.timeIntervalSince($0) <= cacheTTL } ?? false
-            let cached = isFresh ? lastSuccessfulResults : []
-            cacheLock.unlock()
-            return cached
+            return nil
         }
-        var results: [ObservedConversation] = []
-        results.reserveCapacity(rows.count)
 
-        for (index, row) in rows.enumerated() {
+        var parsedRows: [CachedThreadRow] = []
+        parsedRows.reserveCapacity(rows.count)
+        for row in rows {
             guard let id = row["id"]?.stringValue, !id.isEmpty else { continue }
             let rawTitle = row["display_title"]?.stringValue
             let title = DateParsing.cleanTitle(rawTitle, fallback: "Codex 对话")
@@ -61,66 +156,106 @@ public final class CodexMonitor: @unchecked Sendable {
             } else {
                 updatedSeconds = now.timeIntervalSince1970
             }
-            let updatedAt = Date(timeIntervalSince1970: updatedSeconds)
             let cwd = row["cwd"]?.stringValue
             let projectName = cwd.flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0).lastPathComponent }
-
             let rolloutPath = row["rollout_path"]?.stringValue ?? ""
-            let isRecent = index < 20 || now.timeIntervalSince(updatedAt) < 24 * 3600
-
-            var rawStatus: RawConversationStatus = .idle(stamp: updatedSeconds)
-            var subtitle = ""
-
-            if isRecent, !rolloutPath.isEmpty {
-                let (lines, fileMtime) = tailReader.readTailLinesUntilMatch(
-                    atPath: rolloutPath,
-                    initialBytes: 65_536,
-                    maxBytes: 16_777_216,
-                    matchAnyOf: ["\"task_started\"", "\"task_complete\"", "\"turn_aborted\""]
-                )
-                let parsed = Self.parseRolloutTail(
-                    lines: lines,
-                    fileMtime: fileMtime ?? updatedSeconds,
-                    now: now,
-                    fallbackUpdatedAt: updatedSeconds
-                )
-                rawStatus = parsed.status
-                subtitle = parsed.subtitle
-            }
-
-            results.append(ObservedConversation(
-                app: .codex,
-                conversationId: id,
+            parsedRows.append(CachedThreadRow(
+                id: id,
                 title: title,
-                subtitle: subtitle,
-                rawStatus: rawStatus,
-                updatedAt: updatedAt,
-                projectName: projectName
+                updatedSeconds: updatedSeconds,
+                projectName: projectName,
+                rolloutPath: rolloutPath
             ))
         }
 
         cacheLock.lock()
-        lastSuccessfulResults = results
-        lastSuccessfulAt = now
+        cachedDBFingerprint = currentFP
+        cachedDBRows = parsedRows
+        cachedDBFetchedAt = now
         cacheLock.unlock()
-        return results
+        return parsedRows
     }
 
-    private func resolveStateDatabasePath() -> String? {
+    private func parseOrUseCachedRollout(
+        atPath rolloutPath: String,
+        now: Date,
+        fallbackUpdatedAt: TimeInterval
+    ) -> (status: RawConversationStatus, subtitle: String) {
+        guard let stat = TailFileReader.statFile(atPath: rolloutPath) else {
+            return (.idle(stamp: fallbackUpdatedAt), "")
+        }
+
+        let cacheKey = RolloutCacheKey(path: rolloutPath, stat: stat)
+        cacheLock.lock()
+        if var entry = rolloutCache[cacheKey] {
+            rolloutAccessCounter &+= 1
+            entry.lastAccessTick = rolloutAccessCounter
+            rolloutCache[cacheKey] = entry
+            cacheLock.unlock()
+            return Self.evaluateRolloutSummary(entry.summary, now: now, fallbackUpdatedAt: fallbackUpdatedAt)
+        }
+        cacheLock.unlock()
+
+        let (lines, fileMtime) = tailReader.readTailLinesUntilMatch(
+            atPath: rolloutPath,
+            stat: stat,
+            initialBytes: 65_536,
+            maxBytes: 16_777_216,
+            matchAnyOf: ["\"task_started\"", "\"task_complete\"", "\"turn_aborted\""]
+        )
+        let summary = Self.extractRolloutSummary(lines: lines, fileMtime: fileMtime ?? fallbackUpdatedAt)
+
+        cacheLock.lock()
+        rolloutAccessCounter &+= 1
+        // Drop any older stat entries for this same path before inserting the fresh one
+        if rolloutCache.count >= maxCachedRollouts {
+            for existingKey in rolloutCache.keys where existingKey.path == rolloutPath {
+                rolloutCache.removeValue(forKey: existingKey)
+            }
+            while rolloutCache.count >= maxCachedRollouts,
+                  let victim = rolloutCache.min(by: { $0.value.lastAccessTick < $1.value.lastAccessTick }) {
+                rolloutCache.removeValue(forKey: victim.key)
+            }
+        }
+        rolloutCache[cacheKey] = RolloutCacheEntry(summary: summary, lastAccessTick: rolloutAccessCounter)
+        cacheLock.unlock()
+
+        return Self.evaluateRolloutSummary(summary, now: now, fallbackUpdatedAt: fallbackUpdatedAt)
+    }
+
+    private func resolveStateDatabasePath(now: Date) -> String? {
+        cacheLock.lock()
+        if let cached = cachedDBPath,
+           let resolvedAt = cachedDBPathResolvedAt,
+           now.timeIntervalSince(resolvedAt) < 30.0,
+           TailFileReader.statFile(atPath: cached) != nil {
+            cacheLock.unlock()
+            return cached
+        }
+        cacheLock.unlock()
+
         guard let items = try? FileManager.default.contentsOfDirectory(atPath: baseDirectory.path) else {
             return nil
         }
         let candidates = items.filter { $0.hasPrefix("state_") && $0.hasSuffix(".sqlite") }
-        guard !candidates.isEmpty else {
+        let resolved: String?
+        if candidates.isEmpty {
             let fallback = baseDirectory.appendingPathComponent("state_5.sqlite").path
-            return FileManager.default.fileExists(atPath: fallback) ? fallback : nil
+            resolved = TailFileReader.statFile(atPath: fallback) != nil ? fallback : nil
+        } else {
+            let sorted = candidates.sorted { a, b in
+                let numA = Int(a.replacingOccurrences(of: "state_", with: "").replacingOccurrences(of: ".sqlite", with: "")) ?? 0
+                let numB = Int(b.replacingOccurrences(of: "state_", with: "").replacingOccurrences(of: ".sqlite", with: "")) ?? 0
+                return numA > numB
+            }
+            resolved = baseDirectory.appendingPathComponent(sorted[0]).path
         }
-        let sorted = candidates.sorted { a, b in
-            let numA = Int(a.replacingOccurrences(of: "state_", with: "").replacingOccurrences(of: ".sqlite", with: "")) ?? 0
-            let numB = Int(b.replacingOccurrences(of: "state_", with: "").replacingOccurrences(of: ".sqlite", with: "")) ?? 0
-            return numA > numB
-        }
-        return baseDirectory.appendingPathComponent(sorted[0]).path
+
+        cacheLock.lock()
+        cachedDBPath = resolved
+        cachedDBPathResolvedAt = now
+        cacheLock.unlock()
+        return resolved
     }
 
     public static func parseRolloutTail(
@@ -129,6 +264,14 @@ public final class CodexMonitor: @unchecked Sendable {
         now: Date = Date(),
         fallbackUpdatedAt: TimeInterval
     ) -> (status: RawConversationStatus, subtitle: String) {
+        let summary = extractRolloutSummary(lines: lines, fileMtime: fileMtime)
+        return evaluateRolloutSummary(summary, now: now, fallbackUpdatedAt: fallbackUpdatedAt)
+    }
+
+    private static func extractRolloutSummary(
+        lines: [String],
+        fileMtime: TimeInterval
+    ) -> RolloutSummary {
         var lastTaskStartedIdx: Int?
         var lastTaskCompleteIdx: Int?
         var lastTaskCompleteTs: TimeInterval?
@@ -141,23 +284,60 @@ public final class CodexMonitor: @unchecked Sendable {
         var openUserInputCalls: [String: (idx: Int, reason: String, ts: TimeInterval)] = [:]
         var pendingAsyncUserInputs: [String: (idx: Int, reason: String, ts: TimeInterval)] = [:]
 
-        for (idx, line) in lines.enumerated() {
+        // Fast backward skip: any verified `event_msg` with `task_complete` or `turn_aborted`
+        // resets all pending input/approval trackers and dominates earlier lifecycle indices.
+        // Starting forward parsing at the last verified terminal event is mathematically identical
+        // to parsing from index 0, while skipping thousands of older lines in multi-MB rollouts.
+        var startIndex = 0
+        for revIdx in stride(from: lines.count - 1, through: 0, by: -1) {
+            let line = lines[revIdx]
+            guard TailFileReader.utf8Contains(line, asciiNeedle: "\"event_msg\""),
+                  (TailFileReader.utf8Contains(line, asciiNeedle: "\"task_complete\"")
+                   || TailFileReader.utf8Contains(line, asciiNeedle: "\"turn_aborted\"")),
+                  let data = line.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  (obj["type"] as? String) == "event_msg",
+                  let payload = obj["payload"] as? [String: Any],
+                  let pType = payload["type"] as? String,
+                  (pType == "task_complete" || pType == "turn_aborted") else {
+                continue
+            }
+            startIndex = revIdx
+            break
+        }
+
+        for idx in startIndex..<lines.count {
+            let line = lines[idx]
+            // Fast byte-level pre-filter: skip lines that are neither event_msg nor response_item
+            // (e.g. session_meta, turn_context, compacted), and skip noisy token_count telemetry.
+            let isEventMsg = TailFileReader.utf8Contains(line, asciiNeedle: "\"event_msg\"")
+            let isResponseItem = !isEventMsg && TailFileReader.utf8Contains(line, asciiNeedle: "\"response_item\"")
+            guard isEventMsg || isResponseItem else {
+                continue
+            }
+            if isEventMsg && TailFileReader.utf8Contains(line, asciiNeedle: "\"token_count\"") {
+                continue
+            }
+
             guard let data = line.data(using: .utf8),
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                 continue
             }
             let topType = (obj["type"] as? String) ?? ""
-            let ts = DateParsing.parse(obj["timestamp"] as? String)?.timeIntervalSince1970 ?? fileMtime
             let payload = obj["payload"] as? [String: Any]
             let payloadType = (payload?["type"] as? String) ?? ""
 
+            @inline(__always)
+            func parsedTimestamp() -> TimeInterval {
+                DateParsing.parse(obj["timestamp"] as? String)?.timeIntervalSince1970 ?? fileMtime
+            }
+
             if topType == "event_msg" {
-                let lowerType = payloadType.lowercased()
                 if payloadType == "task_started" {
                     lastTaskStartedIdx = idx
                 } else if payloadType == "task_complete" {
                     lastTaskCompleteIdx = idx
-                    lastTaskCompleteTs = ts
+                    lastTaskCompleteTs = parsedTimestamp()
                     openUserInputCalls.removeAll()
                     pendingAsyncUserInputs.removeAll()
                     lastApprovalEventIdx = nil
@@ -170,25 +350,30 @@ public final class CodexMonitor: @unchecked Sendable {
                     openUserInputCalls.removeAll()
                     pendingAsyncUserInputs.removeAll()
                     lastApprovalEventIdx = nil
-                } else if lowerType.contains("approval") || lowerType.contains("elicitation") || lowerType.contains("user_input_request") || lowerType.contains("plan_approval") {
-                    lastApprovalEventIdx = idx
-                    lastApprovalReason = "等待你审批确认"
-                    lastApprovalTs = ts
+                } else {
+                    let lowerType = payloadType.lowercased()
+                    if lowerType.contains("approval") || lowerType.contains("elicitation") || lowerType.contains("user_input_request") || lowerType.contains("plan_approval") {
+                        lastApprovalEventIdx = idx
+                        lastApprovalReason = "等待你审批确认"
+                        lastApprovalTs = parsedTimestamp()
+                    }
                 }
             } else if topType == "response_item", let payload {
                 if payloadType == "function_call" || payloadType == "custom_tool_call" {
                     lastActiveWorkIdx = idx
                     let name = (payload["name"] as? String) ?? ""
-                    let callId = (payload["call_id"] as? String) ?? "idx_\(idx)"
                     if name == "request_user_input_async" {
-                        pendingAsyncUserInputs[callId] = (idx: idx, reason: "等待你选择/输入", ts: ts)
-                    } else if ["request_user_input", "ask_user_question", "request_permissions"].contains(name) {
+                        let callId = (payload["call_id"] as? String) ?? "idx_\(idx)"
+                        pendingAsyncUserInputs[callId] = (idx: idx, reason: "等待你选择/输入", ts: parsedTimestamp())
+                    } else if name == "request_user_input" || name == "ask_user_question" || name == "request_permissions" {
+                        let callId = (payload["call_id"] as? String) ?? "idx_\(idx)"
                         let reason = (name == "request_permissions") ? "等待你审批确认" : "等待你选择/输入"
-                        openUserInputCalls[callId] = (idx: idx, reason: reason, ts: ts)
+                        openUserInputCalls[callId] = (idx: idx, reason: reason, ts: parsedTimestamp())
                     }
                 } else if payloadType == "function_call_output" || payloadType == "custom_tool_call_output" {
                     lastActiveWorkIdx = idx
-                    if let callId = payload["call_id"] as? String {
+                    if (!openUserInputCalls.isEmpty || !pendingAsyncUserInputs.isEmpty),
+                       let callId = payload["call_id"] as? String {
                         openUserInputCalls.removeValue(forKey: callId)
                         if pendingAsyncUserInputs[callId] != nil && !Self.isAcceptedAsyncAck(payload["output"]) {
                             pendingAsyncUserInputs.removeValue(forKey: callId)
@@ -210,47 +395,60 @@ public final class CodexMonitor: @unchecked Sendable {
             }
         }
 
-        // 1. Check unresolved user input call (sync or async) or trailing approval request
+        let maxEndIdx = max(lastTaskCompleteIdx ?? -1, lastTurnAbortedIdx ?? -1)
+
+        var pendingInput: (reason: String, stamp: TimeInterval)?
         let allPendingInputs = Array(openUserInputCalls.values) + Array(pendingAsyncUserInputs.values)
-        if let pendingCall = allPendingInputs.max(by: { $0.idx < $1.idx }) {
-            let maxEndIdx = max(lastTaskCompleteIdx ?? -1, lastTurnAbortedIdx ?? -1)
-            if pendingCall.idx > maxEndIdx {
-                return (.needsInput(reason: pendingCall.reason, stamp: pendingCall.ts), pendingCall.reason)
-            }
+        if let pendingCall = allPendingInputs.max(by: { $0.idx < $1.idx }), pendingCall.idx > maxEndIdx {
+            pendingInput = (reason: pendingCall.reason, stamp: pendingCall.ts)
         }
 
-        if let approvalIdx = lastApprovalEventIdx {
-            let maxEndIdx = max(lastTaskCompleteIdx ?? -1, lastTurnAbortedIdx ?? -1)
-            if approvalIdx > maxEndIdx {
-                let reason = lastApprovalReason ?? "等待你审批确认"
-                return (.needsInput(reason: reason, stamp: lastApprovalTs ?? fileMtime), reason)
-            }
+        var lastApproval: (reason: String, stamp: TimeInterval)?
+        if let approvalIdx = lastApprovalEventIdx, approvalIdx > maxEndIdx {
+            lastApproval = (reason: lastApprovalReason ?? "等待你审批确认", stamp: lastApprovalTs ?? fileMtime)
         }
 
-        // 2. Active turn or active work occurring after last completion
         let startIdx = lastTaskStartedIdx ?? -1
         let completeIdx = lastTaskCompleteIdx ?? -1
         let abortIdx = lastTurnAbortedIdx ?? -1
         let activeWorkIdx = lastActiveWorkIdx ?? -1
-        let recentlyModified = now.timeIntervalSince1970 - fileMtime <= 2 * 3600
+        let isActiveAfterEnd = (startIdx > completeIdx && startIdx > abortIdx) || (activeWorkIdx > completeIdx && activeWorkIdx > abortIdx)
+        let completedStamp: TimeInterval? = (completeIdx >= 0 && completeIdx > abortIdx) ? (lastTaskCompleteTs ?? fileMtime) : nil
 
-        if (startIdx > completeIdx && startIdx > abortIdx) || (activeWorkIdx > completeIdx && activeWorkIdx > abortIdx) {
+        return RolloutSummary(
+            pendingInput: pendingInput,
+            lastApproval: lastApproval,
+            isActiveAfterEnd: isActiveAfterEnd,
+            completedStamp: completedStamp,
+            fileMtime: fileMtime
+        )
+    }
+
+    private static func evaluateRolloutSummary(
+        _ summary: RolloutSummary,
+        now: Date,
+        fallbackUpdatedAt: TimeInterval
+    ) -> (status: RawConversationStatus, subtitle: String) {
+        if let pending = summary.pendingInput {
+            return (.needsInput(reason: pending.reason, stamp: pending.stamp), pending.reason)
+        }
+        if let approval = summary.lastApproval {
+            return (.needsInput(reason: approval.reason, stamp: approval.stamp), approval.reason)
+        }
+        if summary.isActiveAfterEnd {
+            let recentlyModified = now.timeIntervalSince1970 - summary.fileMtime <= 2 * 3600
             if recentlyModified {
                 return (.running, "正在执行任务")
             } else {
                 return (.idle(stamp: fallbackUpdatedAt), "")
             }
         }
-
-        // 3. Completed only when task_complete is the final terminal event and settled >= 3s
-        if completeIdx >= 0 && completeIdx > abortIdx {
-            let stamp = lastTaskCompleteTs ?? fileMtime
+        if let stamp = summary.completedStamp {
             if now.timeIntervalSince1970 - stamp < 3.0 {
                 return (.running, "正在收尾")
             }
             return (.completed(stamp: stamp), "已完成，待查看")
         }
-
         return (.idle(stamp: fallbackUpdatedAt), "")
     }
 

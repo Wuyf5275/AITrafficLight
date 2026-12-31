@@ -510,6 +510,28 @@ struct MonitorAndStateTests {
         #expect(AntigravityAccessibilityJumper.titleMatches(candidate: "AI Chat Traffic Light Wid…", target: "AI Chat Traffic Light Widget"))
         #expect(!AntigravityAccessibilityJumper.titleMatches(candidate: "Short", target: "Short Extra"))
 
+        #expect(AntigravityAccessibilityJumper.matchesSearchResultById(
+            rowText: "Quarterly Architecture Roadmap demo-project \(targetId) 22m",
+            childTexts: ["Quarterly Architecture Roadmap", "demo-project", targetId, "22m"],
+            conversationId: targetId
+        ))
+        #expect(!AntigravityAccessibilityJumper.matchesSearchResultById(
+            rowText: "Quarterly Architecture Roadmap demo-project 22m",
+            childTexts: ["Quarterly Architecture Roadmap", "demo-project", "22m"],
+            conversationId: targetId
+        ))
+        #expect(AntigravityAccessibilityJumper.matchesSearchResultByTitle(
+            childTexts: ["Quarterly Architecture Roadmap", "demo-project", "22m"],
+            fallbackText: "",
+            title: "Quarterly Architecture Roadmap"
+        ))
+        // Body snippet mentioning the target title in another conversation must NOT match.
+        #expect(!AntigravityAccessibilityJumper.matchesSearchResultByTitle(
+            childTexts: ["Permission Troubleshooting", "workspace-a", "...mentioned Quarterly Architecture Roadmap ..."],
+            fallbackText: "Permission Troubleshooting workspace-a ...Quarterly Architecture Roadmap...",
+            title: "Quarterly Architecture Roadmap"
+        ))
+
         #expect(CodexAccessibilityMonitor.titleMatches(candidate: "创建skill市场页面HTML原型", target: "创建skill市场页面HTML原型"))
         #expect(CodexAccessibilityMonitor.titleMatches(candidate: "创建skill市场页面HT…", target: "创建skill市场页面HTML原型"))
         #expect(!CodexAccessibilityMonitor.titleMatches(candidate: "ABC", target: "ABCDEFGH"))
@@ -897,5 +919,311 @@ struct MonitorAndStateTests {
         // old-read MUST NOT resurrect as Green after its stamp was pruned!
         let afterPrune = store.reconcile(observed: [obsOld])
         #expect(afterPrune.isEmpty)
+    }
+
+    @Test
+    func quickSenderBuildsEncodedDeepLinksForAllApps() {
+        #expect(QuickSender.composeURL(for: .antigravity, prompt: "   \n  ") == nil)
+
+        let agyURL = QuickSender.composeURL(for: .antigravity, prompt: "帮我查 A&B=1+2 #日志")
+        #expect(agyURL != nil)
+        #expect(agyURL?.scheme == "antigravity")
+        #expect(agyURL?.host == "open")
+        let agyQuery = URLComponents(url: agyURL!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        #expect(agyQuery.first(where: { $0.name == "prompt" })?.value == "帮我查 A&B=1+2 #日志")
+
+        let agyWithPath = QuickSender.composeURL(
+            for: .antigravity,
+            prompt: "运行单测",
+            workspacePath: "/Users/test/my project"
+        )
+        let agyPathQuery = URLComponents(url: agyWithPath!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        #expect(agyPathQuery.first(where: { $0.name == "path" })?.value == "/Users/test/my project")
+        #expect(agyPathQuery.first(where: { $0.name == "prompt" })?.value == "运行单测")
+
+        let codexURL = QuickSender.composeURL(for: .codex, prompt: "查找AI制作抖音视频经验分享")
+        #expect(codexURL?.scheme == "codex")
+        #expect(codexURL?.host == "threads")
+        #expect(codexURL?.path == "/new")
+        let codexQuery = URLComponents(url: codexURL!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        #expect(codexQuery.first(where: { $0.name == "prompt" })?.value == "查找AI制作抖音视频经验分享")
+
+        let claudeURL = QuickSender.composeURL(for: .claude, prompt: "Refactor parser")
+        #expect(claudeURL?.scheme == "claude")
+        #expect(claudeURL?.host == "new")
+        let claudeQuery = URLComponents(url: claudeURL!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        #expect(claudeQuery.first(where: { $0.name == "prompt" })?.value == "Refactor parser")
+    }
+
+    @Test
+    func quickSenderAttachmentsAndStorePruning() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        // Create an old screenshot (> 7 days) and ensure saving a new one prunes it
+        let staleURL = tempDir.appendingPathComponent("shot-old.png")
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: staleURL)
+        try FileManager.default.setAttributes(
+            [.modificationDate: now.addingTimeInterval(-9 * 24 * 3600)],
+            ofItemAtPath: staleURL.path
+        )
+
+        let saved = try QuickSendAttachmentStore.savePNGData(Data([0x89, 0x50, 0x4E, 0x47]), in: tempDir, now: now)
+        #expect(FileManager.default.fileExists(atPath: saved.fileURL.path))
+        #expect(!FileManager.default.fileExists(atPath: staleURL.path))
+
+        // Image-only prompt for Antigravity embeds file path
+        let agyOnly = QuickSender.composePromptText(prompt: "  ", attachments: [saved], for: .antigravity)
+        #expect(agyOnly?.contains(saved.fileURL.path) == true)
+
+        // Text + image for Codex embeds both
+        let codexBoth = QuickSender.composePromptText(prompt: "看下这个报错", attachments: [saved], for: .codex)
+        #expect(codexBoth?.contains("看下这个报错") == true)
+        #expect(codexBoth?.contains(saved.fileURL.path) == true)
+
+        // Claude keeps prompt clean (image delivered via pasteboard)
+        let claudeBoth = QuickSender.composePromptText(prompt: "看下这个报错", attachments: [saved], for: .claude)
+        #expect(claudeBoth == "看下这个报错")
+        #expect(QuickSender.composePromptText(prompt: "", attachments: [saved], for: .claude) == "请查看截图")
+    }
+
+    @Test
+    func antigravityPrefersChineseFirstUserPromptAndExtractsWorkspaceName() throws {
+        let headLines = [
+            #"{"step_index":0,"type":"USER_INPUT","status":"DONE","content":"<USER_REQUEST>\nChatGPT 的这个功能能否在 antigravity 上实现？\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-17\n</ADDITIONAL_METADATA>"}"#
+        ]
+        #expect(AntigravityMonitor.extractFirstUserPrompt(from: headLines) == "ChatGPT 的这个功能能否在 antigravity 上实现？")
+        #expect(AntigravityMonitor.containsCJK("中文标题"))
+        #expect(!AntigravityMonitor.containsCJK("ChatGPT Feature On Antigravity"))
+        #expect(AntigravityMonitor.extractProjectName(fromWorkspaceURIs: #"["file:///Users/test/workspace/multi-agent"]"#) == "multi-agent")
+        #expect(AntigravityMonitor.extractProjectName(fromWorkspaceURIs: "[]") == nil)
+
+        // End-to-end poll test: English DB title gets replaced by Chinese transcript prompt while preserving jumpTitle
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let convId = "conv-zh-test"
+        let logsDir = tempDir
+            .appendingPathComponent("brain/\(convId)/.system_generated/logs", isDirectory: true)
+        try FileManager.default.createDirectory(at: logsDir, withIntermediateDirectories: true)
+        try (headLines[0] + "\n").write(
+            to: logsDir.appendingPathComponent("transcript.jsonl"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let dbPath = tempDir.appendingPathComponent("conversation_summaries.db").path
+        var db: OpaquePointer?
+        #expect(sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK)
+        guard let db else { return }
+        defer { sqlite3_close(db) }
+
+        let sql = """
+        CREATE TABLE conversation_summaries (
+            conversation_id TEXT PRIMARY KEY,
+            title TEXT,
+            preview TEXT,
+            status TEXT,
+            not_fully_idle INTEGER,
+            killed INTEGER,
+            last_modified_time TEXT,
+            last_user_input_time TEXT,
+            parent_conversation_id TEXT,
+            step_count INTEGER,
+            raw_summary BLOB,
+            workspace_uris TEXT
+        );
+        INSERT INTO conversation_summaries VALUES (
+            '\(convId)',
+            'ChatGPT Feature On Antigravity',
+            'ChatGPT Feature On Antigravity',
+            'CASCADE_RUN_STATUS_RUNNING',
+            1, 0,
+            '2026-12-17 12:58:06.000000+00:00',
+            '2026-12-17 12:54:51.000000+00:00',
+            '', 10, X'',
+            '["file:///Users/test/workspace/multi-agent"]'
+        );
+        """
+        #expect(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+
+        let observed = AntigravityMonitor(baseDirectory: tempDir).poll(now: Date())
+        #expect(observed.count == 1)
+        #expect(observed.first?.title == "ChatGPT 的这个功能能否在 antigravity 上实现？")
+        #expect(observed.first?.jumpTitle == "ChatGPT Feature On Antigravity")
+        #expect(observed.first?.projectName == "multi-agent")
+        #expect(observed.first?.isCLI == false)
+    }
+
+    @Test
+    func antigravityMonitorDetectsCLISessionsAndResolvesSiblingTranscriptAndWorkspaceURL() throws {
+        let rootDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        let agyDir = rootDir.appendingPathComponent("antigravity", isDirectory: true)
+        let cliDir = rootDir.appendingPathComponent("antigravity-cli", isDirectory: true)
+        let convId = "cli-session-1"
+        let cliLogsDir = cliDir.appendingPathComponent("brain/\(convId)/.system_generated/logs", isDirectory: true)
+        try FileManager.default.createDirectory(at: agyDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: cliLogsDir, withIntermediateDirectories: true)
+
+        let cliLine = #"{"step_index":0,"type":"USER_INPUT","status":"DONE","content":"<USER_REQUEST>\n# 挑战我的数字人格。只读当前工作目录\n</USER_REQUEST>"}"# + "\n"
+        try cliLine.write(to: cliLogsDir.appendingPathComponent("transcript.jsonl"), atomically: true, encoding: .utf8)
+
+        let dbPath = agyDir.appendingPathComponent("conversation_summaries.db").path
+        var db: OpaquePointer?
+        #expect(sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK)
+        guard let db else { return }
+        defer { sqlite3_close(db) }
+
+        let sql = """
+        CREATE TABLE conversation_summaries (
+            conversation_id TEXT PRIMARY KEY,
+            title TEXT,
+            preview TEXT,
+            status TEXT,
+            not_fully_idle INTEGER,
+            killed INTEGER,
+            last_modified_time TEXT,
+            last_user_input_time TEXT,
+            parent_conversation_id TEXT,
+            step_count INTEGER,
+            raw_summary BLOB,
+            workspace_uris TEXT,
+            source TEXT,
+            app_data_dir TEXT
+        );
+        INSERT INTO conversation_summaries VALUES (
+            '\(convId)',
+            '',
+            '',
+            'CASCADE_RUN_STATUS_IDLE',
+            0, 0,
+            '2026-12-18 14:10:00.000000+00:00',
+            '2026-12-18 14:09:00.000000+00:00',
+            '', 5, X'',
+            '["file:///Users/test/03-%E6%95%B0%E5%AD%97%E4%BA%BA%E6%A0%BC%E6%8C%91%E6%88%98"]',
+            'CORTEX_TRAJECTORY_SOURCE_CLI',
+            'antigravity-cli'
+        );
+        """
+        #expect(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+
+        let observed = AntigravityMonitor(baseDirectory: agyDir).poll(now: Date(timeIntervalSince1970: 1_800_000_000))
+        #expect(observed.count == 1)
+        let item = try #require(observed.first)
+        #expect(item.isCLI == true)
+        #expect(item.title == "# 挑战我的数字人格。只读当前工作目录")
+        #expect(item.projectName == "03-数字人格挑战")
+        #expect(item.workspaceURL?.path == "/Users/test/03-数字人格挑战")
+
+        let store = StateStore(
+            storageURL: rootDir.appendingPathComponent("state.json"),
+            initialNow: Date(timeIntervalSince1970: 1_700_000_000)
+        )
+        let reconciled = store.reconcile(observed: observed)
+        #expect(reconciled.first?.displayTag == "AGY·CLI")
+        #expect(reconciled.first?.workspaceURL?.path == "/Users/test/03-数字人格挑战")
+    }
+
+    @Test
+    func fastDateParsingMatchesISO8601AcrossFormatsAndTimezones() throws {
+        let isoFrac = ISO8601DateFormatter()
+        isoFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let isoBasic = ISO8601DateFormatter()
+        isoBasic.formatOptions = [.withInternetDateTime]
+
+        let cases: [(String, Date?)] = [
+            ("2026-12-04T05:00:15Z", isoBasic.date(from: "2026-12-04T05:00:15Z")),
+            ("2026-12-04T05:00:15.123Z", isoFrac.date(from: "2026-12-04T05:00:15.123Z")),
+            ("2026-12-18 14:10:00.250000+08:00", isoFrac.date(from: "2026-12-18T14:10:00.250+08:00")),
+            ("2024-02-29T23:59:59.5-05:30", isoFrac.date(from: "2024-02-29T23:59:59.500-05:30")),
+            ("  1970-01-01T00:00:00Z  ", Date(timeIntervalSince1970: 0)),
+            ("2026-12-31 03:44:50+00:00", isoBasic.date(from: "2026-12-31T03:44:50Z"))
+        ]
+        for (raw, expected) in cases {
+            let actual = try #require(DateParsing.parse(raw), "Failed to parse \(raw)")
+            let exp = try #require(expected)
+            #expect(abs(actual.timeIntervalSince1970 - exp.timeIntervalSince1970) < 0.001, "Mismatch for \(raw)")
+        }
+
+        // Non-leap year Feb 29 must be rejected
+        #expect(DateParsing.parse("2026-02-29T00:00:00Z") == nil)
+        #expect(DateParsing.parse("") == nil)
+    }
+
+    @Test
+    func codexMonitorRolloutCachePreservesDynamicSettlingWindowAndInvalidatesOnWrite() throws {
+        let tempDir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let baseNow = Date()
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let t0Str = iso.string(from: baseNow.addingTimeInterval(-10))
+        let tCompleteStr = iso.string(from: baseNow)
+        let tNextStartStr = iso.string(from: baseNow.addingTimeInterval(6))
+
+        let rolloutURL = tempDir.appendingPathComponent("rollout-cache-test.jsonl")
+        let initialContent = """
+        {"timestamp":"\(t0Str)","type":"event_msg","payload":{"type":"task_started"}}
+        {"timestamp":"\(tCompleteStr)","type":"event_msg","payload":{"type":"task_complete"}}
+        """ + "\n"
+        try initialContent.write(to: rolloutURL, atomically: true, encoding: .utf8)
+
+        let dbPath = tempDir.appendingPathComponent("state_5.sqlite").path
+        var db: OpaquePointer?
+        #expect(sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK)
+        guard let db else { return }
+        defer { sqlite3_close(db) }
+
+        let nowSec = baseNow.timeIntervalSince1970
+        let sql = """
+        CREATE TABLE threads (
+            id TEXT PRIMARY KEY,
+            name TEXT,
+            title TEXT,
+            preview TEXT,
+            first_user_message TEXT,
+            rollout_path TEXT,
+            updated_at REAL,
+            updated_at_ms REAL,
+            cwd TEXT,
+            archived INTEGER,
+            attached_thread_parent_id TEXT,
+            thread_source TEXT,
+            source TEXT
+        );
+        INSERT INTO threads VALUES (
+            'thread-cache-1', 'Cache Test', '', '', '',
+            '\(rolloutURL.path)', \(nowSec), \(nowSec * 1000.0), '/tmp/demo',
+            0, '', 'cli', 'cli'
+        );
+        """
+        #expect(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+
+        let monitor = CodexMonitor(baseDirectory: tempDir)
+
+        // At t + 1s after task_complete, still settling -> .running ("正在收尾")
+        let obs1 = monitor.poll(now: baseNow.addingTimeInterval(1.0))
+        #expect(obs1.count == 1)
+        #expect(obs1[0].rawStatus == .running)
+
+        // At t + 5s after task_complete, file unchanged -> cache hit still evaluates .completed!
+        let obs2 = monitor.poll(now: baseNow.addingTimeInterval(5.0))
+        #expect(obs2.count == 1)
+        if case .completed = obs2[0].rawStatus {
+            // expected
+        } else {
+            Issue.record("Expected .completed from cached summary after 3s settle, got \(obs2[0].rawStatus)")
+        }
+
+        // Now append a new task_started to the rollout -> size changes -> cache invalidates -> .running
+        let updatedContent = initialContent + #"{"timestamp":"\#(tNextStartStr)","type":"event_msg","payload":{"type":"task_started"}}"# + "\n"
+        try updatedContent.write(to: rolloutURL, atomically: true, encoding: .utf8)
+        let obs3 = monitor.poll(now: baseNow.addingTimeInterval(7.0))
+        #expect(obs3.count == 1)
+        #expect(obs3[0].rawStatus == .running)
     }
 }

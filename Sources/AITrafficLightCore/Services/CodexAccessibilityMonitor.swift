@@ -26,7 +26,12 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
     private var cloudFinishedStamps: [String: TimeInterval] = [:]
     private var lastNonEmptySnapshots: [SidebarThreadSnapshot] = []
     private var lastNonEmptySnapshotsAt: Date?
+    private var lastAXPollAt: Date?
+    private var lastAXSucceeded: Bool = false
     private let snapshotCacheTTL: TimeInterval = 600.0
+    private let activeAXPollInterval: TimeInterval = 2.0
+    private let idleAXPollInterval: TimeInterval = 5.0
+    private let failedAXBackoffInterval: TimeInterval = 12.0
 
     public init() {}
 
@@ -77,7 +82,7 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
         guard Self.isTrusted() else {
             return existingCodexConversations
         }
-        let isCodexRunning = NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == "com.openai.codex" }
+        let isCodexRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.codex").isEmpty
         guard isCodexRunning else {
             lock.lock()
             lastNonEmptySnapshots.removeAll()
@@ -86,15 +91,39 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
             return existingCodexConversations
         }
 
+        lock.lock()
+        let hasActiveCloudThread = !runningSince.isEmpty || !activeNeedsInputStamps.isEmpty
+        let minInterval: TimeInterval
+        if !lastAXSucceeded && lastAXPollAt != nil {
+            minInterval = failedAXBackoffInterval
+        } else if hasActiveCloudThread {
+            minInterval = activeAXPollInterval
+        } else {
+            minInterval = idleAXPollInterval
+        }
+        if let lastPoll = lastAXPollAt, now.timeIntervalSince(lastPoll) < minInterval {
+            let isFresh = lastNonEmptySnapshotsAt.map { now.timeIntervalSince($0) <= snapshotCacheTTL } ?? false
+            let cached = isFresh ? lastNonEmptySnapshots : []
+            lock.unlock()
+            guard !cached.isEmpty else {
+                return existingCodexConversations
+            }
+            return merge(existingCodexConversations: existingCodexConversations, sidebarSnapshots: cached, now: now)
+        }
+        lastAXPollAt = now
+        lock.unlock()
+
         if let snapshots = readCodexSidebarSnapshots(), !snapshots.isEmpty {
             lock.lock()
             lastNonEmptySnapshots = snapshots
             lastNonEmptySnapshotsAt = now
+            lastAXSucceeded = true
             lock.unlock()
             return merge(existingCodexConversations: existingCodexConversations, sidebarSnapshots: snapshots, now: now)
         }
 
         lock.lock()
+        lastAXSucceeded = false
         let isFresh = lastNonEmptySnapshotsAt.map { now.timeIntervalSince($0) <= snapshotCacheTTL } ?? false
         let cached = isFresh ? lastNonEmptySnapshots : []
         lock.unlock()
@@ -334,7 +363,7 @@ public final class CodexAccessibilityMonitor: @unchecked Sendable {
     }
 
     private func readCodexSidebarSnapshots() -> [SidebarThreadSnapshot]? {
-        guard let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.openai.codex" }) else {
+        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.codex").first else {
             return nil
         }
         let pid = app.processIdentifier

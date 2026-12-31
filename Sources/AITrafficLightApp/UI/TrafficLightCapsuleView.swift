@@ -1,13 +1,12 @@
 import AITrafficLightCore
+import AppKit
+import QuartzCore
 import SwiftUI
 
 struct TrafficLightCapsuleView: View {
     @ObservedObject var coordinator: MonitorCoordinator
     let onTapLight: (DrawerFilter) -> Void
-
-    @State private var redPulse = false
-    @State private var yellowBreathe = false
-    @State private var greenPulse = false
+    let onTapQuickSend: () -> Void
 
     static func requiredWidth(
         isNotch: Bool,
@@ -17,10 +16,10 @@ struct TrafficLightCapsuleView: View {
         notchOverlap: CGFloat = 14
     ) -> CGFloat {
         if isNotch {
-            // 18pt leading + 6pt inner pad + 3*(17+2)pt buttons + 2*7pt spacing + 6pt inner pad + 8pt trailing + buffer
-            return notchOverlap + 98
+            // 18pt leading + 6pt inner pad + 3*(17+2)pt lights + 2*7pt spacing + divider + compose(19pt) + 6pt pad + 8pt trailing + buffer
+            return notchOverlap + 130
         } else {
-            return 126
+            return 160
         }
     }
 
@@ -33,21 +32,11 @@ struct TrafficLightCapsuleView: View {
                 floatingBody
             }
         }
-        .onAppear {
-            withAnimation(.easeInOut(duration: 0.72).repeatForever(autoreverses: true)) {
-                redPulse = true
-            }
-            withAnimation(.easeInOut(duration: 1.35).repeatForever(autoreverses: true)) {
-                yellowBreathe = true
-            }
-            withAnimation(.easeInOut(duration: 0.82).repeatForever(autoreverses: true)) {
-                greenPulse = true
-            }
-        }
     }
 
     private var notchBody: some View {
-        lightsRow(compact: true)
+        let isLeft = (coordinator.notchSide == .left)
+        return lightsRow(compact: true)
             .padding(.horizontal, 6)
             .padding(.vertical, 2.5)
             .background(Color.white.opacity(0.075), in: Capsule())
@@ -55,16 +44,16 @@ struct TrafficLightCapsuleView: View {
                 Capsule()
                     .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75)
             )
-            .padding(.leading, 18)
-            .padding(.trailing, 8)
+            .padding(.leading, isLeft ? 8 : 18)
+            .padding(.trailing, isLeft ? 18 : 8)
             .frame(height: 32)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: isLeft ? .trailing : .leading)
             .background(Color.black)
             .clipShape(
                 UnevenRoundedRectangle(
                     topLeadingRadius: 0,
-                    bottomLeadingRadius: 0,
-                    bottomTrailingRadius: 11,
+                    bottomLeadingRadius: isLeft ? 11 : 0,
+                    bottomTrailingRadius: isLeft ? 0 : 11,
                     topTrailingRadius: 0,
                     style: .continuous
                 )
@@ -109,8 +98,9 @@ struct TrafficLightCapsuleView: View {
                 numberColor: .white,
                 count: coordinator.redCount,
                 isActive: coordinator.redCount > 0,
-                isAnimating: redPulse && coordinator.redCount > 0,
-                isSelected: coordinator.isDrawerOpen && coordinator.selectedFilter == .red,
+                shouldPulse: coordinator.redCount > 0,
+                pulseDuration: 0.9,
+                isSelected: coordinator.isDrawerOpen && coordinator.drawerMode == .tasks && coordinator.selectedFilter == .red,
                 compact: compact,
                 helpText: "待处理（待审批 / 待选择 / 待输入）"
             ) {
@@ -122,28 +112,150 @@ struct TrafficLightCapsuleView: View {
                 numberColor: Color.black.opacity(0.88),
                 count: coordinator.yellowCount,
                 isActive: coordinator.yellowCount > 0,
-                isAnimating: yellowBreathe && coordinator.yellowCount > 0,
-                isSelected: coordinator.isDrawerOpen && coordinator.selectedFilter == .yellow,
+                shouldPulse: coordinator.yellowCount > 0,
+                pulseDuration: 1.6,
+                isSelected: coordinator.isDrawerOpen && coordinator.drawerMode == .tasks && coordinator.selectedFilter == .yellow,
                 compact: compact,
                 helpText: "进行中"
             ) {
                 onTapLight(.yellow)
             }
 
+            // Green (completed/unread) uses a steady glow instead of a permanent 60fps loop
+            // so unread items sitting in the notch do not keep WindowServer/GPU awake continuously.
             LightPillButton(
                 color: Color(red: 0.19, green: 0.82, blue: 0.35),
                 numberColor: Color.black.opacity(0.88),
                 count: coordinator.greenCount,
                 isActive: coordinator.greenCount > 0,
-                isAnimating: greenPulse && coordinator.greenCount > 0,
-                isSelected: coordinator.isDrawerOpen && coordinator.selectedFilter == .green,
+                shouldPulse: false,
+                pulseDuration: 0,
+                isSelected: coordinator.isDrawerOpen && coordinator.drawerMode == .tasks && coordinator.selectedFilter == .green,
                 compact: compact,
                 helpText: "已完成 · 未读"
             ) {
                 onTapLight(.green)
             }
+
+            Rectangle()
+                .fill(Color.white.opacity(0.20))
+                .frame(width: 0.8, height: compact ? 11 : 13)
+                .padding(.horizontal, compact ? -1 : 0)
+
+            QuickSendCapsuleButton(
+                isSelected: coordinator.isComposerOpen,
+                compact: compact,
+                action: onTapQuickSend
+            )
         }
         .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
+private struct QuickSendCapsuleButton: View {
+    let isSelected: Bool
+    let compact: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        let size: CGFloat = compact ? 17 : 19
+
+        Button(action: action) {
+            ZStack {
+                Circle()
+                    .fill(
+                        isSelected
+                            ? Color(red: 0.48, green: 0.68, blue: 1.0).opacity(0.32)
+                            : (isHovered ? Color.white.opacity(0.20) : Color.white.opacity(0.11))
+                    )
+                    .frame(width: size, height: size)
+                    .overlay(
+                        Circle()
+                            .strokeBorder(
+                                isSelected
+                                    ? Color(red: 0.48, green: 0.68, blue: 1.0).opacity(0.90)
+                                    : Color.white.opacity(isHovered ? 0.45 : 0.20),
+                                lineWidth: isSelected ? 1.4 : 0.8
+                            )
+                    )
+
+                Image(systemName: "square.and.pencil")
+                    .font(.system(size: compact ? 9.2 : 10.2, weight: .semibold))
+                    .foregroundStyle(.white.opacity(isSelected || isHovered ? 0.98 : 0.82))
+            }
+            .frame(width: size + 2, height: size + 2)
+        }
+        .buttonStyle(.plain)
+        .help("快捷发送新对话")
+        .onHover { hovering in
+            isHovered = hovering
+        }
+    }
+}
+
+/// GPU-only pulsing halo backed by `CABasicAnimation` on a `CALayer`.
+/// Unlike SwiftUI `withAnimation(.repeatForever)` (which ticks `NSHostingView.layout()` on the CPU at
+/// 60–120Hz), `CABasicAnimation` runs entirely inside WindowServer with 0% main-thread CPU overhead.
+private struct ActivePulseGlow: NSViewRepresentable {
+    let color: Color
+    let size: CGFloat
+    let duration: Double
+
+    func makeNSView(context: Context) -> PulseGlowNSView {
+        PulseGlowNSView(nsColor: NSColor(color), size: size, duration: duration)
+    }
+
+    func updateNSView(_ nsView: PulseGlowNSView, context: Context) {
+        nsView.configure(nsColor: NSColor(color), size: size, duration: duration)
+    }
+}
+
+private final class PulseGlowNSView: NSView {
+    private let glowLayer = CALayer()
+    private var currentDuration: Double = 0
+
+    init(nsColor: NSColor, size: CGFloat, duration: Double) {
+        super.init(frame: NSRect(x: 0, y: 0, width: size, height: size))
+        wantsLayer = true
+        layer?.masksToBounds = false
+        layer?.addSublayer(glowLayer)
+        configure(nsColor: nsColor, size: size, duration: duration)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(nsColor: NSColor, size: CGFloat, duration: Double) {
+        let cgColor = nsColor.cgColor
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        glowLayer.frame = CGRect(x: 0, y: 0, width: size, height: size)
+        glowLayer.cornerRadius = size / 2
+        glowLayer.backgroundColor = cgColor
+        glowLayer.shadowColor = cgColor
+        glowLayer.shadowOpacity = 0.85
+        glowLayer.shadowRadius = 2.4
+        glowLayer.shadowOffset = .zero
+        glowLayer.opacity = 0.16
+        CATransaction.commit()
+
+        if currentDuration != duration || glowLayer.animation(forKey: "pulse") == nil {
+            currentDuration = duration
+            glowLayer.removeAnimation(forKey: "pulse")
+            let anim = CABasicAnimation(keyPath: "opacity")
+            anim.fromValue = 0.16
+            anim.toValue = 0.56
+            anim.duration = duration
+            anim.autoreverses = true
+            anim.repeatCount = .infinity
+            anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            anim.isRemovedOnCompletion = false
+            glowLayer.add(anim, forKey: "pulse")
+        }
     }
 }
 
@@ -152,7 +264,8 @@ private struct LightPillButton: View {
     let numberColor: Color
     let count: Int
     let isActive: Bool
-    let isAnimating: Bool
+    let shouldPulse: Bool
+    let pulseDuration: Double
     let isSelected: Bool
     let compact: Bool
     let helpText: String
@@ -167,10 +280,16 @@ private struct LightPillButton: View {
         Button(action: action) {
             ZStack {
                 if isActive {
-                    Circle()
-                        .fill(color.opacity(isAnimating ? 0.55 : 0.20))
-                        .frame(width: glowSize, height: glowSize)
-                        .blur(radius: isAnimating ? 3.2 : 1.5)
+                    if shouldPulse && pulseDuration > 0 {
+                        ActivePulseGlow(color: color, size: glowSize, duration: pulseDuration)
+                            .frame(width: glowSize, height: glowSize)
+                            .allowsHitTesting(false)
+                    } else {
+                        Circle()
+                            .fill(color.opacity(0.32))
+                            .frame(width: glowSize, height: glowSize)
+                            .blur(radius: 2.0)
+                    }
                 }
 
                 Circle()
@@ -196,7 +315,6 @@ private struct LightPillButton: View {
                                 .padding(.horizontal, 1.5)
                         }
                     }
-                    .scaleEffect(isAnimating ? 1.07 : 1.0)
             }
             .frame(width: dotSize + 2, height: dotSize + 2)
             .background(
