@@ -50,6 +50,12 @@ cat > "$CONTENTS_DIR/Info.plist" << 'PLIST'
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>用于在点击 CLI 任务时通过 Finder 打开对应工作目录。</string>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>用于在点击 CLI 任务时通过 Finder 打开对应工作目录。</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>用于在点击 CLI 任务时通过 Finder 打开对应工作目录。</string>
 </dict>
 </plist>
 PLIST

@@ -43,8 +43,24 @@ public enum SQLiteValue: Sendable, Equatable {
     }
 }
 
+public struct SQLiteDatabaseFingerprint: Equatable, Hashable, Sendable {
+    public let mainStat: FileStat
+    public let walStat: FileStat?
+    public let shmStat: FileStat?
+}
+
 public final class SQLiteReader: @unchecked Sendable {
     public init() {}
+
+    /// Fast POSIX `stat()` fingerprint across main DB, `-wal`, and `-shm` files.
+    public func fingerprint(forDatabasePath databasePath: String) -> SQLiteDatabaseFingerprint? {
+        guard let mainStat = TailFileReader.statFile(atPath: databasePath) else {
+            return nil
+        }
+        let walStat = TailFileReader.statFile(atPath: databasePath + "-wal")
+        let shmStat = TailFileReader.statFile(atPath: databasePath + "-shm")
+        return SQLiteDatabaseFingerprint(mainStat: mainStat, walStat: walStat, shmStat: shmStat)
+    }
 
     /// Opens a SQLite database in strict read-only mode and returns rows keyed by column name.
     /// Returns an empty array if the database does not exist or cannot be queried.
@@ -56,18 +72,30 @@ public final class SQLiteReader: @unchecked Sendable {
     /// Returns `[]` if the database does not exist or yields zero rows; returns `nil` if a transient
     /// open/prepare/step error occurred so callers can retain their last good snapshot.
     public func queryOptional(databasePath: String, sql: String) -> [[String: SQLiteValue]]? {
-        guard FileManager.default.fileExists(atPath: databasePath) else {
+        guard let fp = fingerprint(forDatabasePath: databasePath) else {
             return []
+        }
+
+        // In WAL mode, once the writer checkpoints and deletes -shm/-wal while idle,
+        // plain SQLITE_OPEN_READONLY fails sqlite3_prepare_v2 with SQLITE_CANTOPEN (14) and
+        // spams Unified Logging with libsqlite3 errors. When no -wal and no -shm exist,
+        // go directly to mode=ro&immutable=1 on the first try.
+        let walAbsentOrEmpty = (fp.walStat == nil || fp.walStat?.size == 0)
+        if walAbsentOrEmpty && fp.shmStat == nil {
+            let uri = URL(fileURLWithPath: databasePath).absoluteString + "?mode=ro&immutable=1"
+            if let rows = executeReadOnlyQuery(
+                target: uri,
+                flags: SQLITE_OPEN_READONLY | SQLITE_OPEN_URI | SQLITE_OPEN_NOMUTEX,
+                sql: sql
+            ) {
+                return rows
+            }
         }
 
         if let rows = executeReadOnlyQuery(target: databasePath, flags: SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, sql: sql) {
             return rows
         }
 
-        // In WAL mode, once the writer checkpoints and deletes -shm/-wal while idle,
-        // plain SQLITE_OPEN_READONLY fails sqlite3_prepare_v2 with SQLITE_CANTOPEN (14).
-        // When no non-empty -wal file exists, all committed data lives in the main DB file,
-        // so opening with mode=ro&immutable=1 reads safely without writing -shm.
         if isWalAbsentOrEmpty(forDatabasePath: databasePath) {
             let uri = URL(fileURLWithPath: databasePath).absoluteString + "?mode=ro&immutable=1"
             if let rows = executeReadOnlyQuery(
@@ -83,15 +111,10 @@ public final class SQLiteReader: @unchecked Sendable {
     }
 
     private func isWalAbsentOrEmpty(forDatabasePath path: String) -> Bool {
-        let walPath = path + "-wal"
-        guard FileManager.default.fileExists(atPath: walPath) else {
+        guard let walStat = TailFileReader.statFile(atPath: path + "-wal") else {
             return true
         }
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: walPath),
-              let size = attrs[.size] as? NSNumber else {
-            return false
-        }
-        return size.int64Value == 0
+        return walStat.size == 0
     }
 
     private func executeReadOnlyQuery(target: String, flags: Int32, sql: String) -> [[String: SQLiteValue]]? {

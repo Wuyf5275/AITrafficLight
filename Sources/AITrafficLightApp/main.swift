@@ -23,7 +23,8 @@ if CommandLine.arguments.contains("--dump-once") {
     print("Antigravity: \(agy.count), Codex: \(codex.count), Claude: \(claude.count), WorkBuddy: \(workBuddy.count)")
     print("=== Reconciled Traffic Light Tasks (\(tasks.count)) ===")
     for t in tasks.prefix(30) {
-        print("[\(t.state.rawValue.uppercased())] [\(t.app.displayName)] \(t.title) | \(t.subtitle) | id=\(t.conversationId)")
+        let proj = t.projectName.map { " [\($0)]" } ?? ""
+        print("[\(t.state.rawValue.uppercased())] [\(t.displayTag)]\(proj) \(t.title) | \(t.subtitle) | id=\(t.conversationId)")
     }
     exit(0)
 }

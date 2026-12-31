@@ -1,6 +1,13 @@
 import AppKit
 import Foundation
 
+public enum JumpOutcome: Equatable, Sendable {
+    case jumped
+    case openedWorkspaceFolder(URL)
+    case missingWorkspaceForCLI
+    case needsAccessibilityForAntigravity
+}
+
 public enum AppJumper {
     /// Returns the native deep-link URL when supported by the target desktop app.
     /// Antigravity and Codex Cloud (`ax:`) conversations use Accessibility sidebar navigation instead.
@@ -45,9 +52,11 @@ public enum AppJumper {
     }
 
     /// Opens the target desktop app and navigates to the exact conversation.
+    /// For Antigravity CLI sessions (`task.isCLI == true`), opens the session's workspace folder in Finder.
     /// Intentionally does NOT mark the task as read; the user marks read manually.
     @MainActor
-    public static func jump(to task: TaskItem) {
+    @discardableResult
+    public static func jump(to task: TaskItem) -> JumpOutcome {
         switch task.app {
         case .codex:
             let running = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.openai.codex" })
@@ -59,7 +68,7 @@ public enum AppJumper {
                 focusWithRetry(alreadyActive: alreadyActive) {
                     CodexAccessibilityMonitor.focusSidebarConversation(titled: targetTitle)
                 }
-                return
+                return .jumped
             }
 
             let opened = deepLinkURL(for: task).map { NSWorkspace.shared.open($0) } ?? false
@@ -69,6 +78,7 @@ public enum AppJumper {
                     CodexAccessibilityMonitor.focusSidebarConversation(titled: task.title)
                 }
             }
+            return .jumped
 
         case .claude:
             if let url = deepLinkURL(for: task) {
@@ -76,24 +86,66 @@ public enum AppJumper {
             }
             let running = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == "com.anthropic.claudefordesktop" })
             activateApp(runningApp: running, bundlePaths: ["/Applications/Claude.app"])
+            return .jumped
 
         case .workBuddy:
             if let url = deepLinkURL(for: task), NSWorkspace.shared.open(url) {
-                return
+                return .jumped
             }
             let bundleID = "com.tencent.workbuddy.mac"
             let running = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == bundleID })
             let path = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)?.path ?? "/Applications/WorkBuddy.app"
             activateApp(runningApp: running, bundlePaths: [path])
+            return .jumped
 
         case .antigravity:
+            if task.isCLI {
+                return openCLIWorkspace(for: task)
+            }
+
             let running = AntigravityAccessibilityJumper.runningAntigravityApp()
             let alreadyActive = running?.isActive ?? false
+            let trusted = AntigravityAccessibilityJumper.isTrusted()
             activateApp(runningApp: running, bundlePaths: ["/Applications/Antigravity.app", "/Applications/Antigravity IDE.app"])
-            focusWithRetry(alreadyActive: alreadyActive) {
-                AntigravityAccessibilityJumper.focusConversation(id: task.conversationId, title: task.title)
+            if !trusted {
+                return .needsAccessibilityForAntigravity
+            }
+            AntigravityAccessibilityJumper.focusConversationAsync(
+                pid: running?.processIdentifier,
+                alreadyActive: alreadyActive,
+                id: task.conversationId,
+                title: task.jumpTitle ?? task.title
+            )
+            return .jumped
+        }
+    }
+
+    @MainActor
+    private static func openCLIWorkspace(for task: TaskItem) -> JumpOutcome {
+        let workspaceURL = task.workspaceURL
+        let brainDir = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".gemini/antigravity-cli/brain/\(task.conversationId)", isDirectory: true)
+        let primaryURL = workspaceURL ?? brainDir
+
+        // Always open asynchronously off the main thread without calling stat()/fileExists()
+        // on TCC-protected folders (like ~/Documents) so the floating UI can never deadlock.
+        DispatchQueue.global(qos: .userInitiated).async {
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+
+            if let workspaceURL {
+                NSWorkspace.shared.open(workspaceURL, configuration: config) { _, error in
+                    guard error != nil else { return }
+                    if FileManager.default.fileExists(atPath: brainDir.path) {
+                        NSWorkspace.shared.open(brainDir, configuration: config) { _, _ in }
+                    }
+                }
+            } else if FileManager.default.fileExists(atPath: brainDir.path) {
+                NSWorkspace.shared.open(brainDir, configuration: config) { _, _ in }
             }
         }
+
+        return .openedWorkspaceFolder(primaryURL)
     }
 
     @MainActor
@@ -113,7 +165,9 @@ public enum AppJumper {
 
     @MainActor
     private static func activateApp(runningApp: NSRunningApplication?, bundlePaths: [String]) {
-        _ = runningApp?.activate()
+        if let runningApp, runningApp.activate() {
+            return
+        }
         for path in bundlePaths where FileManager.default.fileExists(atPath: path) {
             let appURL = URL(fileURLWithPath: path)
             let config = NSWorkspace.OpenConfiguration()

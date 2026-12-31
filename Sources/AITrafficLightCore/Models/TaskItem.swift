@@ -17,7 +17,7 @@ public enum AIApp: String, Codable, CaseIterable, Sendable {
 
     public var shortTag: String {
         switch self {
-        case .antigravity: return "Gemini"
+        case .antigravity: return "AGY"
         case .codex: return "Codex"
         case .claude: return "Claude"
         case .workBuddy: return "WorkBuddy"
@@ -62,6 +62,9 @@ public struct ObservedConversation: Equatable, Sendable {
     public let rawStatus: RawConversationStatus
     public let updatedAt: Date
     public let projectName: String?
+    public let jumpTitle: String?
+    public let isCLI: Bool
+    public let workspaceURL: URL?
 
     public var uniqueKey: String {
         "\(app.rawValue):\(conversationId)"
@@ -74,7 +77,10 @@ public struct ObservedConversation: Equatable, Sendable {
         subtitle: String,
         rawStatus: RawConversationStatus,
         updatedAt: Date,
-        projectName: String? = nil
+        projectName: String? = nil,
+        jumpTitle: String? = nil,
+        isCLI: Bool = false,
+        workspaceURL: URL? = nil
     ) {
         self.app = app
         self.conversationId = conversationId
@@ -83,6 +89,9 @@ public struct ObservedConversation: Equatable, Sendable {
         self.rawStatus = rawStatus
         self.updatedAt = updatedAt
         self.projectName = projectName
+        self.jumpTitle = jumpTitle
+        self.isCLI = isCLI
+        self.workspaceURL = workspaceURL
     }
 }
 
@@ -96,8 +105,18 @@ public struct TaskItem: Identifiable, Equatable, Sendable {
     public let stateTimestamp: TimeInterval
     public let updatedAt: Date
     public let projectName: String?
+    public let jumpTitle: String?
+    public let isCLI: Bool
+    public let workspaceURL: URL?
 
     public var id: String { uniqueKey }
+
+    public var displayTag: String {
+        if app == .antigravity && isCLI {
+            return "AGY·CLI"
+        }
+        return app.shortTag
+    }
 
     public init(
         uniqueKey: String,
@@ -108,7 +127,10 @@ public struct TaskItem: Identifiable, Equatable, Sendable {
         state: TaskLightState,
         stateTimestamp: TimeInterval,
         updatedAt: Date,
-        projectName: String? = nil
+        projectName: String? = nil,
+        jumpTitle: String? = nil,
+        isCLI: Bool = false,
+        workspaceURL: URL? = nil
     ) {
         self.uniqueKey = uniqueKey
         self.app = app
@@ -119,5 +141,8 @@ public struct TaskItem: Identifiable, Equatable, Sendable {
         self.stateTimestamp = stateTimestamp
         self.updatedAt = updatedAt
         self.projectName = projectName
+        self.jumpTitle = jumpTitle
+        self.isCLI = isCLI
+        self.workspaceURL = workspaceURL
     }
 }

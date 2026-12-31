@@ -3,6 +3,7 @@ import SwiftUI
 
 struct TaskDrawerView: View {
     @ObservedObject var coordinator: MonitorCoordinator
+    let onOpenQuickSend: () -> Void
     let onToggleDockMode: () -> Void
     let onResetPosition: () -> Void
     let onClose: () -> Void
@@ -13,6 +14,10 @@ struct TaskDrawerView: View {
             Divider().overlay(Color.white.opacity(0.14))
             taskListArea
             Divider().overlay(Color.white.opacity(0.14))
+            if let jumpBanner = coordinator.jumpBannerMessage, !jumpBanner.isEmpty {
+                jumpWarningBanner(jumpBanner)
+                Divider().overlay(Color.white.opacity(0.14))
+            }
             if let hookError = coordinator.claudeHookErrorMessage, !hookError.isEmpty {
                 hookErrorBanner(hookError)
                 Divider().overlay(Color.white.opacity(0.14))
@@ -72,6 +77,19 @@ struct TaskDrawerView: View {
                 }
                 .buttonStyle(.plain)
             }
+
+            Button(action: onOpenQuickSend) {
+                Image(systemName: "square.and.pencil")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.86))
+                    .frame(width: 24, height: 24)
+                    .background(Color.white.opacity(0.11), in: Circle())
+                    .overlay(
+                        Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
+                    )
+            }
+            .buttonStyle(.plain)
+            .help("快捷发送新对话")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
@@ -98,8 +116,12 @@ struct TaskDrawerView: View {
                             task: task,
                             justJumped: coordinator.jumpedTaskKey == task.uniqueKey,
                             onJump: {
-                                coordinator.jump(to: task)
-                                onClose()
+                                if task.isCLI {
+                                    onClose()
+                                    _ = coordinator.jump(to: task)
+                                } else if coordinator.jump(to: task) {
+                                    onClose()
+                                }
                             },
                             onMarkRead: {
                                 coordinator.markRead(task)
@@ -145,7 +167,7 @@ struct TaskDrawerView: View {
                     Circle()
                         .fill(coordinator.isAccessibilityTrusted ? Color.green : Color.orange)
                         .frame(width: 6, height: 6)
-                    Text(coordinator.isAccessibilityTrusted ? "云端已开启" : "开启云端检测")
+                    Text(coordinator.isAccessibilityTrusted ? "跳转/云端已开启" : "开启跳转/云端权限")
                         .font(.system(size: 10.5))
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: true)
@@ -156,7 +178,7 @@ struct TaskDrawerView: View {
                 .background(Color.white.opacity(0.10), in: Capsule())
             }
             .buttonStyle(.plain)
-            .help("授予系统辅助功能权限后，可检测 Codex 云端(☁️)对话状态，并支持 Gemini (Antigravity) 与云端对话精确跳转")
+            .help("授予系统辅助功能权限后，支持 Antigravity 桌面对话精确跳转，以及 Codex 云端(☁️)检测与跳转")
 
             Spacer(minLength: 4)
 
@@ -176,7 +198,9 @@ struct TaskDrawerView: View {
                     .background(Color.white.opacity(0.10), in: Capsule())
                 }
                 .buttonStyle(.plain)
-                .help(coordinator.isNotchActive ? "切换为自由拖动悬浮" : "固定到刘海屏右侧")
+                .help(coordinator.isNotchActive
+                      ? "切换为自由拖动悬浮"
+                      : (coordinator.notchSide == .left ? "固定到刘海屏左侧" : "固定到刘海屏右侧"))
             }
 
             if !coordinator.isNotchActive {
@@ -219,6 +243,35 @@ struct TaskDrawerView: View {
         case .green: return Color(red: 0.19, green: 0.82, blue: 0.35)
         case .yellow: return Color(red: 1.0, green: 0.84, blue: 0.04)
         }
+    }
+
+    private func jumpWarningBanner(_ message: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "hand.raised.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(Color.orange)
+            Text(message)
+                .font(.system(size: 10.5))
+                .foregroundStyle(.white.opacity(0.92))
+                .lineLimit(2)
+            Spacer(minLength: 4)
+            if !coordinator.isAccessibilityTrusted {
+                Button {
+                    coordinator.requestAccessibilityPermission()
+                } label: {
+                    Text("去授权")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Color.black.opacity(0.88))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(Color.orange, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 6)
+        .background(Color.orange.opacity(0.16))
     }
 
     private func hookErrorBanner(_ message: String) -> some View {
@@ -299,7 +352,7 @@ private struct TaskRowView: View {
 
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
-                            Text(task.app.shortTag)
+                            Text(task.displayTag)
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(appTint)
                                 .padding(.horizontal, 5)
@@ -313,7 +366,7 @@ private struct TaskRowView: View {
                         }
 
                         HStack(spacing: 6) {
-                            Text(justJumped ? "已打开对应应用" : task.subtitle)
+                            Text(justJumped ? (task.isCLI ? "已打开工作目录" : "已打开对应应用") : task.subtitle)
                                 .font(.system(size: 11))
                                 .foregroundStyle(justJumped ? Color(red: 0.34, green: 0.92, blue: 0.48) : .white.opacity(0.72))
                                 .lineLimit(1)
@@ -360,11 +413,12 @@ private struct TaskRowView: View {
                 .buttonStyle(.plain)
                 .help("暂时忽略这条待审批提醒")
             } else {
-                Image(systemName: "arrow.up.forward.app")
+                Image(systemName: task.isCLI ? "folder" : "arrow.up.forward.app")
                     .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.4))
+                    .foregroundStyle(.white.opacity(0.45))
             }
         }
+        .help(task.isCLI ? "CLI 任务：点击在 Finder 中打开工作目录" : "点击跳转到对应对话")
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(
@@ -389,6 +443,9 @@ private struct TaskRowView: View {
     }
 
     private var appTint: Color {
+        if task.app == .antigravity && task.isCLI {
+            return Color(red: 0.72, green: 0.56, blue: 1.0)
+        }
         switch task.app {
         case .antigravity: return Color(red: 0.48, green: 0.68, blue: 1.0)
         case .codex: return Color(red: 0.30, green: 0.90, blue: 0.84)

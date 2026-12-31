@@ -53,7 +53,10 @@ public final class StateStore: @unchecked Sendable {
                         state: .red,
                         stateTimestamp: stamp,
                         updatedAt: item.updatedAt,
-                        projectName: item.projectName
+                        projectName: item.projectName,
+                        jumpTitle: item.jumpTitle,
+                        isCLI: item.isCLI,
+                        workspaceURL: item.workspaceURL
                     ))
                 }
 
@@ -68,7 +71,10 @@ public final class StateStore: @unchecked Sendable {
                     state: .yellow,
                     stateTimestamp: item.updatedAt.timeIntervalSince1970,
                     updatedAt: item.updatedAt,
-                    projectName: item.projectName
+                    projectName: item.projectName,
+                    jumpTitle: item.jumpTitle,
+                    isCLI: item.isCLI,
+                    workspaceURL: item.workspaceURL
                 ))
 
             case .completed(let stamp):
@@ -87,7 +93,10 @@ public final class StateStore: @unchecked Sendable {
                         state: .green,
                         stateTimestamp: stamp,
                         updatedAt: item.updatedAt,
-                        projectName: item.projectName
+                        projectName: item.projectName,
+                        jumpTitle: item.jumpTitle,
+                        isCLI: item.isCLI,
+                        workspaceURL: item.workspaceURL
                     ))
                 }
 
