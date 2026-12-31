@@ -7,6 +7,11 @@ public enum DockMode: String, Codable, CaseIterable {
     case floating
 }
 
+enum NotchSide: String, CaseIterable {
+    case left
+    case right
+}
+
 public enum DrawerFilter: String, CaseIterable, Identifiable {
     case all
     case red
@@ -33,6 +38,7 @@ public final class MonitorCoordinator: ObservableObject {
     @Published public var isClaudeHookInstalled: Bool = false
     @Published public var isAccessibilityTrusted: Bool = CodexAccessibilityMonitor.isTrusted()
     @Published public var dockMode: DockMode = .notch
+    @Published var notchSide: NotchSide = .right
     @Published public var hasNotchScreen: Bool = false
     @Published public private(set) var lastUpdated: Date?
     @Published public private(set) var jumpedTaskKey: String?
